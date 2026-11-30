@@ -15,6 +15,42 @@ interface PendingKnowledge{
 type KnowledgeReader=Pick<import("../knowledge-store").KnowledgeStore,"listDocuments"|"getPassage">;
 type ScopedSearch=(query:string,documentIds:readonly string[])=>Promise<KnowledgeSearchHit[]>;
 
+const ENGLISH_QUERY_FILLER=new Set([
+  "what","which","who","where","when","why","how","is","are","was","were",
+  "do","does","did","can","could","would","should","the","a","an","and","or",
+  "of","to","in","on","at","by","for","from","with","about","into","this",
+  "that","these","those","it","its","each","their","please","explain","describe",
+  "compare","summarize","outline","tell","me","based",
+]);
+const CJK_QUERY_FILLER=/(?:请问|请你|请|帮我|一下|什么|如何|怎么|为什么|是否|哪些|哪个|哪种|比较|对比|总结|分析|解释|说明|介绍|指出|各自|依据|建议|方法|资料|文档|文章|笔记|内容|关于|对于|以及|其中|之间|这个|这些|那份|两份|一份|中的|并|的|了|和|与|及)/gu;
+
+/** Keyword fallback for natural-language questions when lexical phrase or
+ * semantic retrieval returns no hit. Every query remains document-scoped. */
+function knowledgeQuestionTerms(question:string):string[]{
+  const terms=new Set<string>();
+  const tokens=question.normalize("NFKC")
+    .match(/[\\p{Script=Han}]+|[\\p{L}\\p{N}]{3,}/gu)??[];
+  for(const token of tokens){
+    if(/^\\p{Script=Han}+$/u.test(token)){
+      const compact=token.replace(CJK_QUERY_FILLER,"");
+      if(compact.length>=3&&compact.length<=60)terms.add(compact);
+      const chars=Array.from(compact);
+      for(const width of [6,5,4,3]){
+        if(chars.length<width)continue;
+        const step=Math.max(1,width-2);
+        for(let i=0;i+width<=chars.length;i+=step){
+          terms.add(chars.slice(i,i+width).join(""));
+          if(terms.size>=8)return [...terms];
+        }
+      }
+    }else if(!ENGLISH_QUERY_FILLER.has(token.toLowerCase())){
+      terms.add(token);
+    }
+    if(terms.size>=8)break;
+  }
+  return [...terms].slice(0,8);
+}
+
 /** Main-only RAG coordinator. Only selected, dual-authorized document passages
  * enter the prompt; citations are resolved against the exact local revisions. */
 export class AIProjectKnowledgeCoordinator{
@@ -59,6 +95,27 @@ export class AIProjectKnowledgeCoordinator{
     }
   }
 
+  private async searchQuestion(question:string,documentIds:readonly string[]):Promise<KnowledgeSearchHit[]>{
+    const direct=await this.search(question,documentIds);
+    if(direct.length)return direct;
+    const terms=knowledgeQuestionTerms(question),ranked=new Map<string,{
+      hit:KnowledgeSearchHit;score:number;order:number;
+    }>();
+    let order=0;
+    for(const term of terms){
+      const hits=await this.search(term,documentIds);
+      for(const hit of hits){
+        const key=hit.documentId+":"+hit.ordinal;
+        const prior=ranked.get(key);
+        if(prior)prior.score++;
+        else ranked.set(key,{hit,score:1,order:order++});
+      }
+    }
+    return [...ranked.values()]
+      .sort((a,b)=>b.score-a.score||a.order-b.order)
+      .map(item=>item.hit);
+  }
+
   async prepare(input:unknown):Promise<AIPreview>{
     const request=parseAIProjectKnowledgePrepare(input),now=this.now();
     this.projects.authorizeSources(request.projectId,"knowledge-document",
@@ -67,7 +124,7 @@ export class AIProjectKnowledgeCoordinator{
       request.documentIds,"configured-model",now);
     this.projects.authorizeAction(request.projectId,"knowledge.answer",now);
     const documents=this.currentDocuments(request.documentIds);
-    const hits=await this.search(request.question,request.documentIds);
+    const hits=await this.searchQuestion(request.question,request.documentIds);
     const unique=hits.filter((hit,index,array)=>array.findIndex(other=>
       other.documentId===hit.documentId&&other.ordinal===hit.ordinal)===index).slice(0,6);
     if(!unique.length)
