@@ -54,6 +54,7 @@ import { AIService } from "./ai/ai-service";
 import { AIPlanningCoordinator } from "./ai/ai-planner";
 import {AIProjectKnowledgeCoordinator} from "./ai/ai-project-knowledge";
 import {AIProjectStore} from "./ai/ai-project-store";
+import {AIProjectContextCoordinator,contextSnapshots} from "./ai/ai-project-context";
 import {parseAIProjectSourceGrant} from "../shared/ai-project-model";
 import { MailAIReviewCoordinator } from "./ai/mail-ai-coordinator";
 
@@ -134,6 +135,26 @@ function aiPlanner():AIPlanningCoordinator{
   return aiPlanning;
 }
 let aiProjectStore:AIProjectStore|null=null;
+let aiContext:AIProjectContextCoordinator|null=null;
+let contextConnectorTransitions=0;
+function projectContext():AIProjectContextCoordinator{
+  if(!aiContext)throw Error("AI project context is unavailable");
+  return aiContext;
+}
+function contextSources(){
+  const canvas=canvasSync?.snapshot(),mail=mailService?.snapshot();
+  const scope=!contextConnectorTransitions&&canvas?.connected&&!canvas.running&&!canvas.lastError
+    ?canvasSync?.scope()??null:null;
+  const account=!contextConnectorTransitions&&mail?.connected&&!mail.running&&!mail.lastError&&mail.lastSuccess
+    ?mail.email:null;
+  return contextSnapshots(localStore().listTasks(),scope,
+    account&&mailStore?mailStore.list(account):[],account);
+}
+async function withContextConnectorTransition<T>(work:()=>Promise<T>):Promise<T>{
+  contextConnectorTransitions++;
+  aiContext?.cancel();aiService?.cancelScope("project-context");
+  try{return await work();}finally{contextConnectorTransitions--;}
+}
 let aiProjectKnowledge:AIProjectKnowledgeCoordinator|null=null;
 function projectKnowledge():AIProjectKnowledgeCoordinator{
   if(!aiProjectKnowledge)throw Error("AI project knowledge is unavailable");
@@ -445,6 +466,19 @@ function registerIpcHandlers(): void {
     assistant().cancelScope("project-knowledge");
     return {cancelled:true as const};
   });
+  handle(IPC_CHANNELS.aiProjectContextCatalog,event=>{
+    requireTrustedSender(event);return projectContext().catalog();
+  });
+  handle(IPC_CHANNELS.aiProjectContextPrepare,(event,input:unknown)=>{
+    requireTrustedSender(event);return projectContext().prepare(input);
+  });
+  handle(IPC_CHANNELS.aiProjectContextConfirm,(event,id:unknown)=>{
+    requireTrustedSender(event);return projectContext().confirm(id);
+  });
+  handle(IPC_CHANNELS.aiProjectContextCancel,event=>{
+    requireTrustedSender(event);projectContext().cancel();
+    assistant().cancelScope("project-context");return {cancelled:true as const};
+  });
   handle(IPC_CHANNELS.aiProjectsList,event=>{
     requireTrustedSender(event);
     return aiProjects().listProjects();
@@ -472,8 +506,11 @@ function registerIpcHandlers(): void {
       const source=localStore().listTasks().find(task=>
         task.id===grant.sourceId&&task.visible&&!task.completed&&task.source===null);
       if(!source)throw Error("Only visible, incomplete personal tasks without an external source can be granted to an AI project");
-    }else if(!knowledge().listDocuments().some(doc=>doc.id===grant.sourceId)){
-      throw Error("Only an existing local knowledge document can be granted to an AI project");
+    }else if(grant.sourceType==="knowledge-document"){
+      if(!knowledge().listDocuments().some(doc=>doc.id===grant.sourceId))
+        throw Error("Only an existing local knowledge document can be granted to an AI project");
+    }else if(!contextSources().some(source=>source.sourceType===grant.sourceType&&source.sourceId===grant.sourceId)){
+      throw Error("Only current account cached sources can be granted to an AI project");
     }
     return aiProjects().setSourceGrant(grant);
   });
@@ -502,6 +539,7 @@ function registerIpcHandlers(): void {
     mailAIService?.cancel();
     aiPlanning?.cancel();
     aiProjectKnowledge?.cancel();
+    aiContext?.cancel();
     return assistant().connect(input);
   });
   handle(IPC_CHANNELS.aiDisconnect,event=>{
@@ -509,6 +547,7 @@ function registerIpcHandlers(): void {
     mailAIService?.cancel();
     aiPlanning?.cancel();
     aiProjectKnowledge?.cancel();
+    aiContext?.cancel();
     return assistant().disconnect();
   });
   handle(IPC_CHANNELS.aiPrepare,(event,prompt:unknown)=>{
@@ -872,7 +911,7 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.mailConnect, async (event, input: unknown) => {
     requireTrustedSender(event);
-    return campusMail().connect(input);
+    return withContextConnectorTransition(()=>campusMail().connect(input));
   });
   handle(IPC_CHANNELS.mailList, async (event) => {
     requireTrustedSender(event);
@@ -955,7 +994,7 @@ function registerIpcHandlers(): void {
     mailAIService?.cancel();
     assistant().cancel();
     const account = campusMail().snapshot().email;
-    await campusMail().disconnect();
+    await withContextConnectorTransition(()=>campusMail().disconnect());
     if (account) localStore().clearMailCandidateDecisions(account);
     return { disconnected: true as const };
   });
@@ -975,6 +1014,7 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.canvasConnect, async (event, input: unknown) => {
     requireTrustedSender(event);
+    return withContextConnectorTransition(async()=>{
     const config = parseCanvasPersonalTokenInput(input);
     const api = new CanvasApi(config.baseUrl, config.token);
     // Prove real Canvas API access before persisting encrypted credentials.
@@ -988,6 +1028,7 @@ function registerIpcHandlers(): void {
       status: { connected: true, baseUrl: api.origin, mode: "developer-local-token" },
       courses,
     };
+    });
   });
   handle(IPC_CHANNELS.canvasCourses, async (event) => {
     requireTrustedSender(event);
@@ -1053,9 +1094,11 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.canvasDisconnect, async (event) => {
     requireTrustedSender(event);
-    coordinator().cancel();
-    await credentials().clear();
-    return { disconnected: true };
+    return withContextConnectorTransition(async()=>{
+      coordinator().cancel();
+      await credentials().clear();
+      return { disconnected: true };
+    });
   });
   // Supabase candidate PoC. All REST calls run in Main with the user's JWT;
   // service-role keys are explicitly rejected and never enter renderer storage.
@@ -1391,7 +1434,7 @@ app.whenReady().then(async () => {
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-knowledge.sqlite",6);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-calendar.sqlite",5);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-planning.sqlite",2);
-    await backupBeforeMigration(app.getPath("userData"),"study-anchor-ai-projects.sqlite",3);
+    await backupBeforeMigration(app.getPath("userData"),"study-anchor-ai-projects.sqlite",4);
     store = new LocalStore(join(app.getPath("userData"), "study-anchor-tasks.sqlite"));
     knowledgeStore = new KnowledgeStore(join(app.getPath("userData"), "study-anchor-knowledge.sqlite"));
     // No downloads or cloud lookups. Optional models are restored only from
@@ -1445,12 +1488,13 @@ app.whenReady().then(async () => {
       aiPlanning = new AIPlanningCoordinator(
         aiService,planningStore,()=>localStore().listTasks(),aiProjectStore,
       );
+      aiContext=new AIProjectContextCoordinator(aiService,aiProjectStore,contextSources);
       aiProjectKnowledge = new AIProjectKnowledgeCoordinator(
         aiService,aiProjectStore,knowledge(),
         (query,documentIds)=>localModels().search(query,documentIds),
       );
     }catch{
-      aiProjectStore=null;aiPlanning=null;aiProjectKnowledge=null;
+      aiProjectStore=null;aiPlanning=null;aiProjectKnowledge=null;aiContext=null;
       // A broken optional project registry must not block offline modules.
       report("STORAGE_OPEN_FAILED","storage");
     }
@@ -1538,6 +1582,7 @@ app.on("before-quit", (event) => {
   aiPlanning?.cancel();
   aiService?.cancel();
   aiPlanning = null;
+  aiContext?.cancel();aiContext=null;
   aiProjectStore?.close();aiProjectStore=null;
   aiService = null;
   aiLedger?.close();

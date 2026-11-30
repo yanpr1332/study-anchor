@@ -6,6 +6,7 @@ import {
 } from "../../shared/ai-model";
 import type { LocalTask } from "../../shared/local-model";
 import type {KnowledgeDocument} from "../../shared/knowledge-model";
+import {contextKey,type ContextSource,type ContextAccepted} from "../../shared/ai-project-context-model";
 import type {AIProjectKnowledgeAccepted} from "../../shared/ai-project-knowledge-model";
 import {eligibleAIPlanTasks,type AIPlanSuggestion} from "../../shared/ai-planning";
 import type {AIProject,AIProjectSourceGrant,AIProjectActionGrant,AIProjectAuditEvent} from "../../shared/ai-project-model";
@@ -45,6 +46,10 @@ export default function AIWorkspace(){
   const [selectedKnowledgeIds,setSelectedKnowledgeIds]=useState<string[]>([]);
   const [knowledgeQuestion,setKnowledgeQuestion]=useState("");
   const [knowledgeAnswer,setKnowledgeAnswer]=useState<AIProjectKnowledgeAccepted|null>(null);
+  const [contextSources,setContextSources]=useState<ContextSource[]>([]);
+  const [contextSelected,setContextSelected]=useState<string[]>([]);
+  const [contextQuestion,setContextQuestion]=useState("");
+  const [contextAnswer,setContextAnswer]=useState<ContextAccepted|null>(null);
   const [projects,setProjects]=useState<AIProject[]>([]);
   const [activeProjectId,setActiveProjectId]=useState("");
   const [projectGrants,setProjectGrants]=useState<AIProjectSourceGrant[]>([]);
@@ -57,7 +62,7 @@ export default function AIWorkspace(){
   const [grantDuration,setGrantDuration]=useState<"1d"|"7d"|"30d"|"never">("7d");
   const [chosen,setChosen]=useState<string[]>([]);
   const [planStart,setPlanStart]=useState(()=>new Date().toLocaleDateString("en-CA"));
-  const [previewMode,setPreviewMode]=useState<"chat"|"plan"|"knowledge">("chat");
+  const [previewMode,setPreviewMode]=useState<"chat"|"plan"|"knowledge"|"context">("chat");
   const [planDraft,setPlanDraft]=useState<AIPlanSuggestion[]|null>(null);
   const [planNames,setPlanNames]=useState<Record<string,string>>({});
 
@@ -65,6 +70,7 @@ export default function AIWorkspace(){
   const activeProject=projects.find(item=>item.id===activeProjectId&&!item.archivedAt)??null;
   const planningAction=projectActions.find(item=>item.action==="planning.propose");
   const knowledgeAction=projectActions.find(item=>item.action==="knowledge.answer");
+  const contextAction=projectActions.find(item=>item.action==="context.analyze");
   function expiryFromDuration():string|null{
     const duration=grantDuration==="1d"?86_400_000:
       grantDuration==="7d"?7*86_400_000:
@@ -123,6 +129,7 @@ export default function AIWorkspace(){
     if(!preview)return;
     if(previewMode==="plan")await window.desktop.ai.planCancel();
     else if(previewMode==="knowledge")await window.desktop.ai.knowledge.cancel();
+    else if(previewMode==="context")await window.desktop.ai.context.cancel();
     else setStatus(await window.desktop.ai.cancel());
     setPreview(null);
   }
@@ -139,7 +146,7 @@ export default function AIWorkspace(){
       const next=await window.desktop.ai.projects.list();
       setProjects(next);setActiveProjectId(created.id);
       setNewProjectName("");setNewProjectPurpose("");
-      setChosen([]);setSelectedKnowledgeIds([]);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
+      setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
       setNotice("已创建仅保存在本机的 AI 项目空间。项目没有自动读取任何资料。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
@@ -167,7 +174,7 @@ export default function AIWorkspace(){
       await window.desktop.ai.projects.archive(activeProject.id);
       const next=await window.desktop.ai.projects.list();
       setProjects(next);setActiveProjectId(next.find(item=>!item.archivedAt)?.id??"");
-      setChosen([]);setSelectedKnowledgeIds([]);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
+      setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
       setNotice("项目已归档，所有项目授权已撤销；原始任务和日历数据未删除。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
@@ -176,7 +183,7 @@ export default function AIWorkspace(){
   async function switchProject(id:string):Promise<void>{
     if(id===activeProjectId)return;
     try{await cancelActivePreview();}catch(e){setError(describeError(e));return;}
-    setPlanDraft(null);setChosen([]);setSelectedKnowledgeIds([]);setKnowledgeAnswer(null);
+    setPlanDraft(null);setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setKnowledgeAnswer(null);
     setActiveProjectId(id);
   }
 
@@ -300,6 +307,53 @@ export default function AIWorkspace(){
     finally{setBusy(false);}
   }
 
+  function contextGrant(source:ContextSource){
+    return projectGrants.find(g=>g.sourceType===source.sourceType&&g.sourceId===source.sourceId&&
+      !g.revokedAt&&(!g.expiresAt||Date.parse(g.expiresAt)>Date.now()));
+  }
+  async function refreshContext():Promise<void>{
+    if(busy||sending||preview)return;
+    setBusy(true);setError("");setContextAnswer(null);setContextSelected([]);
+    try{setContextSources(await window.desktop.ai.context.catalog());}
+    catch(e){setContextSources([]);setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+  async function changeContextGrant(source:ContextSource,permission:"local"|"remote",enabled:boolean):Promise<void>{
+    if(!activeProject||busy||sending||preview)return;
+    setBusy(true);setError("");setContextAnswer(null);
+    try{
+      const current=contextGrant(source);
+      const local=permission==="local"?enabled:!!current?.canReadLocal;
+      const remote=local&&(permission==="remote"?enabled:!!current?.canSendRemote);
+      const key={projectId:activeProject.id,sourceType:source.sourceType,sourceId:source.sourceId};
+      if(!local)await window.desktop.ai.projects.revokeSourceGrant(key);
+      else await window.desktop.ai.projects.setSourceGrant({...key,canReadLocal:local,
+        canSendRemote:remote,expiresAt:current?current.expiresAt:expiryFromDuration()});
+      if(!remote)setContextSelected(old=>old.filter(id=>id!==contextKey(source)));
+      await reloadProjectDetails(activeProject.id);
+    }catch(e){setError(describeError(e));}finally{setBusy(false);}
+  }
+  async function changeContextAction(enabled:boolean):Promise<void>{
+    if(!activeProject||busy||sending||preview)return;
+    setBusy(true);setError("");setContextAnswer(null);
+    try{
+      await window.desktop.ai.projects.setActionGrant({projectId:activeProject.id,action:"context.analyze",
+        enabled,expiresAt:enabled?expiryFromDuration():null});
+      await reloadProjectDetails(activeProject.id);
+    }catch(e){setError(describeError(e));}finally{setBusy(false);}
+  }
+  async function prepareContext(event:FormEvent<HTMLFormElement>):Promise<void>{
+    event.preventDefault();
+    if(!activeProject||busy||sending||preview)return;
+    setBusy(true);setError("");setContextAnswer(null);
+    try{
+      const sources=contextSources.filter(s=>contextSelected.includes(contextKey(s)))
+        .map(s=>({sourceType:s.sourceType,sourceId:s.sourceId}));
+      const next=await window.desktop.ai.context.prepare({projectId:activeProject.id,sources,question:contextQuestion});
+      setPreview(next);setPreviewMode("context");
+    }catch(e){setError(describeError(e));}finally{setBusy(false);}
+  }
+
   async function setPlanningPermission(enabled:boolean):Promise<void>{
     if(!activeProject||busy||sending)return;
     setBusy(true);setError("");setNotice("");
@@ -389,6 +443,7 @@ export default function AIWorkspace(){
     try{
       if(previewMode==="plan")await window.desktop.ai.planCancel();
       else if(previewMode==="knowledge")await window.desktop.ai.knowledge.cancel();
+    else if(previewMode==="context")await window.desktop.ai.context.cancel();
       else setStatus(await window.desktop.ai.cancel());
       setPreview(null);
     }catch(e){setError(describeError(e));}
@@ -417,6 +472,9 @@ export default function AIWorkspace(){
         setNotice(result.status==="answered"
           ?"已完成项目知识问答。引用已绑定到本机知识库的当前文档版本；回答不会自动写回知识库。"
           :"所选资料中没有足够证据回答此问题；没有生成无来源结论。");
+      }else if(previewMode==="context"){
+        setContextAnswer(await window.desktop.ai.context.confirm(accepted.approvalId));
+        setNotice("联合分析已完成，未修改任务、日历或邮件。");
       }else{
         const answer=await window.desktop.ai.confirm(accepted.approvalId);
         setAnswers(items=>[...items,{id:Date.now(),question:accepted.prompt,answer}].slice(-12));
@@ -426,7 +484,7 @@ export default function AIWorkspace(){
     }catch(e){setError(describeError(e));}
     finally{
       setPreview(null);setSending(false);
-      if((previewMode==="plan"||previewMode==="knowledge")&&activeProjectId)
+      if((previewMode==="plan"||previewMode==="knowledge"||previewMode==="context")&&activeProjectId)
         void reloadProjectDetails(activeProjectId).catch(e=>setError(describeError(e)));
       void window.desktop.ai.status().then(setStatus).catch(()=>{});
     }
@@ -439,6 +497,9 @@ export default function AIWorkspace(){
         setStatus(await window.desktop.ai.status());
       }else if(previewMode==="knowledge"){
         await window.desktop.ai.knowledge.cancel();
+        setStatus(await window.desktop.ai.status());
+      }else if(previewMode==="context"){
+        await window.desktop.ai.context.cancel();
         setStatus(await window.desktop.ai.status());
       }else setStatus(await window.desktop.ai.cancel());
       setPreview(null);setNotice("已尝试中止当前 AI 请求。服务商可能仍已处理或计费，请在平台核对用量；不会自动重试。");
@@ -754,9 +815,53 @@ export default function AIWorkspace(){
             </>}
           </div>}
 
+          <h3>项目跨来源联合分析</h3>
+          <p className="privacy-note">只列出本机缓存的个人任务、当前已同步的 Canvas 作业和当前邮箱邮件头。逐项授权并选择最多 6 项；不读取正文、附件或整门课程，不自动联网获取资料。邮件日期是发送时间，不是截止时间。</p>
+          <button type="button" disabled={busy||sending||!!preview} onClick={()=>void refreshContext()}>刷新可选本机来源</button>
+          <label className="planner-select"><input type="checkbox" checked={!!contextAction?.enabled}
+            disabled={busy||sending||!!preview} onChange={e=>void changeContextAction(e.target.checked)}/>
+            单独允许项目联合分析（只读建议）</label>
+          {contextSources.length===0&&<p className="privacy-note">尚无可选来源，或未刷新；请先连接并完成现有模块同步。</p>}
+          <div className="planner-candidates">
+            {contextSources.map(source=>{
+              const key=contextKey(source),grant=contextGrant(source);
+              const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":"邮件头";
+              return <div key={key} className="planner-select">
+                <div><strong>{kind} · {source.title}</strong><small>{source.date??"无日期"}</small></div>
+                <label><input type="checkbox" checked={!!grant?.canReadLocal} disabled={busy||sending||!!preview}
+                  onChange={e=>void changeContextGrant(source,"local",e.target.checked)}/>本机读取</label>
+                <label><input type="checkbox" checked={!!grant?.canSendRemote} disabled={busy||sending||!!preview||!grant?.canReadLocal}
+                  onChange={e=>void changeContextGrant(source,"remote",e.target.checked)}/>模型外传</label>
+                <label><input type="checkbox" checked={contextSelected.includes(key)}
+                  disabled={busy||sending||!!preview||!grant?.canReadLocal||!grant?.canSendRemote||
+                    (!contextSelected.includes(key)&&contextSelected.length>=6)}
+                  onChange={e=>setContextSelected(old=>e.target.checked?[...old,key]:old.filter(x=>x!==key))}/>本轮选择</label>
+              </div>;
+            })}
+          </div>
+          {projectGrants.filter(g=>(g.sourceType==="canvas-assignment"||g.sourceType==="mail-header")&&!g.revokedAt&&
+            !contextSources.some(s=>s.sourceType===g.sourceType&&s.sourceId===g.sourceId)).map(g=>
+              <button key={g.sourceType+g.sourceId} type="button" disabled={busy||sending||!!preview}
+                onClick={()=>void changeContextGrant({sourceType:g.sourceType as "canvas-assignment"|"mail-header",sourceId:g.sourceId,title:"",date:null,priority:null},"local",false)}>
+                撤销未列出的 {g.sourceType==="mail-header"?"邮件":"Canvas"} 来源授权 · {g.sourceId.slice(0,8)}
+              </button>)}
+          <form className="ai-config-form" onSubmit={e=>void prepareContext(e)}>
+            <label>联合分析问题<textarea value={contextQuestion} maxLength={1500} required
+              disabled={busy||sending||!!preview} onChange={e=>setContextQuestion(e.target.value)}
+              placeholder="例如：根据作业和邮件主题，建议我优先核对哪些学习事项？"/></label>
+            <button className="primary-button" type="submit" disabled={busy||sending||!!preview||!status.connected||
+              !contextAction?.enabled||!contextSelected.length||status.remainingToday===0}>预览本轮将外传的摘要</button>
+          </form>
+          {contextAnswer&&<div className="ai-answer">
+            <h3>{contextAnswer.status==="answered"?"联合分析建议（非已执行事项）":"证据不足"}</h3>
+            <p className="ai-answer-text">{contextAnswer.answer}</p>
+            <ol>{contextAnswer.citations.map(c=><li key={c.evidenceId}>[{c.evidenceId}] {c.sourceType} · {c.title} · {c.date??"无日期"}</li>)}</ol>
+            <small>仅核验引用 ID 和本机摘要，不保证模型推理正确。模型：{contextAnswer.providerModel}</small>
+          </div>}
+
           <h3>尚未开放的高影响动作（默认拒绝）</h3>
           <div className="planner-candidates">
-            {projectActions.filter(action=>action.action!=="planning.propose"&&action.action!=="knowledge.answer").map(action=><label key={action.action} className="planner-select">
+            {projectActions.filter(action=>action.action!=="planning.propose"&&action.action!=="knowledge.answer"&&action.action!=="context.analyze").map(action=><label key={action.action} className="planner-select">
               <input type="checkbox" checked={action.enabled}
                 disabled={!action.available||busy||sending}
                 onChange={event=>void setPlanningPermission(event.target.checked)}/>
