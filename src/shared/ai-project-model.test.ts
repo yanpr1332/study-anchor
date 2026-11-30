@@ -23,6 +23,18 @@ describe("strict AI project IPC contracts",()=>{
     expect(()=>parseAIProjectSourceGrant({...valid,canReadLocal:false,canSendRemote:false})).toThrow();
     expect(()=>parseAIProjectSourceGrant({...valid,sourceType:"mail-message"})).toThrow();
   });
+  it("accepts only UUID-backed knowledge-document grants as a separate source type",()=>{
+    const document="fc926d48-ac41-46a1-8a4c-e9308b32b309";
+    const valid={projectId:project,sourceType:"knowledge-document",sourceId:document,
+      canReadLocal:true,canSendRemote:false,expiresAt:null};
+    expect(parseAIProjectSourceGrant(valid)).toMatchObject({
+      sourceType:"knowledge-document",sourceId:document,canReadLocal:true,canSendRemote:false,
+    });
+    expect(parseAIProjectSourceRevoke({
+      projectId:project,sourceType:"knowledge-document",sourceId:document,
+    })).toMatchObject({sourceType:"knowledge-document",sourceId:document});
+    expect(()=>parseAIProjectSourceGrant({...valid,sourceId:"../../private.txt"})).toThrow();
+  });
   it("requires canonical UTC expiries and exact revoke/action payloads",()=>{
     const valid={projectId:project,sourceType:"task",sourceId:task,
       canReadLocal:true,canSendRemote:false,expiresAt:"2026-11-27T00:00:00.000Z"};
@@ -33,6 +45,8 @@ describe("strict AI project IPC contracts",()=>{
     expect(()=>parseAIProjectSourceRevoke({projectId:project,sourceType:"task",sourceId:task,all:true})).toThrow();
     expect(parseAIProjectActionGrant({projectId:project,action:"planning.propose",
       enabled:true,expiresAt:null})).toMatchObject({action:"planning.propose",enabled:true});
+    expect(parseAIProjectActionGrant({projectId:project,action:"knowledge.answer",
+      enabled:true,expiresAt:null})).toMatchObject({action:"knowledge.answer",enabled:true});
     expect(()=>parseAIProjectActionGrant({projectId:project,action:"shell.exec",
       enabled:true,expiresAt:null})).toThrow();
   });
