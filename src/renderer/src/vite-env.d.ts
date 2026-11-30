@@ -56,6 +56,7 @@ import type {
 } from "../../shared/ai-model";
 
 import type { AIPlanPrepareInput, AIPlanAccepted } from "../../shared/ai-plan-model";
+import type { AIProjectKnowledgePrepareInput,AIProjectKnowledgeAccepted } from "../../shared/ai-project-knowledge-model";
 import type {
   AIProject,AIProjectCreateInput,AIProjectRenameInput,
   AIProjectSourceGrant,AIProjectSourceGrantInput,AIProjectSourceRevokeInput,
@@ -165,6 +166,11 @@ declare global {
         planPrepare: (selection: AIPlanPrepareInput) => Promise<AIPreview>;
         planConfirm: (approvalId: string) => Promise<AIPlanAccepted>;
         planCancel:()=>Promise<{cancelled:true}>;
+        knowledge:{
+          prepare:(input:AIProjectKnowledgePrepareInput)=>Promise<AIPreview>;
+          confirm:(approvalId:string)=>Promise<AIProjectKnowledgeAccepted>;
+          cancel:()=>Promise<{cancelled:true}>;
+        };
         projects:{
           list:()=>Promise<AIProject[]>;
           create:(input:AIProjectCreateInput)=>Promise<AIProject>;
