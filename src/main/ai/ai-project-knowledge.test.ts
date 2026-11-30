@@ -37,11 +37,12 @@ function setup(){
   const confirm=vi.fn(async(_id:string,_at?:Date,authorize?:()=>void,_scope?:AIApprovalScope)=>{
     authorize?.();return answer;
   });
+  const search=vi.fn(async(query:string,documentIds:readonly string[])=>
+    knowledge.search(query,documentIds));
   const coordinator=new AIProjectKnowledgeCoordinator(
-    {prepare,confirm},projects,knowledge,
-    async(query,documentIds)=>knowledge.search(query,documentIds),()=>now,
+    {prepare,confirm},projects,knowledge,search,()=>now,
   );
-  return {projects,knowledge,project,first,second,grant,enable,prepare,confirm,coordinator};
+  return {projects,knowledge,project,first,second,grant,enable,prepare,confirm,coordinator,search};
 }
 afterEach(()=>{while(stores.length)stores.pop()!.close();});
 
@@ -156,6 +157,59 @@ describe("AI project knowledge retrieval with source-scoped consent and verified
       model:"gpt-4.1-mini",usage:{inputTokens:10,outputTokens:10},createdAt:now.toISOString(),
     });
     await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("citations failed validation");
+  });
+
+  it("does not resurrect a preview when cancellation occurs during local retrieval",async()=>{
+    const f=setup();f.grant(f.first.id);f.enable();
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    f.search.mockImplementationOnce(async(query,ids)=>{
+      await gate;return f.knowledge.search(query,ids);
+    });
+    const request=f.coordinator.prepare({projectId:f.project.id,documentIds:[f.first.id],question:"Pomodoro"});
+    f.coordinator.cancel();
+    release();
+    await expect(request).rejects.toThrow("canceled or replaced");
+    expect(f.prepare).not.toHaveBeenCalled();
+    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("expired or was replaced");
+  });
+
+  it("a late old retrieval cannot overwrite the newer project preview",async()=>{
+    const f=setup();f.grant(f.first.id);f.grant(f.second.id);f.enable();
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    f.search.mockImplementationOnce(async(query,ids)=>{
+      await gate;return f.knowledge.search(query,ids);
+    });
+    const old=f.coordinator.prepare({projectId:f.project.id,documentIds:[f.first.id],question:"Pomodoro"});
+    const newer=await f.coordinator.prepare({projectId:f.project.id,documentIds:[f.second.id],question:"Spaced repetition"});
+    expect(newer.prompt).toContain("Spaced repetition notes");
+    release();
+    await expect(old).rejects.toThrow("canceled or replaced");
+    expect(f.prepare).toHaveBeenCalledTimes(1);
+    const accepted=await f.coordinator.confirm(approvalId);
+    expect(accepted.citations[0].documentId).toBe(f.second.id);
+  });
+
+  it("stops keyword fallback and passage reads when a source is revoked during retrieval",async()=>{
+    const f=setup();f.grant(f.first.id);f.enable();
+    const passage=vi.spyOn(f.knowledge,"getPassage");
+    f.search.mockImplementationOnce(async()=>{
+      f.projects.revokeSourceGrant({projectId:f.project.id,sourceType:"knowledge-document",sourceId:f.first.id},now);
+      return [];
+    });
+    await expect(f.coordinator.prepare({projectId:f.project.id,documentIds:[f.first.id],question:"What is Pomodoro?"}))
+      .rejects.toThrow("local reading");
+    expect(f.search).toHaveBeenCalledTimes(1);
+    expect(passage).not.toHaveBeenCalled();
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
+
+  it("accepts multiline questions without passing control characters to the lexical search",async()=>{
+    const f=setup();f.grant(f.first.id);f.enable();
+    const preview=await f.coordinator.prepare({projectId:f.project.id,documentIds:[f.first.id],question:"Pomodoro\nstudy method"});
+    expect(f.search).toHaveBeenCalledWith("Pomodoro study method",[f.first.id]);
+    expect(preview.prompt).toContain("Pomodoro lecture notes");
   });
 
   it("cancellation discards the pending project knowledge approval",async()=>{
