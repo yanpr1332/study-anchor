@@ -816,7 +816,7 @@ export default function AIWorkspace(){
           </div>}
 
           <h3>项目跨来源联合分析</h3>
-          <p className="privacy-note">可联合选择个人任务、当前账号 Canvas 作业、邮件头、按需读取的邮件纯文本正文和知识库检索片段。每项分别授权应用读取与模型外传；正文仅在点击预览时通过只读 IMAP 按需读取，不缓存、不读取附件。每轮最多 6 项来源、2 封正文、3 份知识文档和 6 条证据，并限制输入预算；不读取附件或整门课程，不自动联网获取其他资料。邮件日期是发送时间，不是截止时间。</p>
+          <p className="privacy-note">可联合选择个人任务、当前账号 Canvas 作业、邮件头、按需读取的邮件纯文本正文和知识库检索片段。每项分别授权应用读取与模型外传；正文仅在点击预览时通过只读 IMAP 按需读取，不缓存、不读取附件。每轮最多 6 项来源、2 封正文、3 份知识文档和 6 条证据，并限制输入预算（估算输入不超过 5000 tokens）；不读取附件或整门课程，不自动联网获取其他资料。邮件日期是发送时间，不是截止时间。</p>
           <button type="button" disabled={busy||sending||!!preview} onClick={()=>void refreshContext()}>刷新可选本机来源</button>
           <label className="planner-select"><input type="checkbox" checked={!!contextAction?.enabled}
             disabled={busy||sending||!!preview} onChange={e=>void changeContextAction(e.target.checked)}/>

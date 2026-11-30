@@ -1,6 +1,6 @@
 import {describe,it,expect,vi,afterEach} from "vitest";
 import {AIProjectStore} from "./ai-project-store";
-import {AIProjectContextCoordinator,contextSnapshots} from "./ai-project-context";
+import {AIProjectContextCoordinator,contextSnapshots,estimateContextTokens} from "./ai-project-context";
 import type {LocalTask} from "../../shared/local-model";
 import type {MailRecord} from "../../shared/mail-model";
 import type {KnowledgeDocument,KnowledgePassage,KnowledgeSearchHit} from "../../shared/knowledge-model";
@@ -85,7 +85,7 @@ describe("project context analysis",()=>{
   it("rejects a changed mailbox or assignment before network confirmation",async()=>{
     const f=setup();f.grant(1);f.grant(2);f.enable();await f.coordinator.prepare(f.request);
     f.replace(contextSnapshots([task,canvas],scope,[{...mail,uidValidity:5}],mail.account));
-    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("changed; review again");
+    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("no longer available");
     expect(f.confirm).not.toHaveBeenCalled();
   });
   it("checks revocation after credential resolution immediately before network I/O",async()=>{
@@ -134,7 +134,7 @@ describe("project context analysis",()=>{
     const f=setup();f.grant(4);f.enable();
     await f.coordinator.prepare({...f.request,sources:[f.keys[4]]});
     f.replaceDocuments([{...document,revision:2,contentHash:"b".repeat(64)}]);
-    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("no longer available");
+    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("changed; review again");
     expect(f.confirm).not.toHaveBeenCalled();
   });
   it("enforces body/document source caps and forbids selecting both a mail header and its body",()=>{
@@ -146,6 +146,10 @@ describe("project context analysis",()=>{
     const ids=["ec926d48-ac41-46a1-8a4c-e9308b32b302","ec926d48-ac41-46a1-8a4c-e9308b32b303","ec926d48-ac41-46a1-8a4c-e9308b32b304","ec926d48-ac41-46a1-8a4c-e9308b32b305"];
     expect(()=>parseContextPrepare({projectId,question:"Q",sources:ids.slice(0,3).map(sourceId=>({sourceType:"mail-body",sourceId}))})).toThrow("at most 2");
     expect(()=>parseContextPrepare({projectId,question:"Q",sources:ids.map(sourceId=>({sourceType:"knowledge-document",sourceId}))})).toThrow("at most 3");
+  });
+  it("uses a conservative input-token estimate for mixed English and CJK prompts",()=>{
+    expect(estimateContextTokens("x".repeat(3500))).toBe(1000);
+    expect(estimateContextTokens("中".repeat(6001))).toBeGreaterThan(5000);
   });
   it("rejects invented citations and consumes approval only once",async()=>{
     const f=setup();f.grant(1);f.grant(2);f.enable();await f.coordinator.prepare(f.request);
