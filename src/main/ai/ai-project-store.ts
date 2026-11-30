@@ -268,7 +268,7 @@ export class AIProjectStore{
   authorizeSources(rawProjectId:unknown,sourceType:AIProjectSourceType,
     sourceIds:readonly string[],destination:AIProjectDestination,now=new Date()):void{
     const id=parseAIProjectId(rawProjectId),stamp=utc(now);
-    if((sourceType!=="task"&&sourceType!=="knowledge-document"&&sourceType!=="canvas-assignment"&&sourceType!=="mail-header")||!Array.isArray(sourceIds)||sourceIds.length<1||
+    if((sourceType!=="task"&&sourceType!=="knowledge-document"&&sourceType!=="canvas-assignment"&&sourceType!=="mail-header"&&sourceType!=="mail-body")||!Array.isArray(sourceIds)||sourceIds.length<1||
       sourceIds.length>8||
       sourceIds.some(x=>typeof x!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x)))
       throw Error("Invalid AI project source scope");

@@ -828,6 +828,11 @@ export default function AIWorkspace(){
                 ((source.sourceType==="mail-header"&&candidate.sourceType==="mail-body")||
                  (source.sourceType==="mail-body"&&candidate.sourceType==="mail-header")));
               const mailConflict=!!counterpart&&contextSelected.includes(contextKey(counterpart));
+              const selectedBodyCount=contextSelected.filter(selected=>contextSources.find(x=>contextKey(x)===selected)?.sourceType==="mail-body").length;
+              const selectedDocumentCount=contextSelected.filter(selected=>contextSources.find(x=>contextKey(x)===selected)?.sourceType==="knowledge-document").length;
+              const sourceTypeLimitConflict=!contextSelected.includes(key)&&
+                ((source.sourceType==="mail-body"&&selectedBodyCount>=2)||
+                 (source.sourceType==="knowledge-document"&&selectedDocumentCount>=3));
               const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":source.sourceType==="mail-header"?"邮件头":source.sourceType==="mail-body"?"邮件正文（按需读取）":"知识库文档（本机检索）";
               return <div key={key} className="planner-select">
                 <div><strong>{kind} · {source.title}</strong><small>{source.date??"无日期"}</small></div>
@@ -836,7 +841,7 @@ export default function AIWorkspace(){
                 <label><input type="checkbox" checked={!!grant?.canSendRemote} disabled={busy||sending||!!preview||!grant?.canReadLocal}
                   onChange={e=>void changeContextGrant(source,"remote",e.target.checked)}/>模型外传</label>
                 <label><input type="checkbox" checked={contextSelected.includes(key)}
-                  disabled={busy||sending||!!preview||!grant?.canReadLocal||!grant?.canSendRemote||mailConflict||
+                  disabled={busy||sending||!!preview||!grant?.canReadLocal||!grant?.canSendRemote||mailConflict||sourceTypeLimitConflict||
                     (!contextSelected.includes(key)&&contextSelected.length>=6)}
                   onChange={e=>setContextSelected(old=>e.target.checked?[...old,key]:old.filter(x=>x!==key))}/>本轮选择</label>
               </div>;
