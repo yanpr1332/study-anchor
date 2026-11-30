@@ -65,6 +65,8 @@ import type {
   AIProjectActionGrant,AIProjectActionGrantInput,AIProjectAuditEvent,
 } from "../shared/ai-project-model";
 
+import type {ContextPrepareInput,ContextAccepted,ContextSource} from "../shared/ai-project-context-model";
+
 const desktopApi = Object.freeze({
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.appPing) as Promise<{ ok: true }>,
   getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.appGetVersion) as Promise<string>,
@@ -241,6 +243,12 @@ const desktopApi = Object.freeze({
       confirm:(approvalId:string)=>
         ipcRenderer.invoke(IPC_CHANNELS.aiProjectKnowledgeConfirm,approvalId) as Promise<AIProjectKnowledgeAccepted>,
       cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectKnowledgeCancel) as Promise<{cancelled:true}>,
+    }),
+    context:Object.freeze({
+      catalog:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextCatalog) as Promise<ContextSource[]>,
+      prepare:(input:ContextPrepareInput)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextPrepare,input) as Promise<AIPreview>,
+      confirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextConfirm,id) as Promise<ContextAccepted>,
+      cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextCancel) as Promise<{cancelled:true}>,
     }),
     projects:Object.freeze({
       list:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectsList) as Promise<AIProject[]>,

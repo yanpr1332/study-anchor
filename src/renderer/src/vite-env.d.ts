@@ -63,6 +63,8 @@ import type {
   AIProjectActionGrant,AIProjectActionGrantInput,AIProjectAuditEvent,
 } from "../../shared/ai-project-model";
 
+import type {ContextPrepareInput,ContextAccepted,ContextSource} from "../../shared/ai-project-context-model";
+
 declare global {
   interface Window {
     desktop: {
@@ -169,6 +171,12 @@ declare global {
         knowledge:{
           prepare:(input:AIProjectKnowledgePrepareInput)=>Promise<AIPreview>;
           confirm:(approvalId:string)=>Promise<AIProjectKnowledgeAccepted>;
+          cancel:()=>Promise<{cancelled:true}>;
+        };
+        context:{
+          catalog:()=>Promise<ContextSource[]>;
+          prepare:(input:ContextPrepareInput)=>Promise<AIPreview>;
+          confirm:(id:string)=>Promise<ContextAccepted>;
           cancel:()=>Promise<{cancelled:true}>;
         };
         projects:{
