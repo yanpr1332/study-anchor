@@ -672,6 +672,83 @@ export default function AIWorkspace(){
           <p className="privacy-note">项目已授权 {projectGrants.filter(item=>item.sourceType==="task"&&item.canReadLocal&&item.revokedAt===null&&
             (!item.expiresAt||Date.parse(item.expiresAt)>Date.now())).length} 项任务；
             已选择 {chosen.length}/8 项用于本次规划。任务描述、Canvas 链接和其他任务不会发送。</p>
+          <h3>知识库文档授权</h3>
+          <p className="privacy-note">
+            只允许选中的文档参与本次检索。每份文档都要分别授权本机读取和发送到当前模型服务端点；
+            仅检索到的少量片段会进入预览，不会发送整份文件、原始文件路径或未选中的文档。
+          </p>
+          <div className="button-row">
+            <button className="secondary-button" type="button" disabled={busy||sending}
+              onClick={()=>void refreshKnowledgeDocuments()}>刷新本机知识库清单</button>
+            <small>{knowledgeDocuments.length} 份本机文档 · 最多选择 5 份</small>
+          </div>
+          <div className="planner-candidates ai-draft-candidates" aria-label="项目知识库文档授权">
+            {knowledgeDocuments.slice(0,80).map(doc=>{
+              const grant=projectGrants.find(item=>
+                item.sourceType==="knowledge-document"&&item.sourceId===doc.id);
+              const local=!!grant?.canReadLocal&&grant.revokedAt===null&&
+                (!grant.expiresAt||Date.parse(grant.expiresAt)>Date.now());
+              const remote=local&&!!grant?.canSendRemote;
+              return <div key={doc.id} className="planner-select ai-project-resource">
+                <strong>{doc.title}</strong>
+                <span>{doc.format.toUpperCase()} · {doc.chunkCount} 个检索片段 · 版本 {doc.revision} · {doc.byteLength.toLocaleString()} 字节</span>
+                <label>
+                  <input type="checkbox" checked={local} disabled={busy||sending}
+                    onChange={event=>void setKnowledgePermission(doc.id,"local",event.target.checked)}/>
+                  允许此项目在本机读取这份文档
+                </label>
+                <label>
+                  <input type="checkbox" checked={remote} disabled={busy||sending||!local}
+                    onChange={event=>void setKnowledgePermission(doc.id,"remote",event.target.checked)}/>
+                  允许将本次检索到的片段发送给当前模型服务端点
+                </label>
+                <label>
+                  <input type="checkbox" checked={selectedKnowledgeIds.includes(doc.id)}
+                    disabled={busy||sending||!!preview||!local||!remote||!knowledgeAction?.enabled}
+                    onChange={event=>setSelectedKnowledgeIds(items=>event.target.checked
+                      ?items.length<5?[...items,doc.id]:items
+                      :items.filter(id=>id!==doc.id))}/>
+                  选入本次知识问答
+                </label>
+                {grant?.expiresAt&&<small>授权到期：{new Date(grant.expiresAt).toLocaleString("zh-CN")}</small>}
+              </div>;
+            })}
+            {knowledgeDocuments.length===0&&<p>本机知识库尚无文档。请先在知识库模块导入资料。</p>}
+            {knowledgeDocuments.length>80&&<p>当前仅显示最近更新的 80 份文档，请先整理知识库范围。</p>}
+          </div>
+          <p className="privacy-note">已授权知识库文档：{projectGrants.filter(item=>
+            item.sourceType==="knowledge-document"&&item.canReadLocal&&item.revokedAt===null&&
+            (!item.expiresAt||Date.parse(item.expiresAt)>Date.now())).length} 份；
+            本次已选 {selectedKnowledgeIds.length}/5 份。</p>
+          <h3>项目知识问答</h3>
+          <form className="ai-config-form" onSubmit={event=>void prepareKnowledge(event)}>
+            <label>针对已选知识库资料提出问题
+              <textarea rows={4} maxLength={1500} required value={knowledgeQuestion}
+                disabled={busy||sending||!!preview}
+                placeholder="例如：比较两份资料对间隔重复学习的建议，并指出各自依据。"
+                onChange={event=>setKnowledgeQuestion(event.target.value)}/>
+            </label>
+            <div className="ai-char-count">{knowledgeQuestion.length}/1,500 字符 · 仅检索本次已选文档</div>
+            <button className="primary-button" type="submit"
+              disabled={busy||sending||!!preview||!status.connected||status.remainingToday===0||
+                !activeProject||!knowledgeAction?.enabled||selectedKnowledgeIds.length===0}>
+              检索授权资料并预览将发送的片段
+            </button>
+          </form>
+          {knowledgeAnswer&&<div className="ai-answer ai-project-knowledge-answer" role="region" aria-label="项目知识问答结果">
+            <h3>{knowledgeAnswer.status==="answered"?"有来源支持的回答":"证据不足"}</h3>
+            <p className="ai-answer-text">{knowledgeAnswer.answer}</p>
+            <small>模型：{knowledgeAnswer.providerModel} · 输入 token：{knowledgeAnswer.usage.inputTokens??"未提供"} · 输出 token：{knowledgeAnswer.usage.outputTokens??"未提供"}</small>
+            {knowledgeAnswer.citations.length>0&&<>
+              <strong>已核验的本机来源</strong>
+              <ol>{knowledgeAnswer.citations.map(citation=><li key={citation.evidenceId}>
+                <strong>[{citation.evidenceId}] {citation.documentTitle}</strong>
+                <small>{citation.pageNumber!==null?"第 "+citation.pageNumber+" 页 · ":""}片段 {citation.ordinal+1} · 文档版本 {citation.documentRevision}</small>
+                <p>{citation.excerpt}</p>
+              </li>)}</ol>
+            </>}
+          </div>}
+
           <h3>尚未开放的高影响动作（默认拒绝）</h3>
           <div className="planner-candidates">
             {projectActions.filter(action=>action.action!=="planning.propose"&&action.action!=="knowledge.answer").map(action=><label key={action.action} className="planner-select">
