@@ -52,14 +52,14 @@ export class AIProjectStore{
     this.db.exec("PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON;");
     if(path!==":memory:")this.db.exec("PRAGMA journal_mode=WAL");
     const version=Number((this.db.prepare("PRAGMA user_version").get() as {user_version:number}).user_version);
-    if(version>3){this.db.close();throw Error("AI project database is newer than this application");}
+    if(version>4){this.db.close();throw Error("AI project database is newer than this application");}
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS ai_projects("+
       "id TEXT PRIMARY KEY,name TEXT NOT NULL,purpose TEXT NOT NULL,"+
       "created_at TEXT NOT NULL,updated_at TEXT NOT NULL,archived_at TEXT);"+
       "CREATE TABLE IF NOT EXISTS ai_project_source_grants("+
       "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
-      "source_type TEXT NOT NULL CHECK(source_type IN ('task','knowledge-document')),source_id TEXT NOT NULL,"+
+      "source_type TEXT NOT NULL CHECK(source_type IN ('task','knowledge-document','canvas-assignment','mail-header')),source_id TEXT NOT NULL,"+
       "can_read_local INTEGER NOT NULL CHECK(can_read_local IN (0,1)),"+
       "can_send_remote INTEGER NOT NULL CHECK(can_send_remote IN (0,1)),"+
       "expires_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,revoked_at TEXT,"+
@@ -70,7 +70,7 @@ export class AIProjectStore{
       "CREATE TABLE IF NOT EXISTS ai_project_action_grants("+
       "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
       "action TEXT NOT NULL CHECK(action IN ("+
-      "'planning.propose','knowledge.answer','task.write','calendar.write','mail.send','file.write','external.tool')),"+
+      "'planning.propose','knowledge.answer','context.analyze','task.write','calendar.write','mail.send','file.write','external.tool')),"+
       "enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),expires_at TEXT,updated_at TEXT NOT NULL,"+
       "PRIMARY KEY(project_id,action));"+
       "CREATE TABLE IF NOT EXISTS ai_project_audit("+
@@ -81,56 +81,36 @@ export class AIProjectStore{
       "CREATE INDEX IF NOT EXISTS ai_project_audit_recent "+
       "ON ai_project_audit(project_id,occurred_at DESC);"
     );
-    if(version===0)this.db.exec("PRAGMA user_version=3");
-    else if(version===1){
+    if(version===0)this.db.exec("PRAGMA user_version=4");
+    else if(version>=1&&version<=3){
       // Rebuild constrained tables transactionally; existing grants and audit
       // records survive, while the new knowledge action remains disabled by default.
       this.db.exec("BEGIN IMMEDIATE");
       try{
         this.db.exec(
-          "CREATE TABLE ai_project_source_grants_v3("+
+          "CREATE TABLE ai_project_source_grants_v4("+
           "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
-          "source_type TEXT NOT NULL CHECK(source_type IN ('task','knowledge-document')),"+
+          "source_type TEXT NOT NULL CHECK(source_type IN ('task','knowledge-document','canvas-assignment','mail-header')),"+
           "source_id TEXT NOT NULL,"+
           "can_read_local INTEGER NOT NULL CHECK(can_read_local IN (0,1)),"+
           "can_send_remote INTEGER NOT NULL CHECK(can_send_remote IN (0,1)),"+
           "expires_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,revoked_at TEXT,"+
           "PRIMARY KEY(project_id,source_type,source_id),"+
           "CHECK(can_send_remote=0 OR can_read_local=1));"+
-          "INSERT INTO ai_project_source_grants_v3 SELECT * FROM ai_project_source_grants;"+
+          "INSERT INTO ai_project_source_grants_v4 SELECT * FROM ai_project_source_grants;"+
           "DROP TABLE ai_project_source_grants;"+
-          "ALTER TABLE ai_project_source_grants_v3 RENAME TO ai_project_source_grants;"+
+          "ALTER TABLE ai_project_source_grants_v4 RENAME TO ai_project_source_grants;"+
           "CREATE INDEX ai_project_grants_by_source ON ai_project_source_grants(source_type,source_id);"+
-          "CREATE TABLE ai_project_action_grants_v3("+
+          "CREATE TABLE ai_project_action_grants_v4("+
           "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
           "action TEXT NOT NULL CHECK(action IN ("+
-          "'planning.propose','knowledge.answer','task.write','calendar.write','mail.send','file.write','external.tool')),"+
+          "'planning.propose','knowledge.answer','context.analyze','task.write','calendar.write','mail.send','file.write','external.tool')),"+
           "enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),expires_at TEXT,updated_at TEXT NOT NULL,"+
           "PRIMARY KEY(project_id,action));"+
-          "INSERT INTO ai_project_action_grants_v3 SELECT * FROM ai_project_action_grants;"+
+          "INSERT INTO ai_project_action_grants_v4 SELECT * FROM ai_project_action_grants;"+
           "DROP TABLE ai_project_action_grants;"+
-          "ALTER TABLE ai_project_action_grants_v3 RENAME TO ai_project_action_grants;"+
-          "PRAGMA user_version=3;"
-        );
-        this.db.exec("COMMIT");
-      }catch(error){this.db.exec("ROLLBACK");this.db.close();throw error;}
-    }else if(version===2){
-      // Early v2 databases could have the knowledge source type but an action
-      // CHECK constraint that omitted knowledge.answer. Rebuild only that
-      // constrained table, preserving every existing permission row.
-      this.db.exec("BEGIN IMMEDIATE");
-      try{
-        this.db.exec(
-          "CREATE TABLE ai_project_action_grants_v3("+
-          "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
-          "action TEXT NOT NULL CHECK(action IN ("+
-          "'planning.propose','knowledge.answer','task.write','calendar.write','mail.send','file.write','external.tool')),"+
-          "enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),expires_at TEXT,updated_at TEXT NOT NULL,"+
-          "PRIMARY KEY(project_id,action));"+
-          "INSERT INTO ai_project_action_grants_v3 SELECT * FROM ai_project_action_grants;"+
-          "DROP TABLE ai_project_action_grants;"+
-          "ALTER TABLE ai_project_action_grants_v3 RENAME TO ai_project_action_grants;"+
-          "PRAGMA user_version=3;"
+          "ALTER TABLE ai_project_action_grants_v4 RENAME TO ai_project_action_grants;"+
+          "PRAGMA user_version=4;"
         );
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");this.db.close();throw error;}
@@ -288,7 +268,7 @@ export class AIProjectStore{
   authorizeSources(rawProjectId:unknown,sourceType:AIProjectSourceType,
     sourceIds:readonly string[],destination:AIProjectDestination,now=new Date()):void{
     const id=parseAIProjectId(rawProjectId),stamp=utc(now);
-    if((sourceType!=="task"&&sourceType!=="knowledge-document")||!Array.isArray(sourceIds)||sourceIds.length<1||
+    if((sourceType!=="task"&&sourceType!=="knowledge-document"&&sourceType!=="canvas-assignment"&&sourceType!=="mail-header")||!Array.isArray(sourceIds)||sourceIds.length<1||
       sourceIds.length>8||
       sourceIds.some(x=>typeof x!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x)))
       throw Error("Invalid AI project source scope");

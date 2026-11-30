@@ -66,7 +66,7 @@ describe("local AI project authorization registry",()=>{
       .toMatchObject({enabled:true,available:true});
     expect(()=>db.authorizeAction(projectId,"knowledge.answer",now)).not.toThrow();
   });
-  it("migrates v1 task grants and action grants without losing data",()=>{
+  it.each([1,3])("migrates v%i task grants and action grants without losing data",(version)=>{
     const dir=mkdtempSync(join(tmpdir(),"study-anchor-ai-project-v1-"));
     const path=join(dir,"projects.sqlite");
     let legacyProject="";
@@ -82,7 +82,7 @@ describe("local AI project authorization registry",()=>{
       raw.exec("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;"+
         "CREATE TABLE ai_project_source_grants_v1("+
         "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
-        "source_type TEXT NOT NULL CHECK(source_type='task'),source_id TEXT NOT NULL,"+
+        (version===1?"source_type TEXT NOT NULL CHECK(source_type='task'),source_id TEXT NOT NULL,":"source_type TEXT NOT NULL CHECK(source_type IN ('task','knowledge-document')),source_id TEXT NOT NULL,")+
         "can_read_local INTEGER NOT NULL CHECK(can_read_local IN (0,1)),"+
         "can_send_remote INTEGER NOT NULL CHECK(can_send_remote IN (0,1)),"+
         "expires_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,revoked_at TEXT,"+
@@ -94,13 +94,13 @@ describe("local AI project authorization registry",()=>{
         "CREATE INDEX ai_project_grants_by_source ON ai_project_source_grants(source_type,source_id);"+
         "CREATE TABLE ai_project_action_grants_v1("+
         "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
-        "action TEXT NOT NULL CHECK(action IN ('planning.propose','task.write','calendar.write','mail.send','file.write','external.tool')),"+
+        (version===1?"action TEXT NOT NULL CHECK(action IN ('planning.propose','task.write','calendar.write','mail.send','file.write','external.tool')),":"action TEXT NOT NULL CHECK(action IN ('planning.propose','knowledge.answer','task.write','calendar.write','mail.send','file.write','external.tool')),")+
         "enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),expires_at TEXT,updated_at TEXT NOT NULL,"+
         "PRIMARY KEY(project_id,action));"+
         "INSERT INTO ai_project_action_grants_v1 SELECT * FROM ai_project_action_grants;"+
         "DROP TABLE ai_project_action_grants;"+
         "ALTER TABLE ai_project_action_grants_v1 RENAME TO ai_project_action_grants;"+
-        "PRAGMA user_version=1; COMMIT; PRAGMA foreign_keys=ON;");
+        "PRAGMA user_version="+version+"; COMMIT; PRAGMA foreign_keys=ON;");
       raw.close();
       const migrated=new AIProjectStore(path);
       try{
@@ -117,7 +117,7 @@ describe("local AI project authorization registry",()=>{
         expect(()=>migrated.authorizeAction(legacyProject,"knowledge.answer",now)).not.toThrow();
       }finally{migrated.close();}
       const check=new DatabaseSync(path);
-      try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(3);}
+      try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(4);}
       finally{check.close();}
     }finally{rmSync(dir,{recursive:true,force:true});}
   });
@@ -152,7 +152,7 @@ describe("local AI project authorization registry",()=>{
           enabled:true,expiresAt:null},now)).toMatchObject({enabled:true,available:true});
         expect(()=>migrated.authorizeAction(legacyProject,"knowledge.answer",now)).not.toThrow();
         const check=new DatabaseSync(path);
-        try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(3);}
+        try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(4);}
         finally{check.close();}
       }finally{migrated.close();}
     }finally{rmSync(dir,{recursive:true,force:true});}

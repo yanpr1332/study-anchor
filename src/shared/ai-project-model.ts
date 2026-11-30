@@ -1,6 +1,6 @@
-export type AIProjectSourceType="task"|"knowledge-document";
+export type AIProjectSourceType="task"|"knowledge-document"|"canvas-assignment"|"mail-header";
 export type AIProjectAction=
-  "planning.propose"|"knowledge.answer"|"task.write"|"calendar.write"|"mail.send"|"file.write"|"external.tool";
+  "planning.propose"|"knowledge.answer"|"context.analyze"|"task.write"|"calendar.write"|"mail.send"|"file.write"|"external.tool";
 export type AIProjectDestination="local"|"configured-model";
 export type AIProjectAuditKind=
   "project.created"|"project.renamed"|"project.archived"|
@@ -39,7 +39,7 @@ export interface AIProjectActionGrantInput{
 }
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ACTIONS:readonly AIProjectAction[]=[
-  "planning.propose","knowledge.answer","task.write","calendar.write","mail.send","file.write","external.tool",
+  "planning.propose","knowledge.answer","context.analyze","task.write","calendar.write","mail.send","file.write","external.tool",
 ];
 function record(raw:unknown):Record<string,unknown>{
   if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid AI project request");
@@ -80,23 +80,23 @@ export function parseAIProjectRename(raw:unknown):AIProjectRenameInput{
 }
 export function parseAIProjectSourceGrant(raw:unknown):AIProjectSourceGrantInput{
   const x=record(raw);exact(x,["projectId","sourceType","sourceId","canReadLocal","canSendRemote","expiresAt"]);
-  if((x.sourceType!=="task"&&x.sourceType!=="knowledge-document")||
+  if((x.sourceType!=="task"&&x.sourceType!=="knowledge-document"&&x.sourceType!=="canvas-assignment"&&x.sourceType!=="mail-header")||
     typeof x.canReadLocal!=="boolean"||typeof x.canSendRemote!=="boolean"||
     (!x.canReadLocal&&x.canSendRemote))
     throw Error("Invalid AI project source permissions");
   if(!x.canReadLocal&&!x.canSendRemote)throw Error("Revoke a source grant instead of saving an empty grant");
   const sourceType=x.sourceType;
   return {projectId:uuid(x.projectId,"project ID"),sourceType,
-    sourceId:uuid(x.sourceId,sourceType==="task"?"task ID":"knowledge document ID"),
+    sourceId:uuid(x.sourceId,"source ID"),
     canReadLocal:x.canReadLocal,canSendRemote:x.canSendRemote,expiresAt:expiry(x.expiresAt)};
 }
 export function parseAIProjectSourceRevoke(raw:unknown):AIProjectSourceRevokeInput{
   const x=record(raw);exact(x,["projectId","sourceType","sourceId"]);
-  if(x.sourceType!=="task"&&x.sourceType!=="knowledge-document")
+  if(x.sourceType!=="task"&&x.sourceType!=="knowledge-document"&&x.sourceType!=="canvas-assignment"&&x.sourceType!=="mail-header")
     throw Error("Unsupported AI project source");
   const sourceType=x.sourceType;
   return {projectId:uuid(x.projectId,"project ID"),sourceType,
-    sourceId:uuid(x.sourceId,sourceType==="task"?"task ID":"knowledge document ID")};
+    sourceId:uuid(x.sourceId,"source ID")};
 }
 export function parseAIProjectActionGrant(raw:unknown):AIProjectActionGrantInput{
   const x=record(raw);exact(x,["projectId","action","enabled","expiresAt"]);
@@ -106,4 +106,4 @@ export function parseAIProjectActionGrant(raw:unknown):AIProjectActionGrantInput
     enabled:x.enabled,expiresAt:expiry(x.expiresAt)};
 }
 export const AI_PROJECT_ACTIONS=ACTIONS;
-export const AI_PROJECT_IMPLEMENTED_ACTIONS:readonly AIProjectAction[]=["planning.propose","knowledge.answer"];
+export const AI_PROJECT_IMPLEMENTED_ACTIONS:readonly AIProjectAction[]=["planning.propose","knowledge.answer","context.analyze"];

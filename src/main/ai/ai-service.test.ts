@@ -64,8 +64,12 @@ describe("paid AI requires explicit one-time approval",()=>{
       .rejects.toThrow("scope mismatch");
     await expect(service.confirm(knowledge.approvalId)).rejects.toThrow("scope mismatch");
     await service.confirm(knowledge.approvalId,new Date(),undefined,"project-knowledge");
-    expect(ask).toHaveBeenCalledTimes(3);
-    expect(ledger.today().used).toBe(3);
+    const context=service.prepare("Project context",new Date(),"project-context");
+    await expect(service.confirm(context.approvalId,new Date(),undefined,"mail")).rejects.toThrow("scope mismatch");
+    service.cancelScope("project-knowledge");
+    await service.confirm(context.approvalId,new Date(),undefined,"project-context");
+    expect(ask).toHaveBeenCalledTimes(4);
+    expect(ledger.today().used).toBe(4);
     ledger.close();
   });
   it("scoped cancellation only invalidates a pending approval from its own domain",async()=>{
