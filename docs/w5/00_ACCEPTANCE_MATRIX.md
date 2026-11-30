@@ -285,7 +285,7 @@ GUI 冒烟清单（逐项记录 通过 / 失败 / 未验证）：
 
 ## V0.2-05 AI 项目知识库来源与可核验引用（2026-11-30）
 
-- **代码实现**：AI project ACL schema v2 扩展 knowledge-document 来源和 knowledge.answer 动作；Main-only scoped exact/fuzzy/semantic retrieval；每轮 1–5 份显式授权文档、最多 6 个片段、每段 ≤500 字符；实际 Prompt 二次确认；严格 JSON 回答和证据 ID 回填本机文档版本/页码/摘录。审批与取消新增 project-knowledge 独立 scope；删除文档自动撤销项目来源授权。详见 [64](64_V02_05_AI_PROJECT_KNOWLEDGE.md)。
+- **代码实现**：AI project ACL schema v3 扩展 knowledge-document 来源和 knowledge.answer 动作，并修复早期 v2 动作约束；Main-only scoped exact/fuzzy/semantic retrieval；每轮 1–5 份显式授权文档、最多 6 个片段、每段 ≤500 字符；实际 Prompt 二次确认；严格 JSON 回答和证据 ID 回填本机文档版本/页码/摘录。审批与取消新增 project-knowledge 独立 scope；删除文档自动撤销项目来源授权。详见 [64](64_V02_05_AI_PROJECT_KNOWLEDGE.md)。
 - **自动化验收**：需通过 schema v1→v2 迁移、来源双重授权、动作授权、选中范围过滤、引用 ID 校验、文档更新/删除/撤权竞态和 Windows/macOS CI。
 - **真机验收未完成**：真实 Provider 请求/计费、Windows/macOS GUI、项目授权重启持久化、删除/更新/撤权期间的网络竞态，以及确认无云端上传，仍需用户分别验证。
 
