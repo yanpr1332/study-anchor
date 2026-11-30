@@ -63,7 +63,7 @@ describe("AI project knowledge retrieval with source-scoped consent and verified
       status:"answered",answer:"Use 25-minute focus blocks followed by 5-minute breaks.",
       citations:[{evidenceId:"E1",documentId:f.first.id,documentTitle:"Pomodoro lecture notes",documentRevision:1}],
     });
-    expect(result.citations[0].excerpt).toContain("25-minute");
+    expect(result.citations[0].excerpt).toContain("25 minutes");
   });
 
   it("retrieves scoped Chinese evidence from a natural-language question without a neural model",async()=>{
@@ -111,7 +111,7 @@ describe("AI project knowledge retrieval with source-scoped consent and verified
     const f=setup();f.grant(f.first.id);f.enable();
     await f.coordinator.prepare({projectId:f.project.id,documentIds:[f.first.id],question:"Pomodoro"});
     f.projects.revokeSourceGrant({projectId:f.project.id,sourceType:"knowledge-document",sourceId:f.first.id},now);
-    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("configured model endpoint transmission");
+    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("local reading");
     expect(f.confirm).not.toHaveBeenCalled();
   });
 
@@ -124,7 +124,7 @@ describe("AI project knowledge retrieval with source-scoped consent and verified
       return {text:JSON.stringify({status:"answered",answer:"A hidden answer.",citations:["E1"]}),
         model:"gpt-4.1-mini",usage:{inputTokens:10,outputTokens:10},createdAt:now.toISOString()};
     });
-    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("already been sent");
+    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("already sent to the selected provider");
   });
 
   it("invalidates a preview if a selected document revision changes",async()=>{
