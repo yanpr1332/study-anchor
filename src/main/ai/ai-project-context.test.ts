@@ -72,7 +72,7 @@ describe("project context analysis",()=>{
     expect(accepted.citations.map(x=>x.sourceType)).toEqual(["canvas-assignment","mail-header"]);
     expect(f.confirm).toHaveBeenCalledWith(approvalId,now,expect.any(Function),"project-context");
   });
-  it("denies missing action, partial consent, wrong project and extra renderer fields before reading sources",()=>{
+  it("denies missing action, partial consent, wrong project and extra renderer fields before reading sources",async()=>{
     const f=setup();f.grant(1);f.grant(2,false);
     await expect(f.coordinator.prepare(f.request)).rejects.toThrow("context.analyze");
     f.enable();await expect(f.coordinator.prepare(f.request)).rejects.toThrow("configured model endpoint transmission");
