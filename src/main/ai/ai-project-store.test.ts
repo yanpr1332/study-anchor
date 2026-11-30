@@ -2,6 +2,7 @@ import {afterEach,describe,expect,it} from "vitest";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {DatabaseSync} from "node:sqlite";
 import {AIProjectStore} from "./ai-project-store";
 import {AI_PROJECT_ACTIONS,parseAIProjectSourceGrant} from "../../shared/ai-project-model";
 
@@ -48,6 +49,22 @@ describe("local AI project authorization registry",()=>{
     expect(results).toContain("denied");
     expect(db.auditEvents(projectId,1)).toHaveLength(1);
     expect(()=>db.auditEvents(projectId,101)).toThrow("Invalid AI project audit limit");
+  });
+  it("authorizes knowledge documents and requires the separate knowledge.answer action",()=>{
+    const db=store();create(db);
+    const documentId="fc926d48-ac41-46a1-8a4c-e9308b32b309";
+    db.setSourceGrant({projectId,sourceType:"knowledge-document",sourceId:documentId,
+      canReadLocal:true,canSendRemote:false,expiresAt:null},now);
+    expect(()=>db.authorizeSources(projectId,"knowledge-document",[documentId],"local",now)).not.toThrow();
+    expect(()=>db.authorizeSources(projectId,"knowledge-document",[documentId],"configured-model",now))
+      .toThrow("configured model endpoint transmission");
+    db.setSourceGrant({projectId,sourceType:"knowledge-document",sourceId:documentId,
+      canReadLocal:true,canSendRemote:true,expiresAt:null},now);
+    expect(()=>db.authorizeSources(projectId,"knowledge-document",[documentId],"configured-model",now)).not.toThrow();
+    expect(()=>db.authorizeAction(projectId,"knowledge.answer",now)).toThrow();
+    expect(db.setActionGrant({projectId,action:"knowledge.answer",enabled:true,expiresAt:null},now))
+      .toMatchObject({enabled:true,available:true});
+    expect(()=>db.authorizeAction(projectId,"knowledge.answer",now)).not.toThrow();
   });
   it("denies implicit, expired and revoked grants, and permits explicit re-authorization",()=>{
     const db=store();create(db);
