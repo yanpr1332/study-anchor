@@ -22,6 +22,9 @@ describe("strict AI project IPC contracts",()=>{
     expect(()=>parseAIProjectSourceGrant({...valid,canReadLocal:false})).toThrow();
     expect(()=>parseAIProjectSourceGrant({...valid,canReadLocal:false,canSendRemote:false})).toThrow();
     expect(()=>parseAIProjectSourceGrant({...valid,sourceType:"mail-message"})).toThrow();
+    expect(parseAIProjectSourceGrant({...valid,sourceType:"mail-body"})).toMatchObject({sourceType:"mail-body"});
+    expect(parseAIProjectSourceRevoke({projectId:project,sourceType:"mail-body",sourceId:task}))
+      .toMatchObject({sourceType:"mail-body",sourceId:task});
   });
   it("accepts only UUID-backed knowledge-document grants as a separate source type",()=>{
     const document="fc926d48-ac41-46a1-8a4c-e9308b32b309";

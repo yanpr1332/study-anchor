@@ -63,7 +63,7 @@ describe("project context analysis",()=>{
   });
   it("uses only selected dual-authorized summaries and authoritative citation labels",async()=>{
     const f=setup();f.grant(1);f.grant(2);f.enable();
-    const preview=await await f.coordinator.prepare(f.request);
+    const preview=await f.coordinator.prepare(f.request);
     expect(preview.prompt).toContain("Canvas assignment");expect(preview.prompt).toContain("Office hours update");
     for(const secret of ["Personal revision","PRIVATE-DESCRIPTION","private-sender","student@example.edu","private.example.edu","<private>"])
       expect(preview.prompt).not.toContain(secret);
@@ -85,7 +85,7 @@ describe("project context analysis",()=>{
   it("rejects a changed mailbox or assignment before network confirmation",async()=>{
     const f=setup();f.grant(1);f.grant(2);f.enable();await f.coordinator.prepare(f.request);
     f.replace(contextSnapshots([task,canvas],scope,[{...mail,uidValidity:5}],mail.account));
-    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("no longer available");
+    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("changed; review again");
     expect(f.confirm).not.toHaveBeenCalled();
   });
   it("checks revocation after credential resolution immediately before network I/O",async()=>{

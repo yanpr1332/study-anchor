@@ -115,7 +115,7 @@ describe("verified online SQLite snapshots",()=>{
       .toBeNull();
   });
 
-  it("snapshots early v2 AI project permissions before the schema v3 repair",async()=>{
+  it("snapshots early v2 AI project permissions before the schema v5 repair",async()=>{
     const dir=fixture(),path=join(dir,"study-anchor-ai-projects.sqlite");
     const projects=new AIProjectStore(path);
     const created=projects.createProject({name:"Local project",purpose:"Keep permissions"});
@@ -125,7 +125,7 @@ describe("verified online SQLite snapshots",()=>{
     const earlyV2=new DatabaseSync(path);
     earlyV2.exec("PRAGMA user_version=2");
     earlyV2.close();
-    const snapshot=await backupBeforeMigration(dir,"study-anchor-ai-projects.sqlite",3);
+    const snapshot=await backupBeforeMigration(dir,"study-anchor-ai-projects.sqlite",5);
     expect(snapshot).toBeTruthy();
     const saved=new DatabaseSync(join(snapshot!,"study-anchor-ai-projects.sqlite"),{readOnly:true});
     expect((saved.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(2);
@@ -137,7 +137,7 @@ describe("verified online SQLite snapshots",()=>{
       expect(upgraded.setActionGrant({projectId:created.id,action:"knowledge.answer",
         enabled:true,expiresAt:null})).toMatchObject({enabled:true,available:true});
     }finally{upgraded.close();}
-    expect(await backupBeforeMigration(dir,"study-anchor-ai-projects.sqlite",3)).toBeNull();
+    expect(await backupBeforeMigration(dir,"study-anchor-ai-projects.sqlite",5)).toBeNull();
   });
 
   it("does not replace originals or silently overwrite existing backups",async()=>{
