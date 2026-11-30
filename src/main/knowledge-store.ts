@@ -698,9 +698,10 @@ export class KnowledgeStore {
 
   /** A search never accepts model vectors from the Renderer. If no trusted
    * local model is attached, or it fails, exact/fuzzy remains unchanged. */
-  async searchWithEmbeddings(input:unknown,provider:LocalEmbeddingProvider|null):
-    Promise<KnowledgeSearchHit[]>{
-    const query=parseKnowledgeQuery(input),lexical=this.search(query);
+  async searchWithEmbeddings(input:unknown,provider:LocalEmbeddingProvider|null,
+    documentScope?:readonly string[]):Promise<KnowledgeSearchHit[]>{
+    const query=parseKnowledgeQuery(input),scope=this.parseSearchDocumentScope(documentScope);
+    const lexical=this.search(query,scope??undefined);
     if(!provider)return lexical;
     let model:LocalEmbeddingModel;
     try{model=parseLocalEmbeddingModel(provider.model);}catch{return lexical;}
@@ -716,17 +717,18 @@ export class KnowledgeStore {
     if(!active||!sameEmbeddingModel(active,model))return lexical;
     type VectorRow={document_id:string;ordinal:number;body:string;title:string;
       revision:number;page_number:number|null;passage_hash:string;vector:Buffer};
-    const records=this.db.prepare(`SELECT c.document_id,c.ordinal,c.body,d.title,
-      d.revision,cp.page_number,v.passage_hash,v.vector
-      FROM knowledge_vectors v JOIN knowledge_chunks c ON v.chunk_id=c.id
-      JOIN knowledge_documents d ON c.document_id=d.id
-      LEFT JOIN knowledge_chunk_pages cp ON cp.document_id=c.document_id
-        AND cp.ordinal=c.ordinal
-      WHERE d.revision=v.document_revision AND v.document_id=d.id
-        AND v.model_id=? AND v.model_revision=? AND v.dimension=?
-      ORDER BY c.document_id,c.ordinal LIMIT ?`)
-      .all(model.id,model.revision,model.dimension,MAX_LOCAL_EMBEDDINGS) as VectorRow[];
-    const semantic: Array<{hit:KnowledgeSearchHit;score:number}>=[];
+    const whereScope=scope?" AND c.document_id IN ("+scope.map(()=>"?").join(",")+")":"";
+    const scopeArgs=scope??[];
+    const records=this.db.prepare(
+      "SELECT c.document_id,c.ordinal,c.body,d.title,d.revision,cp.page_number,v.passage_hash,v.vector "+
+      "FROM knowledge_vectors v JOIN knowledge_chunks c ON v.chunk_id=c.id "+
+      "JOIN knowledge_documents d ON c.document_id=d.id "+
+      "LEFT JOIN knowledge_chunk_pages cp ON cp.document_id=c.document_id AND cp.ordinal=c.ordinal "+
+      "WHERE d.revision=v.document_revision AND v.document_id=d.id "+
+      "AND v.model_id=? AND v.model_revision=? AND v.dimension=?"+whereScope+
+      " ORDER BY c.document_id,c.ordinal LIMIT ?"
+    ).all(model.id,model.revision,model.dimension,...scopeArgs,MAX_LOCAL_EMBEDDINGS) as unknown as VectorRow[];
+    const semantic:Array<{hit:KnowledgeSearchHit;score:number}>=[];
     for(const row of records){
       if(passageHash(row.body)!==row.passage_hash)continue;
       let score:number;
