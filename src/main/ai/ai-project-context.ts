@@ -44,7 +44,7 @@ export function contextSnapshots(tasks:LocalTask[],scope:CanvasScope|null,mail:M
     result.push({...common,sourceType:"mail-header"});
     result.push({...common,sourceType:"mail-body"});
   }
-  for(const doc of documents){
+  for(const doc of [...documents].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,80)){
     result.push({sourceType:"knowledge-document",sourceId:doc.id,title:clean(doc.title),
       date:doc.updatedAt,priority:null,fingerprint:hash([doc.id,doc.revision,doc.contentHash])});
   }

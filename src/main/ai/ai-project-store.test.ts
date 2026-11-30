@@ -176,7 +176,21 @@ describe("local AI project authorization registry",()=>{
       first.setSourceGrant({projectId:created.id,sourceType:"mail-header",sourceId:mailId,
         canReadLocal:true,canSendRemote:true,expiresAt:null},now);
       first.close();
-      const raw=new DatabaseSync(path);raw.exec("PRAGMA user_version=4");raw.close();
+      const raw=new DatabaseSync(path);
+      raw.exec("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;"+
+        "CREATE TABLE ai_project_source_grants_v4("+
+        "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
+        "source_type TEXT NOT NULL CHECK(source_type IN ('task','knowledge-document','canvas-assignment','mail-header')),"+
+        "source_id TEXT NOT NULL,can_read_local INTEGER NOT NULL CHECK(can_read_local IN (0,1)),"+
+        "can_send_remote INTEGER NOT NULL CHECK(can_send_remote IN (0,1)),expires_at TEXT,created_at TEXT NOT NULL,"+
+        "updated_at TEXT NOT NULL,revoked_at TEXT,PRIMARY KEY(project_id,source_type,source_id),"+
+        "CHECK(can_send_remote=0 OR can_read_local=1));"+
+        "INSERT INTO ai_project_source_grants_v4 SELECT * FROM ai_project_source_grants;"+
+        "DROP TABLE ai_project_source_grants;"+
+        "ALTER TABLE ai_project_source_grants_v4 RENAME TO ai_project_source_grants;"+
+        "CREATE INDEX ai_project_grants_by_source ON ai_project_source_grants(source_type,source_id);"+
+        "PRAGMA user_version=4; COMMIT; PRAGMA foreign_keys=ON;");
+      raw.close();
       const migrated=new AIProjectStore(path);
       try{
         expect(migrated.listSourceGrants(created.id)).toMatchObject([{sourceType:"mail-header",sourceId:mailId,canReadLocal:true,canSendRemote:true}]);
