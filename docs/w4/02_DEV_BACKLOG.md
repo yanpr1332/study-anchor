@@ -24,7 +24,7 @@
 
 ## 2026-11-30：V0.2-05 AI 项目知识库来源与可核验引用（进行中）
 
-- 将 AI 项目 source grants 从 task 扩展为 `task` / `knowledge-document`，项目数据库 schema v1→v2 事务迁移保留已有权限、动作和审计；新增默认关闭的 `knowledge.answer` 动作。
+- 将 AI 项目 source grants 从 task 扩展为 `task` / `knowledge-document`，项目数据库 schema v1→v3 与早期 v2→v3 事务迁移保留已有权限、动作和审计；新增默认关闭的 `knowledge.answer` 动作。
 - 每次问答仅允许 1–5 份显式授权文档进入 Main-only scoped hybrid retrieval；精确、容错、语义检索都按文档 ID 限定，最多 6 个片段、每个最多 500 字符。
 - Prompt 必须完整预览并二次确认。模型返回严格 JSON；引用 ID 必须来自本轮证据集，再由 Main 回填本机文档版本、页码和摘录。来源删除/更新、授权撤销、项目归档和响应期间的竞态均失败关闭。
 - chat/mail/project-plan/project-knowledge 审批与取消 scope 隔离；请求被取消但服务商仍未结束时不释放唯一请求槽。
