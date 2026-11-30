@@ -29,9 +29,9 @@ const CJK_QUERY_FILLER=/(?:请问|请你|请|帮我|一下|什么|如何|怎么|
 function knowledgeQuestionTerms(question:string):string[]{
   const terms=new Set<string>();
   const tokens=question.normalize("NFKC")
-    .match(/[\\p{Script=Han}]+|[\\p{L}\\p{N}]{3,}/gu)??[];
+    .match(/[\p{Script=Han}]+|[\p{L}\p{N}]{3,}/gu)??[];
   for(const token of tokens){
-    if(/^\\p{Script=Han}+$/u.test(token)){
+    if(/^\p{Script=Han}+$/u.test(token)){
       const compact=token.replace(CJK_QUERY_FILLER,"");
       if(compact.length>=3&&compact.length<=60)terms.add(compact);
       const chars=Array.from(compact);
