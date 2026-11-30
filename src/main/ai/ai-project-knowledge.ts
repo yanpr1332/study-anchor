@@ -96,7 +96,7 @@ export class AIProjectKnowledgeCoordinator{
   }
 
   private async searchQuestion(question:string,documentIds:readonly string[]):Promise<KnowledgeSearchHit[]>{
-    const direct=await this.search(question,documentIds);
+    const direct=question.length<=120?await this.search(question,documentIds):[];
     if(direct.length)return direct;
     const terms=knowledgeQuestionTerms(question),ranked=new Map<string,{
       hit:KnowledgeSearchHit;score:number;order:number;
