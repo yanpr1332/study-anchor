@@ -69,10 +69,10 @@ describe("local AI project authorization registry",()=>{
   it("migrates v1 task grants and action grants without losing data",()=>{
     const dir=mkdtempSync(join(tmpdir(),"study-anchor-ai-project-v1-"));
     const path=join(dir,"projects.sqlite");
-    const legacyProject="dc926d48-ac41-46a1-8a4c-e9308b32b301";
+    let legacyProject="";
     try{
       const first=new AIProjectStore(path);
-      first.createProject({name:"Legacy",purpose:"Keep this project"},now);
+      legacyProject=first.createProject({name:"Legacy",purpose:"Keep this project"},now).id;
       first.setSourceGrant({projectId:legacyProject,sourceType:"task",sourceId:taskId,
         canReadLocal:true,canSendRemote:true,expiresAt:null},now);
       first.setActionGrant({projectId:legacyProject,action:"planning.propose",
