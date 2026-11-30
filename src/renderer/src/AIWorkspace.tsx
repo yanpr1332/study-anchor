@@ -219,6 +219,10 @@ export default function AIWorkspace(){
       const items=await window.desktop.knowledge.documents();
       setKnowledgeDocuments(items);
       setSelectedKnowledgeIds(current=>current.filter(id=>items.some(doc=>doc.id===id)));
+      setKnowledgeAnswer(current=>current&&current.citations.some(citation=>{
+        const document=items.find(item=>item.id===citation.documentId);
+        return !document||document.revision!==citation.documentRevision;
+      })?null:current);
       setNotice("已刷新本机知识库文档清单；没有读取或发送任何文档内容。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
@@ -250,6 +254,7 @@ export default function AIWorkspace(){
       }
       if(preview&&previewMode==="knowledge")await cancelActivePreview();
       await reloadProjectDetails(activeProject.id);
+      setKnowledgeAnswer(null);
       setNotice("知识库文档授权已更新。读取权限与模型服务端点发送权限分别控制；已有问答预览已取消，需要重新审查。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
