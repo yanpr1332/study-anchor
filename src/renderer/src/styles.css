@@ -1012,6 +1012,12 @@ input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disab
 .ai-page .ai-project-resource>span,.ai-page .ai-project-resource>small{font-size:10px;color:var(--muted)}
 .ai-page .ai-project-resource>label{display:flex;gap:8px;align-items:flex-start;font-size:11px;color:var(--muted);line-height:1.55}
 .ai-page .ai-project-resource>label input{flex:0 0 auto;margin-top:2px}
+.ai-page .ai-project-knowledge-answer{display:grid;gap:10px;margin-top:14px;padding:14px;border:1px solid var(--line);border-radius:9px;background:var(--canvas)}
+.ai-page .ai-project-knowledge-answer h3{margin:0}
+.ai-page .ai-project-knowledge-answer>ol{display:grid;gap:10px;margin:0;padding-left:22px}
+.ai-page .ai-project-knowledge-answer>ol>li{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+.ai-page .ai-project-knowledge-answer>ol>li>small{color:var(--muted);font-size:10px}
+.ai-page .ai-project-knowledge-answer>ol>li>p{margin:0;padding:9px;border-radius:7px;background:var(--surface);white-space:pre-wrap;font-size:11px;line-height:1.65}
 
 .ai-page .ai-draft-candidates .planner-select span{min-width:0;overflow-wrap:anywhere}
 .ai-page .ai-draft-panel>.primary-button{justify-self:start}
