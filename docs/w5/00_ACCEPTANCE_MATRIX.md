@@ -304,5 +304,5 @@ GUI 冒烟清单（逐项记录 通过 / 失败 / 未验证）：
 ## V0.2-07 AI 项目统一上下文（2026-11-30，待 CI 与人工验收）
 
 - **代码实现**：新增 mail-body 独立来源 ACL、按需只读 IMAP 正文、knowledge-document 本机限定检索，Main 统一证据组装/引用校验，ACL schema v5 与迁移前备份。每轮最多 6 来源/证据、2 封正文、3 份文档、3 个片段、Prompt ≤9000 字符及约 5000 tokens 估算上限。邮件头授权不自动授权正文；不读附件、不自动写任务/发邮件、不持久化聊天历史。详见 [66](66_V02_07_AI_PROJECT_UNIFIED_CONTEXT.md)。
-- **自动化验收**：新增正文独立许可、当前账号/UIDVALIDITY 隔离、文档 revision/引用、输入预算和 v1/v2/v3/v4→v5 迁移测试；PR CI 待运行结果。
+- **自动化验收**：新增正文独立许可、当前账号/UIDVALIDITY 隔离、文档 revision/引用、输入预算和 v1/v2/v3/v4→v5 迁移测试；PR #74 的 Windows/macOS CI 已通过（代码提交 06974f885792208185be3d3521132f6a5ab4b433）；人工验收仍待完成。
 - **真机验收未完成**：真实 IMAP 正文读取、真实 Provider 请求/费用、完整 Prompt 人工核对、Windows/macOS GUI、升级前备份与恢复仍需用户分别验证。CI 不可代替这些验收。
