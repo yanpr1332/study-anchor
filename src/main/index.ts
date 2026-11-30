@@ -52,6 +52,7 @@ import { AIKeyVault } from "./ai/ai-vault";
 import { AIUsageLedger } from "./ai/ai-usage";
 import { AIService } from "./ai/ai-service";
 import { AIPlanningCoordinator } from "./ai/ai-planner";
+import {AIProjectKnowledgeCoordinator} from "./ai/ai-project-knowledge";
 import {AIProjectStore} from "./ai/ai-project-store";
 import {parseAIProjectSourceGrant} from "../shared/ai-project-model";
 import { MailAIReviewCoordinator } from "./ai/mail-ai-coordinator";
@@ -133,6 +134,11 @@ function aiPlanner():AIPlanningCoordinator{
   return aiPlanning;
 }
 let aiProjectStore:AIProjectStore|null=null;
+let aiProjectKnowledge:AIProjectKnowledgeCoordinator|null=null;
+function projectKnowledge():AIProjectKnowledgeCoordinator{
+  if(!aiProjectKnowledge)throw Error("AI project knowledge is unavailable");
+  return aiProjectKnowledge;
+}
 function aiProjects():AIProjectStore{
   if(!aiProjectStore)throw Error("AI project permission storage is unavailable");
   return aiProjectStore;
@@ -425,6 +431,20 @@ function registerIpcHandlers(): void {
     assistant().cancelScope("project-plan");
     return {cancelled:true as const};
   });
+  handle(IPC_CHANNELS.aiProjectKnowledgePrepare,async(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return projectKnowledge().prepare(input);
+  });
+  handle(IPC_CHANNELS.aiProjectKnowledgeConfirm,(event,approvalId:unknown)=>{
+    requireTrustedSender(event);
+    return projectKnowledge().confirm(approvalId);
+  });
+  handle(IPC_CHANNELS.aiProjectKnowledgeCancel,event=>{
+    requireTrustedSender(event);
+    projectKnowledge().cancel();
+    assistant().cancelScope("project-knowledge");
+    return {cancelled:true as const};
+  });
   handle(IPC_CHANNELS.aiProjectsList,event=>{
     requireTrustedSender(event);
     return aiProjects().listProjects();
@@ -448,9 +468,13 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.aiProjectSetSourceGrant,(event,input:unknown)=>{
     requireTrustedSender(event);
     const grant=parseAIProjectSourceGrant(input);
-    const source=localStore().listTasks().find(task=>
-      task.id===grant.sourceId&&task.visible&&!task.completed&&task.source===null);
-    if(!source)throw Error("Only visible, incomplete personal tasks without an external source can be granted to an AI project");
+    if(grant.sourceType==="task"){
+      const source=localStore().listTasks().find(task=>
+        task.id===grant.sourceId&&task.visible&&!task.completed&&task.source===null);
+      if(!source)throw Error("Only visible, incomplete personal tasks without an external source can be granted to an AI project");
+    }else if(!knowledge().listDocuments().some(doc=>doc.id===grant.sourceId)){
+      throw Error("Only an existing local knowledge document can be granted to an AI project");
+    }
     return aiProjects().setSourceGrant(grant);
   });
   handle(IPC_CHANNELS.aiProjectRevokeSourceGrant,(event,input:unknown)=>{
@@ -477,12 +501,14 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     mailAIService?.cancel();
     aiPlanning?.cancel();
+    aiProjectKnowledge?.cancel();
     return assistant().connect(input);
   });
   handle(IPC_CHANNELS.aiDisconnect,event=>{
     requireTrustedSender(event);
     mailAIService?.cancel();
     aiPlanning?.cancel();
+    aiProjectKnowledge?.cancel();
     return assistant().disconnect();
   });
   handle(IPC_CHANNELS.aiPrepare,(event,prompt:unknown)=>{
@@ -573,7 +599,16 @@ function registerIpcHandlers(): void {
     });
   handle(IPC_CHANNELS.knowledgeDelete, (event,id:unknown) => {
     requireTrustedSender(event);
-    return knowledge().deleteDocument(id);
+    const deleted=knowledge().deleteDocument(id);
+    if(deleted&&typeof id==="string"&&aiProjectStore){
+      for(const project of aiProjects().listProjects()){
+        if(project.archivedAt)continue;
+        aiProjects().revokeSourceGrant({
+          projectId:project.id,sourceType:"knowledge-document",sourceId:id.toLowerCase(),
+        });
+      }
+    }
+    return deleted;
   });
   handle(IPC_CHANNELS.knowledgeEmbeddingStatus, event => {
     requireTrustedSender(event);
@@ -1409,8 +1444,12 @@ app.whenReady().then(async () => {
       aiPlanning = new AIPlanningCoordinator(
         aiService,planningStore,()=>localStore().listTasks(),aiProjectStore,
       );
+      aiProjectKnowledge = new AIProjectKnowledgeCoordinator(
+        aiService,aiProjectStore,knowledge(),
+        (query,documentIds)=>localModels().search(query,documentIds),
+      );
     }catch{
-      aiProjectStore=null;aiPlanning=null;
+      aiProjectStore=null;aiPlanning=null;aiProjectKnowledge=null;
       // A broken optional project registry must not block offline modules.
       report("STORAGE_OPEN_FAILED","storage");
     }
