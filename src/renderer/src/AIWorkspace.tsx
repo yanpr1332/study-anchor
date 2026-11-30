@@ -213,6 +213,88 @@ export default function AIWorkspace(){
     finally{setBusy(false);}
   }
 
+  async function refreshKnowledgeDocuments():Promise<void>{
+    setBusy(true);setError("");
+    try{
+      const items=await window.desktop.knowledge.documents();
+      setKnowledgeDocuments(items);
+      setSelectedKnowledgeIds(current=>current.filter(id=>items.some(doc=>doc.id===id)));
+      setNotice("已刷新本机知识库文档清单；没有读取或发送任何文档内容。");
+    }catch(e){setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+
+  async function setKnowledgePermission(documentId:string,permission:"local"|"remote",enabled:boolean):Promise<void>{
+    if(!activeProject||busy||sending)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const current=projectGrants.find(item=>
+        item.sourceType==="knowledge-document"&&item.sourceId===documentId);
+      const currentStillActive=!!current&&current.revokedAt===null&&
+        (!current.expiresAt||Date.parse(current.expiresAt)>Date.now());
+      const canReadLocal=permission==="local"?enabled:currentStillActive&&!!current?.canReadLocal;
+      const canSendRemote=permission==="remote"?enabled&&canReadLocal:
+        (enabled&&currentStillActive?!!current?.canSendRemote:false);
+      if(!canReadLocal&&!canSendRemote){
+        await window.desktop.ai.projects.revokeSourceGrant({
+          projectId:activeProject.id,sourceType:"knowledge-document",sourceId:documentId,
+        });
+        setSelectedKnowledgeIds(items=>items.filter(id=>id!==documentId));
+      }else{
+        await window.desktop.ai.projects.setSourceGrant({
+          projectId:activeProject.id,sourceType:"knowledge-document",sourceId:documentId,
+          canReadLocal,canSendRemote,
+          expiresAt:currentStillActive?current!.expiresAt:expiryFromDuration(),
+        });
+        if(!canSendRemote)setSelectedKnowledgeIds(items=>items.filter(id=>id!==documentId));
+      }
+      if(preview&&previewMode==="knowledge")await cancelActivePreview();
+      await reloadProjectDetails(activeProject.id);
+      setNotice("知识库文档授权已更新。读取权限与模型服务端点发送权限分别控制；已有问答预览已取消，需要重新审查。");
+    }catch(e){setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+
+  async function setKnowledgeAction(enabled:boolean):Promise<void>{
+    if(!activeProject||busy||sending)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      await window.desktop.ai.projects.setActionGrant({
+        projectId:activeProject.id,action:"knowledge.answer",
+        enabled,expiresAt:enabled?expiryFromDuration():null,
+      });
+      if(preview&&previewMode==="knowledge")await cancelActivePreview();
+      await reloadProjectDetails(activeProject.id);
+      if(!enabled)setKnowledgeAnswer(null);
+      setNotice(enabled?"已允许此项目执行有来源引用的知识问答。":"已撤销此项目的知识问答动作权限。");
+    }catch(e){setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+
+  async function prepareKnowledge(event:FormEvent<HTMLFormElement>):Promise<void>{
+    event.preventDefault();
+    if(busy||sending||preview)return;
+    setBusy(true);setError("");setNotice("");setKnowledgeAnswer(null);
+    try{
+      if(!activeProjectId)throw Error("请先创建或选择一个 AI 项目空间");
+      if(selectedKnowledgeIds.length<1||selectedKnowledgeIds.length>5)
+        throw Error("本次知识问答请选择 1–5 份已授权文档");
+      if(!knowledgeAction?.enabled)throw Error("请先单独允许此项目进行知识问答");
+      const grants=new Map(projectGrants.map(item=>[item.sourceType+":"+item.sourceId,item]));
+      if(selectedKnowledgeIds.some(id=>{
+        const grant=grants.get("knowledge-document:"+id);
+        return !grant?.canReadLocal||!grant.canSendRemote||grant.revokedAt!==null||
+          (!!grant.expiresAt&&Date.parse(grant.expiresAt)<=Date.now());
+      }))throw Error("所选文档必须分别授予本机读取和模型服务端点发送权限");
+      const next=await window.desktop.ai.knowledge.prepare({
+        projectId:activeProjectId,documentIds:selectedKnowledgeIds,question:knowledgeQuestion,
+      });
+      setPreview(next);setPreviewMode("knowledge");
+      void reloadProjectDetails(activeProjectId).catch(e=>setError(describeError(e)));
+    }catch(e){setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+
   async function setPlanningPermission(enabled:boolean):Promise<void>{
     if(!activeProject||busy||sending)return;
     setBusy(true);setError("");setNotice("");
