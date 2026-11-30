@@ -52,4 +52,4 @@
 
 ## V0.2-04：本机 AI 项目授权接入（2026-11-26）
 
-AI 规划现在通过独立本机 AI 项目权限库执行：逐个个人任务授权本地读取和模型服务端点发送；规划草稿动作另行授权；AIService 审批令牌与取消操作按 chat/mail/project-plan scope 隔离，通用 aiConfirm 或其他域取消不能越过项目或邮件协调器；被取消的请求结束前继续占用请求槽；Main 在请求前及响应后复核。当前 AI 项目尚未接管普通单轮自由文本问答、邮件 AI、知识库 AI、Canvas 或本地文件；这些流程保留各自的显式授权路径。项目授权不会赋予模型工具调用、写任务、写日历、发邮件或写文件能力。完整范围见 [63](63_V02_04_AI_PROJECT_PERMISSIONS.md)。
+AI 规划通过独立本机 AI 项目权限库执行：逐个个人任务授权本地读取和模型服务端点发送；规划草稿动作另行授权；AIService 审批令牌与取消操作按 chat/mail/project-plan/project-knowledge scope 隔离。V0.2-05 又将逐份知识库文档的 local-read 与 configured-model 发送许可、knowledge.answer 动作许可和 Main-only scoped hybrid retrieval 接入项目空间；最多发送本轮预览的 6 个片段，严格校验引用 ID 并回填本机文档版本/页码。请求前、网络发送前及响应后均复核来源和动作权限。当前仍未接入 Canvas、邮箱来源、其他本地文件和团队 AI 项目；项目权限不会赋予模型工具调用、写任务、写日历、发邮件或写文件能力。完整范围见 [63](63_V02_04_AI_PROJECT_PERMISSIONS.md) 与 [64](64_V02_05_AI_PROJECT_KNOWLEDGE.md)。

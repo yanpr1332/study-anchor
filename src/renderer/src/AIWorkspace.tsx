@@ -5,6 +5,8 @@ import {
   type AIAnswer, type AIPreview, type AIStatus,
 } from "../../shared/ai-model";
 import type { LocalTask } from "../../shared/local-model";
+import type {KnowledgeDocument} from "../../shared/knowledge-model";
+import type {AIProjectKnowledgeAccepted} from "../../shared/ai-project-knowledge-model";
 import {eligibleAIPlanTasks,type AIPlanSuggestion} from "../../shared/ai-planning";
 import type {AIProject,AIProjectSourceGrant,AIProjectActionGrant,AIProjectAuditEvent} from "../../shared/ai-project-model";
 
@@ -39,6 +41,10 @@ export default function AIWorkspace(){
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [tasks,setTasks]=useState<LocalTask[]>([]);
+  const [knowledgeDocuments,setKnowledgeDocuments]=useState<KnowledgeDocument[]>([]);
+  const [selectedKnowledgeIds,setSelectedKnowledgeIds]=useState<string[]>([]);
+  const [knowledgeQuestion,setKnowledgeQuestion]=useState("");
+  const [knowledgeAnswer,setKnowledgeAnswer]=useState<AIProjectKnowledgeAccepted|null>(null);
   const [projects,setProjects]=useState<AIProject[]>([]);
   const [activeProjectId,setActiveProjectId]=useState("");
   const [projectGrants,setProjectGrants]=useState<AIProjectSourceGrant[]>([]);
@@ -51,13 +57,14 @@ export default function AIWorkspace(){
   const [grantDuration,setGrantDuration]=useState<"1d"|"7d"|"30d"|"never">("7d");
   const [chosen,setChosen]=useState<string[]>([]);
   const [planStart,setPlanStart]=useState(()=>new Date().toLocaleDateString("en-CA"));
-  const [previewMode,setPreviewMode]=useState<"chat"|"plan">("chat");
+  const [previewMode,setPreviewMode]=useState<"chat"|"plan"|"knowledge">("chat");
   const [planDraft,setPlanDraft]=useState<AIPlanSuggestion[]|null>(null);
   const [planNames,setPlanNames]=useState<Record<string,string>>({});
 
 
   const activeProject=projects.find(item=>item.id===activeProjectId&&!item.archivedAt)??null;
   const planningAction=projectActions.find(item=>item.action==="planning.propose");
+  const knowledgeAction=projectActions.find(item=>item.action==="knowledge.answer");
   function expiryFromDuration():string|null{
     const duration=grantDuration==="1d"?86_400_000:
       grantDuration==="7d"?7*86_400_000:
@@ -82,6 +89,8 @@ export default function AIWorkspace(){
         if(next.provider)setProvider(next.provider);}
     }).catch(e=>{if(active)setError(describeError(e));});
     void window.desktop.tasks.list().then(value=>{if(active)setTasks(value);})
+      .catch(e=>{if(active)setError(describeError(e));});
+    void window.desktop.knowledge.documents().then(value=>{if(active)setKnowledgeDocuments(value);})
       .catch(e=>{if(active)setError(describeError(e));});
     void window.desktop.ai.projects.list().then(value=>{
       if(!active)return;
@@ -113,6 +122,7 @@ export default function AIWorkspace(){
   async function cancelActivePreview():Promise<void>{
     if(!preview)return;
     if(previewMode==="plan")await window.desktop.ai.planCancel();
+    else if(previewMode==="knowledge")await window.desktop.ai.knowledge.cancel();
     else setStatus(await window.desktop.ai.cancel());
     setPreview(null);
   }
@@ -129,7 +139,7 @@ export default function AIWorkspace(){
       const next=await window.desktop.ai.projects.list();
       setProjects(next);setActiveProjectId(created.id);
       setNewProjectName("");setNewProjectPurpose("");
-      setChosen([]);setPlanDraft(null);setPreview(null);
+      setChosen([]);setSelectedKnowledgeIds([]);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
       setNotice("已创建仅保存在本机的 AI 项目空间。项目没有自动读取任何资料。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
@@ -157,7 +167,7 @@ export default function AIWorkspace(){
       await window.desktop.ai.projects.archive(activeProject.id);
       const next=await window.desktop.ai.projects.list();
       setProjects(next);setActiveProjectId(next.find(item=>!item.archivedAt)?.id??"");
-      setChosen([]);setPlanDraft(null);setPreview(null);
+      setChosen([]);setSelectedKnowledgeIds([]);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
       setNotice("项目已归档，所有项目授权已撤销；原始任务和日历数据未删除。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
@@ -166,7 +176,7 @@ export default function AIWorkspace(){
   async function switchProject(id:string):Promise<void>{
     if(id===activeProjectId)return;
     try{await cancelActivePreview();}catch(e){setError(describeError(e));return;}
-    setPlanDraft(null);setChosen([]);
+    setPlanDraft(null);setChosen([]);setSelectedKnowledgeIds([]);setKnowledgeAnswer(null);
     setActiveProjectId(id);
   }
 
@@ -199,6 +209,93 @@ export default function AIWorkspace(){
       if(preview&&previewMode==="plan")await cancelActivePreview();
       await reloadProjectDetails(activeProject.id);
       setNotice("项目资料授权已更新。读取权限与模型端点发送权限彼此独立；已有规划预览已取消，需要重新审查。");
+    }catch(e){setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+
+  async function refreshKnowledgeDocuments():Promise<void>{
+    setBusy(true);setError("");
+    try{
+      const items=await window.desktop.knowledge.documents();
+      setKnowledgeDocuments(items);
+      setSelectedKnowledgeIds(current=>current.filter(id=>items.some(doc=>doc.id===id)));
+      setKnowledgeAnswer(current=>current&&current.citations.some(citation=>{
+        const document=items.find(item=>item.id===citation.documentId);
+        return !document||document.revision!==citation.documentRevision;
+      })?null:current);
+      setNotice("已刷新本机知识库文档清单；没有读取或发送任何文档内容。");
+    }catch(e){setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+
+  async function setKnowledgePermission(documentId:string,permission:"local"|"remote",enabled:boolean):Promise<void>{
+    if(!activeProject||busy||sending)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const current=projectGrants.find(item=>
+        item.sourceType==="knowledge-document"&&item.sourceId===documentId);
+      const currentStillActive=!!current&&current.revokedAt===null&&
+        (!current.expiresAt||Date.parse(current.expiresAt)>Date.now());
+      const canReadLocal=permission==="local"?enabled:currentStillActive&&!!current?.canReadLocal;
+      const canSendRemote=permission==="remote"?enabled&&canReadLocal:
+        (enabled&&currentStillActive?!!current?.canSendRemote:false);
+      if(!canReadLocal&&!canSendRemote){
+        await window.desktop.ai.projects.revokeSourceGrant({
+          projectId:activeProject.id,sourceType:"knowledge-document",sourceId:documentId,
+        });
+        setSelectedKnowledgeIds(items=>items.filter(id=>id!==documentId));
+      }else{
+        await window.desktop.ai.projects.setSourceGrant({
+          projectId:activeProject.id,sourceType:"knowledge-document",sourceId:documentId,
+          canReadLocal,canSendRemote,
+          expiresAt:currentStillActive?current!.expiresAt:expiryFromDuration(),
+        });
+        if(!canSendRemote)setSelectedKnowledgeIds(items=>items.filter(id=>id!==documentId));
+      }
+      if(preview&&previewMode==="knowledge")await cancelActivePreview();
+      await reloadProjectDetails(activeProject.id);
+      setKnowledgeAnswer(null);
+      setNotice("知识库文档授权已更新。读取权限与模型服务端点发送权限分别控制；已有问答预览已取消，需要重新审查。");
+    }catch(e){setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+
+  async function setKnowledgeAction(enabled:boolean):Promise<void>{
+    if(!activeProject||busy||sending)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      await window.desktop.ai.projects.setActionGrant({
+        projectId:activeProject.id,action:"knowledge.answer",
+        enabled,expiresAt:enabled?expiryFromDuration():null,
+      });
+      if(preview&&previewMode==="knowledge")await cancelActivePreview();
+      await reloadProjectDetails(activeProject.id);
+      if(!enabled)setKnowledgeAnswer(null);
+      setNotice(enabled?"已允许此项目执行有来源引用的知识问答。":"已撤销此项目的知识问答动作权限。");
+    }catch(e){setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+
+  async function prepareKnowledge(event:FormEvent<HTMLFormElement>):Promise<void>{
+    event.preventDefault();
+    if(busy||sending||preview)return;
+    setBusy(true);setError("");setNotice("");setKnowledgeAnswer(null);
+    try{
+      if(!activeProjectId)throw Error("请先创建或选择一个 AI 项目空间");
+      if(selectedKnowledgeIds.length<1||selectedKnowledgeIds.length>5)
+        throw Error("本次知识问答请选择 1–5 份已授权文档");
+      if(!knowledgeAction?.enabled)throw Error("请先单独允许此项目进行知识问答");
+      const grants=new Map(projectGrants.map(item=>[item.sourceType+":"+item.sourceId,item]));
+      if(selectedKnowledgeIds.some(id=>{
+        const grant=grants.get("knowledge-document:"+id);
+        return !grant?.canReadLocal||!grant.canSendRemote||grant.revokedAt!==null||
+          (!!grant.expiresAt&&Date.parse(grant.expiresAt)<=Date.now());
+      }))throw Error("所选文档必须分别授予本机读取和模型服务端点发送权限");
+      const next=await window.desktop.ai.knowledge.prepare({
+        projectId:activeProjectId,documentIds:selectedKnowledgeIds,question:knowledgeQuestion,
+      });
+      setPreview(next);setPreviewMode("knowledge");
+      void reloadProjectDetails(activeProjectId).catch(e=>setError(describeError(e)));
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
   }
@@ -291,6 +388,7 @@ export default function AIWorkspace(){
     setBusy(true);
     try{
       if(previewMode==="plan")await window.desktop.ai.planCancel();
+      else if(previewMode==="knowledge")await window.desktop.ai.knowledge.cancel();
       else setStatus(await window.desktop.ai.cancel());
       setPreview(null);
     }catch(e){setError(describeError(e));}
@@ -312,6 +410,13 @@ export default function AIWorkspace(){
         });
         setPlanDraft(result);
         setNotice("项目授权已在发送前复核；AI 草稿已通过主进程时间窗、截止日期和冲突校验，尚未应用到正式日历。");
+      }else if(previewMode==="knowledge"){
+        const result=await window.desktop.ai.knowledge.confirm(accepted.approvalId);
+        setKnowledgeAnswer(result);
+        setKnowledgeQuestion("");
+        setNotice(result.status==="answered"
+          ?"已完成项目知识问答。引用已绑定到本机知识库的当前文档版本；回答不会自动写回知识库。"
+          :"所选资料中没有足够证据回答此问题；没有生成无来源结论。");
       }else{
         const answer=await window.desktop.ai.confirm(accepted.approvalId);
         setAnswers(items=>[...items,{id:Date.now(),question:accepted.prompt,answer}].slice(-12));
@@ -321,7 +426,7 @@ export default function AIWorkspace(){
     }catch(e){setError(describeError(e));}
     finally{
       setPreview(null);setSending(false);
-      if(previewMode==="plan"&&activeProjectId)
+      if((previewMode==="plan"||previewMode==="knowledge")&&activeProjectId)
         void reloadProjectDetails(activeProjectId).catch(e=>setError(describeError(e)));
       void window.desktop.ai.status().then(setStatus).catch(()=>{});
     }
@@ -331,6 +436,9 @@ export default function AIWorkspace(){
     try{
       if(previewMode==="plan"){
         await window.desktop.ai.planCancel();
+        setStatus(await window.desktop.ai.status());
+      }else if(previewMode==="knowledge"){
+        await window.desktop.ai.knowledge.cancel();
         setStatus(await window.desktop.ai.status());
       }else setStatus(await window.desktop.ai.cancel());
       setPreview(null);setNotice("已尝试中止当前 AI 请求。服务商可能仍已处理或计费，请在平台核对用量；不会自动重试。");
@@ -474,8 +582,8 @@ export default function AIWorkspace(){
       <div className="eyebrow">LOCAL AI PROJECTS · EXPLICIT PERMISSIONS</div>
       <h2>AI 项目空间与权限</h2>
       <p className="privacy-note">
-        项目及授权记录仅保存在此设备，不会自动同步到团队空间。当前仅接入个人任务作为项目资料；
-        知识库、邮箱、Canvas 和本地文件尚未接入此项目授权层。项目权限不会自动赋予 AI 写入、发信或使用外部工具的能力。
+        项目及授权记录仅保存在此设备，不会自动同步到团队空间。当前支持个人任务和本机知识库文档；
+        邮箱、Canvas 和其他本地文件尚未接入此项目授权层。项目权限不会自动赋予 AI 写入、发信或使用外部工具的能力。
       </p>
       {projects.some(item=>!item.archivedAt)&&<div className="ai-config-form">
         <label>当前 AI 项目
@@ -519,6 +627,16 @@ export default function AIWorkspace(){
           </div>
           {planningAction?.enabled&&planningAction.expiresAt&&
             <p className="privacy-note">规划草稿动作授权到期：{new Date(planningAction.expiresAt).toLocaleString("zh-CN")}</p>}
+          <div className="planner-select">
+            <label>
+              <input type="checkbox" checked={!!knowledgeAction?.enabled}
+                disabled={busy||sending||!knowledgeAction?.available}
+                onChange={event=>void setKnowledgeAction(event.target.checked)}/>
+              <span>允许 AI 在此项目基于已授权知识库片段回答问题，并返回可核对的来源引用</span>
+            </label>
+          </div>
+          {knowledgeAction?.enabled&&knowledgeAction.expiresAt&&
+            <p className="privacy-note">知识问答动作授权到期：{new Date(knowledgeAction.expiresAt).toLocaleString("zh-CN")}</p>}
           <h3>项目资料访问权限</h3>
           <p className="privacy-note">
             本地读取与模型服务端点发送必须分别授权。发送前仍会完整预览实际提示词并要求你再次确认；
@@ -556,21 +674,98 @@ export default function AIWorkspace(){
             })}
             {!tasks.some(task=>task.visible&&!task.completed&&task.source===null)&&<p>当前没有可授权的个人任务。</p>}
           </div>
-          <p className="privacy-note">项目已授权 {projectGrants.filter(item=>item.canReadLocal&&item.revokedAt===null&&
+          <p className="privacy-note">项目已授权 {projectGrants.filter(item=>item.sourceType==="task"&&item.canReadLocal&&item.revokedAt===null&&
             (!item.expiresAt||Date.parse(item.expiresAt)>Date.now())).length} 项任务；
             已选择 {chosen.length}/8 项用于本次规划。任务描述、Canvas 链接和其他任务不会发送。</p>
+          <h3>知识库文档授权</h3>
+          <p className="privacy-note">
+            只允许选中的文档参与本次检索。每份文档都要分别授权本机读取和发送到当前模型服务端点；
+            仅检索到的少量片段会进入预览，不会发送整份文件、原始文件路径或未选中的文档。
+          </p>
+          <div className="button-row">
+            <button className="secondary-button" type="button" disabled={busy||sending}
+              onClick={()=>void refreshKnowledgeDocuments()}>刷新本机知识库清单</button>
+            <small>{knowledgeDocuments.length} 份本机文档 · 最多选择 5 份</small>
+          </div>
+          <div className="planner-candidates ai-draft-candidates" aria-label="项目知识库文档授权">
+            {knowledgeDocuments.slice(0,80).map(doc=>{
+              const grant=projectGrants.find(item=>
+                item.sourceType==="knowledge-document"&&item.sourceId===doc.id);
+              const local=!!grant?.canReadLocal&&grant.revokedAt===null&&
+                (!grant.expiresAt||Date.parse(grant.expiresAt)>Date.now());
+              const remote=local&&!!grant?.canSendRemote;
+              return <div key={doc.id} className="planner-select ai-project-resource">
+                <strong>{doc.title}</strong>
+                <span>{doc.format.toUpperCase()} · {doc.chunkCount} 个检索片段 · 版本 {doc.revision} · {doc.byteLength.toLocaleString()} 字节</span>
+                <label>
+                  <input type="checkbox" checked={local} disabled={busy||sending}
+                    onChange={event=>void setKnowledgePermission(doc.id,"local",event.target.checked)}/>
+                  允许此项目在本机读取这份文档
+                </label>
+                <label>
+                  <input type="checkbox" checked={remote} disabled={busy||sending||!local}
+                    onChange={event=>void setKnowledgePermission(doc.id,"remote",event.target.checked)}/>
+                  允许将本次检索到的片段发送给当前模型服务端点
+                </label>
+                <label>
+                  <input type="checkbox" checked={selectedKnowledgeIds.includes(doc.id)}
+                    disabled={busy||sending||!!preview||!local||!remote||!knowledgeAction?.enabled}
+                    onChange={event=>setSelectedKnowledgeIds(items=>event.target.checked
+                      ?items.length<5?[...items,doc.id]:items
+                      :items.filter(id=>id!==doc.id))}/>
+                  选入本次知识问答
+                </label>
+                {grant?.expiresAt&&<small>授权到期：{new Date(grant.expiresAt).toLocaleString("zh-CN")}</small>}
+              </div>;
+            })}
+            {knowledgeDocuments.length===0&&<p>本机知识库尚无文档。请先在知识库模块导入资料。</p>}
+            {knowledgeDocuments.length>80&&<p>当前仅显示最近更新的 80 份文档，请先整理知识库范围。</p>}
+          </div>
+          <p className="privacy-note">已授权知识库文档：{projectGrants.filter(item=>
+            item.sourceType==="knowledge-document"&&item.canReadLocal&&item.revokedAt===null&&
+            (!item.expiresAt||Date.parse(item.expiresAt)>Date.now())).length} 份；
+            本次已选 {selectedKnowledgeIds.length}/5 份。</p>
+          <h3>项目知识问答</h3>
+          <form className="ai-config-form" onSubmit={event=>void prepareKnowledge(event)}>
+            <label>针对已选知识库资料提出问题
+              <textarea rows={4} maxLength={1500} required value={knowledgeQuestion}
+                disabled={busy||sending||!!preview}
+                placeholder="例如：比较两份资料对间隔重复学习的建议，并指出各自依据。"
+                onChange={event=>setKnowledgeQuestion(event.target.value)}/>
+            </label>
+            <div className="ai-char-count">{knowledgeQuestion.length}/1,500 字符 · 仅检索本次已选文档</div>
+            <button className="primary-button" type="submit"
+              disabled={busy||sending||!!preview||!status.connected||status.remainingToday===0||
+                !activeProject||!knowledgeAction?.enabled||selectedKnowledgeIds.length===0}>
+              检索授权资料并预览将发送的片段
+            </button>
+          </form>
+          {knowledgeAnswer&&<div className="ai-answer ai-project-knowledge-answer" role="region" aria-label="项目知识问答结果">
+            <h3>{knowledgeAnswer.status==="answered"?"有来源支持的回答":"证据不足"}</h3>
+            <p className="ai-answer-text">{knowledgeAnswer.answer}</p>
+            <small>模型：{knowledgeAnswer.providerModel} · 输入 token：{knowledgeAnswer.usage.inputTokens??"未提供"} · 输出 token：{knowledgeAnswer.usage.outputTokens??"未提供"}</small>
+            {knowledgeAnswer.citations.length>0&&<>
+              <strong>已核验的本机来源</strong>
+              <ol>{knowledgeAnswer.citations.map(citation=><li key={citation.evidenceId}>
+                <strong>[{citation.evidenceId}] {citation.documentTitle}</strong>
+                <small>{citation.pageNumber!==null?"第 "+citation.pageNumber+" 页 · ":""}片段 {citation.ordinal+1} · 文档版本 {citation.documentRevision}</small>
+                <p>{citation.excerpt}</p>
+              </li>)}</ol>
+            </>}
+          </div>}
+
           <h3>尚未开放的高影响动作（默认拒绝）</h3>
           <div className="planner-candidates">
-            {projectActions.filter(action=>action.action!=="planning.propose").map(action=><label key={action.action} className="planner-select">
+            {projectActions.filter(action=>action.action!=="planning.propose"&&action.action!=="knowledge.answer").map(action=><label key={action.action} className="planner-select">
               <input type="checkbox" checked={action.enabled}
                 disabled={!action.available||busy||sending}
                 onChange={event=>void setPlanningPermission(event.target.checked)}/>
-              <span>{action.action} · {action.available?"当前支持：仅生成规划草稿":"尚未实现，保持禁止"}</span>
+              <span>{action.action} · 尚未实现，保持禁止</span>
             </label>)}
           </div>
           <p className="privacy-note">
             修改任务、写入日历、发送邮件、写入文件和调用外部工具目前没有执行器，即使未来出现模型请求也会被拒绝。
-            规划草稿不会自动应用。
+            知识问答只返回带本地证据锚点的答案，不会自动改写原始文档；规划草稿也不会自动应用。
           </p>
           <h3>最近权限审计</h3>
           {projectAudit.length===0?<p className="privacy-note">尚无授权或访问记录。</p>:

@@ -283,6 +283,12 @@ GUI 冒烟清单（逐项记录 通过 / 失败 / 未验证）：
 - 新增切片必须同时在 [W5 工程说明](README.md) 与 [W4 Backlog](../w4/02_DEV_BACKLOG.md) 登记。
 
 
+## V0.2-05 AI 项目知识库来源与可核验引用（2026-11-30）
+
+- **代码实现**：AI project ACL schema v3 扩展 knowledge-document 来源和 knowledge.answer 动作，并修复早期 v2 动作约束；Main-only scoped exact/fuzzy/semantic retrieval；每轮 1–5 份显式授权文档、最多 6 个片段、每段 ≤500 字符；实际 Prompt 二次确认；严格 JSON 回答和证据 ID 回填本机文档版本/页码/摘录。审批与取消新增 project-knowledge 独立 scope；删除文档自动撤销项目来源授权。详见 [64](64_V02_05_AI_PROJECT_KNOWLEDGE.md)。
+- **自动化验收**：需通过 schema v1→v2 迁移、来源双重授权、动作授权、选中范围过滤、引用 ID 校验、文档更新/删除/撤权竞态和 Windows/macOS CI。
+- **真机验收未完成**：真实 Provider 请求/计费、Windows/macOS GUI、项目授权重启持久化、删除/更新/撤权期间的网络竞态，以及确认无云端上传，仍需用户分别验证。
+
 ## V0.2-04 本机 AI 项目空间与细粒度授权（2026-11-26）
 
 - **代码实现**：独立本机 AI project registry、个人项目生命周期、任务级 local-read 与 configured-model 发送独立许可、过期/撤销/归档、planning.propose action grant、Main 请求前后授权复核、审计元数据限额。AI 规划路径已接入 Main coordinator，Renderer 不再自己构造并发送无项目授权的结构化规划提示词；审批令牌与取消操作按 chat/mail/project-plan 隔离，取消中的请求在真正结束前继续占用请求槽，且项目只接受无外部来源的个人任务。详见 [63](63_V02_04_AI_PROJECT_PERMISSIONS.md)。

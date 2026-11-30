@@ -28,6 +28,19 @@ describe("local knowledge FTS5 + source revisions",()=>{
     expect(db.getDocument(imported.document.id).text).toBe(first.text);
   });
 
+  it("scopes exact, fuzzy and embedding-fallback retrieval to the selected document IDs",async()=>{
+    const db=memory();
+    const a=db.importText({sourcePath:"/private/a.md",title:"A",
+      format:"markdown",text:"Pomodoro sessions use a 25 minute focus block."}).document;
+    const b=db.importText({sourcePath:"/private/b.md",title:"B",
+      format:"markdown",text:"Spaced repetition schedules recall at increasing intervals."}).document;
+    expect(db.search("Pomodoro",[a.id]).map(hit=>hit.documentId)).toEqual([a.id]);
+    expect(db.search("Pomodoro",[b.id])).toEqual([]);
+    expect(await db.searchWithEmbeddings("Pomodoro",null,[b.id])).toEqual([]);
+    expect(()=>db.search("Pomodoro",[])).toThrow("one to eight");
+    expect(()=>db.search("Pomodoro",[a.id,a.id])).toThrow("Duplicate");
+  });
+
   it("indexes readable HTML and LaTeX text but preserves original sources",()=>{
     const db=memory();
     const html=db.importText({sourcePath:"/tmp/story.html",title:"story.html",

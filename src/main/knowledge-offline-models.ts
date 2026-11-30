@@ -220,12 +220,12 @@ export class KnowledgeOfflineModels {
       if(existsSync(staged.path))rmSync(staged.path,{recursive:true,force:true});
     }
   }
-  async search(query:unknown):Promise<KnowledgeSearchHit[]>{
-    if(!this.provider)return this.store.search(query);
-    try{return await this.store.searchWithEmbeddings(query,this.provider);}
+  async search(query:unknown,documentScope?:readonly string[]):Promise<KnowledgeSearchHit[]>{
+    if(!this.provider)return this.store.search(query,documentScope);
+    try{return await this.store.searchWithEmbeddings(query,this.provider,documentScope);}
     catch{
       this.error="本机模型推理失败，已退回词法检索；请核查离线运行环境。";
-      return this.store.search(query);
+      return this.store.search(query,documentScope);
     }
   }
   /** Local-only paired relevance evaluation. Main passes a path from its

@@ -46,7 +46,7 @@ export async function createLocalBackup(
     const manifest:BackupResult={folder,createdAt,databases,encryption:"none"};
     await writeFile(join(folder,"manifest.json"),JSON.stringify({
       schema:2,createdAt,databases,files,encryption:"none",
-      note:"Unencrypted 5-database snapshot. Excludes AI usage, team history, vault credentials, cloud configuration, original files and local UI preferences.",
+      note:"Unencrypted 5-database snapshot. Excludes AI usage and local AI project spaces/permissions, team history, vault credentials, cloud configuration, original files and local UI preferences.",
     },null,2),{mode:0o600,flag:"wx"});
     return manifest;
   }catch(error){
@@ -67,7 +67,7 @@ export async function backupBeforeMigration(
   if(![
     "study-anchor-tasks.sqlite","study-anchor-knowledge.sqlite",
     "study-anchor-calendar.sqlite","study-anchor-planning.sqlite",
-    "study-anchor-team-history.sqlite",
+    "study-anchor-team-history.sqlite","study-anchor-ai-projects.sqlite",
     "ate-local.sqlite","ate-knowledge.sqlite","ate-fixed-calendar.sqlite","ate-plans.sqlite",
   ].includes(filename))
     throw Error("Unapproved migration backup source");

@@ -193,7 +193,7 @@ export async function recoverToNewProfile(input:{
       sourceBackupAt:inspected.createdAt,isolated:true,
       databases:inspected.databases.map(r=>r.name),
       missing:inspected.missing,
-      excludes:["credentials","cloud-team-history","ai-usage","offline-model-assets",
+      excludes:["credentials","cloud-team-history","ai-usage","ai-project-spaces-and-permissions","offline-model-assets",
         "original-source-files","renderer-localStorage"],
     },null,2),{flag:"wx",mode:0o600});
     if(existsSync(destination))throw Error("Recovery destination appeared during import");

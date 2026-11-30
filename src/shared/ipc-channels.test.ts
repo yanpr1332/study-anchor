@@ -16,6 +16,9 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "ai:project-archive",
       "ai:project-audit",
       "ai:project-create",
+      "ai:project-knowledge-cancel",
+      "ai:project-knowledge-confirm",
+      "ai:project-knowledge-prepare",
       "ai:project-rename",
       "ai:project-revoke-source-grant",
       "ai:project-set-action-grant",
@@ -193,6 +196,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
     expect(Object.values(IPC_CHANNELS).filter(x=>x.startsWith("ai:"))).toEqual([
       "ai:status","ai:connect","ai:disconnect","ai:prepare","ai:confirm","ai:cancel",
       "ai:plan-prepare","ai:plan-confirm","ai:plan-cancel",
+      "ai:project-knowledge-prepare","ai:project-knowledge-confirm","ai:project-knowledge-cancel",
       "ai:projects-list","ai:project-create","ai:project-rename","ai:project-archive",
       "ai:project-source-grants","ai:project-set-source-grant","ai:project-revoke-source-grant",
       "ai:project-action-grants","ai:project-set-action-grant","ai:project-audit",

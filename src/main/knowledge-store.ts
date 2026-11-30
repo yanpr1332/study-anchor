@@ -428,8 +428,19 @@ export class KnowledgeStore {
     return Number(this.db.prepare("DELETE FROM knowledge_documents WHERE id=?").run(id).changes)===1;
   }
 
-  search(value:unknown):KnowledgeSearchHit[]{
-    const query=parseKnowledgeQuery(value);
+  private parseSearchDocumentScope(input?:readonly string[]):string[]|null{
+    if(input===undefined)return null;
+    if(!Array.isArray(input)||input.length<1||input.length>8)
+      throw Error("Choose one to eight knowledge documents for scoped search");
+    const ids=input.map(id=>requireKnowledgeId(id));
+    if(new Set(ids).size!==ids.length)throw Error("Duplicate knowledge document scope");
+    return ids;
+  }
+
+  search(value:unknown,documentScope?:readonly string[]):KnowledgeSearchHit[]{
+    const query=parseKnowledgeQuery(value),scope=this.parseSearchDocumentScope(documentScope);
+    const whereScope=scope?" AND c.document_id IN ("+scope.map(()=>"?").join(",")+")":"";
+    const scopeArgs=scope??[];
     type Row={document_id:string;ordinal:number;body:string;title:string;
       revision:number;page_number:number|null};
     const fromMatches=(rows:Row[],mode:"exact"|"fuzzy"):KnowledgeSearchHit[]=>
@@ -442,36 +453,34 @@ export class KnowledgeStore {
           excerpt:row.body.slice(start,start+500),matchType:mode};
       });
     const long=Array.from(query).length>=3;
-    const exact=long ? this.db.prepare(`
-        SELECT c.document_id,c.ordinal,c.body,d.title,d.revision,cp.page_number
-        FROM knowledge_fts JOIN knowledge_chunks c ON c.id=knowledge_fts.rowid
-        JOIN knowledge_documents d ON d.id=c.document_id
-        LEFT JOIN knowledge_chunk_pages cp ON cp.document_id=c.document_id AND cp.ordinal=c.ordinal
-        WHERE knowledge_fts MATCH ?
-        ORDER BY bm25(knowledge_fts) LIMIT 40
-      `).all('"' + query.replace(/"/g,'""') + '"') :
-      this.db.prepare(`
-        SELECT c.document_id,c.ordinal,c.body,d.title,d.revision,cp.page_number
-        FROM knowledge_chunks c JOIN knowledge_documents d ON d.id=c.document_id
-        LEFT JOIN knowledge_chunk_pages cp ON cp.document_id=c.document_id AND cp.ordinal=c.ordinal
-        WHERE instr(lower(c.body),lower(?))>0 OR instr(lower(d.title),lower(?))>0
-        ORDER BY d.updated_at DESC,c.ordinal LIMIT 40
-      `).all(query,query);
-    const exactRows=exact as Row[];
+    const exactSql=long
+      ?"SELECT c.document_id,c.ordinal,c.body,d.title,d.revision,cp.page_number "+
+        "FROM knowledge_fts JOIN knowledge_chunks c ON c.id=knowledge_fts.rowid "+
+        "JOIN knowledge_documents d ON d.id=c.document_id "+
+        "LEFT JOIN knowledge_chunk_pages cp ON cp.document_id=c.document_id AND cp.ordinal=c.ordinal "+
+        "WHERE knowledge_fts MATCH ?"+whereScope+" ORDER BY bm25(knowledge_fts) LIMIT 40"
+      :"SELECT c.document_id,c.ordinal,c.body,d.title,d.revision,cp.page_number "+
+        "FROM knowledge_chunks c JOIN knowledge_documents d ON d.id=c.document_id "+
+        "LEFT JOIN knowledge_chunk_pages cp ON cp.document_id=c.document_id AND cp.ordinal=c.ordinal "+
+        "WHERE (instr(lower(c.body),lower(?))>0 OR instr(lower(d.title),lower(?))>0)"+
+        whereScope+" ORDER BY d.updated_at DESC,c.ordinal LIMIT 40";
+    const exact=long
+      ?this.db.prepare(exactSql).all('"'+query.replace(/"/g,'""')+'"',...scopeArgs)
+      :this.db.prepare(exactSql).all(query,query,...scopeArgs);
+    const exactRows=exact as unknown as Row[];
     const exactHits=fromMatches(exactRows,"exact");
-    // Previously one exact result suppressed fuzzy matches in all other documents.
     if(exactHits.length>=40)return exactHits;
     const fuzzyExpression=fuzzyCandidateExpression(query);
     if(!fuzzyExpression)return exactHits;
     const seen=new Set(exactRows.map(row=>row.document_id+":"+row.ordinal));
-    const candidates=this.db.prepare(`
-        SELECT c.document_id,c.ordinal,c.body,d.title,d.revision,cp.page_number
-        FROM knowledge_fts JOIN knowledge_chunks c ON c.id=knowledge_fts.rowid
-        JOIN knowledge_documents d ON d.id=c.document_id
-        LEFT JOIN knowledge_chunk_pages cp ON cp.document_id=c.document_id AND cp.ordinal=c.ordinal
-        WHERE knowledge_fts MATCH ?
-        ORDER BY bm25(knowledge_fts) LIMIT 200
-      `).all(fuzzyExpression) as unknown as Row[];
+    const candidates=this.db.prepare(
+      "SELECT c.document_id,c.ordinal,c.body,d.title,d.revision,cp.page_number "+
+      "FROM knowledge_fts JOIN knowledge_chunks c ON c.id=knowledge_fts.rowid "+
+      "JOIN knowledge_documents d ON d.id=c.document_id "+
+      "LEFT JOIN knowledge_chunk_pages cp ON cp.document_id=c.document_id AND cp.ordinal=c.ordinal "+
+      "WHERE knowledge_fts MATCH ?"+whereScope+
+      " ORDER BY bm25(knowledge_fts) LIMIT 200"
+    ).all(fuzzyExpression,...scopeArgs) as unknown as Row[];
     const length=Array.from(normalizeFuzzy(query)).length;
     const threshold=length<=5?1:2;
     const scored=candidates.filter(row=>!seen.has(row.document_id+":"+row.ordinal))
@@ -689,9 +698,10 @@ export class KnowledgeStore {
 
   /** A search never accepts model vectors from the Renderer. If no trusted
    * local model is attached, or it fails, exact/fuzzy remains unchanged. */
-  async searchWithEmbeddings(input:unknown,provider:LocalEmbeddingProvider|null):
-    Promise<KnowledgeSearchHit[]>{
-    const query=parseKnowledgeQuery(input),lexical=this.search(query);
+  async searchWithEmbeddings(input:unknown,provider:LocalEmbeddingProvider|null,
+    documentScope?:readonly string[]):Promise<KnowledgeSearchHit[]>{
+    const query=parseKnowledgeQuery(input),scope=this.parseSearchDocumentScope(documentScope);
+    const lexical=this.search(query,scope??undefined);
     if(!provider)return lexical;
     let model:LocalEmbeddingModel;
     try{model=parseLocalEmbeddingModel(provider.model);}catch{return lexical;}
@@ -707,17 +717,18 @@ export class KnowledgeStore {
     if(!active||!sameEmbeddingModel(active,model))return lexical;
     type VectorRow={document_id:string;ordinal:number;body:string;title:string;
       revision:number;page_number:number|null;passage_hash:string;vector:Buffer};
-    const records=this.db.prepare(`SELECT c.document_id,c.ordinal,c.body,d.title,
-      d.revision,cp.page_number,v.passage_hash,v.vector
-      FROM knowledge_vectors v JOIN knowledge_chunks c ON v.chunk_id=c.id
-      JOIN knowledge_documents d ON c.document_id=d.id
-      LEFT JOIN knowledge_chunk_pages cp ON cp.document_id=c.document_id
-        AND cp.ordinal=c.ordinal
-      WHERE d.revision=v.document_revision AND v.document_id=d.id
-        AND v.model_id=? AND v.model_revision=? AND v.dimension=?
-      ORDER BY c.document_id,c.ordinal LIMIT ?`)
-      .all(model.id,model.revision,model.dimension,MAX_LOCAL_EMBEDDINGS) as VectorRow[];
-    const semantic: Array<{hit:KnowledgeSearchHit;score:number}>=[];
+    const whereScope=scope?" AND c.document_id IN ("+scope.map(()=>"?").join(",")+")":"";
+    const scopeArgs=scope??[];
+    const records=this.db.prepare(
+      "SELECT c.document_id,c.ordinal,c.body,d.title,d.revision,cp.page_number,v.passage_hash,v.vector "+
+      "FROM knowledge_vectors v JOIN knowledge_chunks c ON v.chunk_id=c.id "+
+      "JOIN knowledge_documents d ON c.document_id=d.id "+
+      "LEFT JOIN knowledge_chunk_pages cp ON cp.document_id=c.document_id AND cp.ordinal=c.ordinal "+
+      "WHERE d.revision=v.document_revision AND v.document_id=d.id "+
+      "AND v.model_id=? AND v.model_revision=? AND v.dimension=?"+whereScope+
+      " ORDER BY c.document_id,c.ordinal LIMIT ?"
+    ).all(model.id,model.revision,model.dimension,...scopeArgs,MAX_LOCAL_EMBEDDINGS) as unknown as VectorRow[];
+    const semantic:Array<{hit:KnowledgeSearchHit;score:number}>=[];
     for(const row of records){
       if(passageHash(row.body)!==row.passage_hash)continue;
       let score:number;

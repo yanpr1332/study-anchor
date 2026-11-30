@@ -58,6 +58,7 @@ import type {
 } from "../shared/ai-model";
 
 import type { AIPlanPrepareInput, AIPlanAccepted } from "../shared/ai-plan-model";
+import type {AIProjectKnowledgePrepareInput,AIProjectKnowledgeAccepted} from "../shared/ai-project-knowledge-model";
 import type {
   AIProject,AIProjectCreateInput,AIProjectRenameInput,
   AIProjectSourceGrant,AIProjectSourceGrantInput,AIProjectSourceRevokeInput,
@@ -234,6 +235,13 @@ const desktopApi = Object.freeze({
     planConfirm: (approvalId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiPlanConfirm,approvalId) as Promise<AIPlanAccepted>,
     planCancel:()=>ipcRenderer.invoke(IPC_CHANNELS.aiPlanCancel) as Promise<{cancelled:true}>,
+    knowledge:Object.freeze({
+      prepare:(input:AIProjectKnowledgePrepareInput)=>
+        ipcRenderer.invoke(IPC_CHANNELS.aiProjectKnowledgePrepare,input) as Promise<AIPreview>,
+      confirm:(approvalId:string)=>
+        ipcRenderer.invoke(IPC_CHANNELS.aiProjectKnowledgeConfirm,approvalId) as Promise<AIProjectKnowledgeAccepted>,
+      cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectKnowledgeCancel) as Promise<{cancelled:true}>,
+    }),
     projects:Object.freeze({
       list:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectsList) as Promise<AIProject[]>,
       create:(input:AIProjectCreateInput)=>

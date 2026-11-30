@@ -2,6 +2,7 @@ import {afterEach,describe,expect,it} from "vitest";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {DatabaseSync} from "node:sqlite";
 import {AIProjectStore} from "./ai-project-store";
 import {AI_PROJECT_ACTIONS,parseAIProjectSourceGrant} from "../../shared/ai-project-model";
 
@@ -49,6 +50,114 @@ describe("local AI project authorization registry",()=>{
     expect(db.auditEvents(projectId,1)).toHaveLength(1);
     expect(()=>db.auditEvents(projectId,101)).toThrow("Invalid AI project audit limit");
   });
+  it("authorizes knowledge documents and requires the separate knowledge.answer action",()=>{
+    const db=store();create(db);
+    const documentId="fc926d48-ac41-46a1-8a4c-e9308b32b309";
+    db.setSourceGrant({projectId,sourceType:"knowledge-document",sourceId:documentId,
+      canReadLocal:true,canSendRemote:false,expiresAt:null},now);
+    expect(()=>db.authorizeSources(projectId,"knowledge-document",[documentId],"local",now)).not.toThrow();
+    expect(()=>db.authorizeSources(projectId,"knowledge-document",[documentId],"configured-model",now))
+      .toThrow("configured model endpoint transmission");
+    db.setSourceGrant({projectId,sourceType:"knowledge-document",sourceId:documentId,
+      canReadLocal:true,canSendRemote:true,expiresAt:null},now);
+    expect(()=>db.authorizeSources(projectId,"knowledge-document",[documentId],"configured-model",now)).not.toThrow();
+    expect(()=>db.authorizeAction(projectId,"knowledge.answer",now)).toThrow();
+    expect(db.setActionGrant({projectId,action:"knowledge.answer",enabled:true,expiresAt:null},now))
+      .toMatchObject({enabled:true,available:true});
+    expect(()=>db.authorizeAction(projectId,"knowledge.answer",now)).not.toThrow();
+  });
+  it("migrates v1 task grants and action grants without losing data",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"study-anchor-ai-project-v1-"));
+    const path=join(dir,"projects.sqlite");
+    let legacyProject="";
+    try{
+      const first=new AIProjectStore(path);
+      legacyProject=first.createProject({name:"Legacy",purpose:"Keep this project"},now).id;
+      first.setSourceGrant({projectId:legacyProject,sourceType:"task",sourceId:taskId,
+        canReadLocal:true,canSendRemote:true,expiresAt:null},now);
+      first.setActionGrant({projectId:legacyProject,action:"planning.propose",
+        enabled:true,expiresAt:null},now);
+      first.close();
+      const raw=new DatabaseSync(path);
+      raw.exec("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;"+
+        "CREATE TABLE ai_project_source_grants_v1("+
+        "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
+        "source_type TEXT NOT NULL CHECK(source_type='task'),source_id TEXT NOT NULL,"+
+        "can_read_local INTEGER NOT NULL CHECK(can_read_local IN (0,1)),"+
+        "can_send_remote INTEGER NOT NULL CHECK(can_send_remote IN (0,1)),"+
+        "expires_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,revoked_at TEXT,"+
+        "PRIMARY KEY(project_id,source_type,source_id),"+
+        "CHECK(can_send_remote=0 OR can_read_local=1));"+
+        "INSERT INTO ai_project_source_grants_v1 SELECT * FROM ai_project_source_grants;"+
+        "DROP TABLE ai_project_source_grants;"+
+        "ALTER TABLE ai_project_source_grants_v1 RENAME TO ai_project_source_grants;"+
+        "CREATE INDEX ai_project_grants_by_source ON ai_project_source_grants(source_type,source_id);"+
+        "CREATE TABLE ai_project_action_grants_v1("+
+        "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
+        "action TEXT NOT NULL CHECK(action IN ('planning.propose','task.write','calendar.write','mail.send','file.write','external.tool')),"+
+        "enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),expires_at TEXT,updated_at TEXT NOT NULL,"+
+        "PRIMARY KEY(project_id,action));"+
+        "INSERT INTO ai_project_action_grants_v1 SELECT * FROM ai_project_action_grants;"+
+        "DROP TABLE ai_project_action_grants;"+
+        "ALTER TABLE ai_project_action_grants_v1 RENAME TO ai_project_action_grants;"+
+        "PRAGMA user_version=1; COMMIT; PRAGMA foreign_keys=ON;");
+      raw.close();
+      const migrated=new AIProjectStore(path);
+      try{
+        expect(migrated.listProjects()).toHaveLength(1);
+        expect(migrated.listSourceGrants(legacyProject)).toMatchObject([
+          {sourceType:"task",sourceId:taskId,canReadLocal:true,canSendRemote:true,revokedAt:null},
+        ]);
+        expect(()=>migrated.authorizeSources(legacyProject,"task",[taskId],"configured-model",now)).not.toThrow();
+        const documentId="fc926d48-ac41-46a1-8a4c-e9308b32b309";
+        migrated.setSourceGrant({projectId:legacyProject,sourceType:"knowledge-document",sourceId:documentId,
+          canReadLocal:true,canSendRemote:true,expiresAt:null},now);
+        migrated.setActionGrant({projectId:legacyProject,action:"knowledge.answer",enabled:true,expiresAt:null},now);
+        expect(()=>migrated.authorizeSources(legacyProject,"knowledge-document",[documentId],"configured-model",now)).not.toThrow();
+        expect(()=>migrated.authorizeAction(legacyProject,"knowledge.answer",now)).not.toThrow();
+      }finally{migrated.close();}
+      const check=new DatabaseSync(path);
+      try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(3);}
+      finally{check.close();}
+    }finally{rmSync(dir,{recursive:true,force:true});}
+  });
+  it("migrates early v2 databases whose action constraint omitted knowledge.answer",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"study-anchor-ai-project-v2-"));
+    const path=join(dir,"projects.sqlite");
+    let legacyProject="";
+    try{
+      const first=new AIProjectStore(path);
+      try{
+        legacyProject=first.createProject({name:"Early v2",purpose:"Preserve existing action grants"},now).id;
+        first.setActionGrant({projectId:legacyProject,action:"planning.propose",
+          enabled:true,expiresAt:null},now);
+      }finally{first.close();}
+      const raw=new DatabaseSync(path);
+      raw.exec("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;"+
+        "CREATE TABLE ai_project_action_grants_v2("+
+        "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
+        "action TEXT NOT NULL CHECK(action IN ('planning.propose','task.write','calendar.write','mail.send','file.write','external.tool')),"+
+        "enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),expires_at TEXT,updated_at TEXT NOT NULL,"+
+        "PRIMARY KEY(project_id,action));"+
+        "INSERT INTO ai_project_action_grants_v2 SELECT * FROM ai_project_action_grants;"+
+        "DROP TABLE ai_project_action_grants;"+
+        "ALTER TABLE ai_project_action_grants_v2 RENAME TO ai_project_action_grants;"+
+        "PRAGMA user_version=2; COMMIT; PRAGMA foreign_keys=ON;");
+      raw.close();
+      const migrated=new AIProjectStore(path);
+      try{
+        expect(migrated.listActionGrants(legacyProject,now)
+          .find(item=>item.action==="planning.propose")?.enabled).toBe(true);
+        expect(migrated.setActionGrant({projectId:legacyProject,action:"knowledge.answer",
+          enabled:true,expiresAt:null},now)).toMatchObject({enabled:true,available:true});
+        expect(()=>migrated.authorizeAction(legacyProject,"knowledge.answer",now)).not.toThrow();
+        const check=new DatabaseSync(path);
+        try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(3);}
+        finally{check.close();}
+      }finally{migrated.close();}
+    }finally{rmSync(dir,{recursive:true,force:true});}
+  });
+
   it("denies implicit, expired and revoked grants, and permits explicit re-authorization",()=>{
     const db=store();create(db);
     expect(()=>db.authorizeSources(projectId,"task",[taskId],"configured-model",now)).toThrow();
