@@ -383,6 +383,7 @@ export default function AIWorkspace(){
     setBusy(true);
     try{
       if(previewMode==="plan")await window.desktop.ai.planCancel();
+      else if(previewMode==="knowledge")await window.desktop.ai.knowledge.cancel();
       else setStatus(await window.desktop.ai.cancel());
       setPreview(null);
     }catch(e){setError(describeError(e));}
@@ -404,6 +405,13 @@ export default function AIWorkspace(){
         });
         setPlanDraft(result);
         setNotice("项目授权已在发送前复核；AI 草稿已通过主进程时间窗、截止日期和冲突校验，尚未应用到正式日历。");
+      }else if(previewMode==="knowledge"){
+        const result=await window.desktop.ai.knowledge.confirm(accepted.approvalId);
+        setKnowledgeAnswer(result);
+        setKnowledgeQuestion("");
+        setNotice(result.status==="answered"
+          ?"已完成项目知识问答。引用已绑定到本机知识库的当前文档版本；回答不会自动写回知识库。"
+          :"所选资料中没有足够证据回答此问题；没有生成无来源结论。");
       }else{
         const answer=await window.desktop.ai.confirm(accepted.approvalId);
         setAnswers(items=>[...items,{id:Date.now(),question:accepted.prompt,answer}].slice(-12));
@@ -413,7 +421,7 @@ export default function AIWorkspace(){
     }catch(e){setError(describeError(e));}
     finally{
       setPreview(null);setSending(false);
-      if(previewMode==="plan"&&activeProjectId)
+      if((previewMode==="plan"||previewMode==="knowledge")&&activeProjectId)
         void reloadProjectDetails(activeProjectId).catch(e=>setError(describeError(e)));
       void window.desktop.ai.status().then(setStatus).catch(()=>{});
     }
@@ -423,6 +431,9 @@ export default function AIWorkspace(){
     try{
       if(previewMode==="plan"){
         await window.desktop.ai.planCancel();
+        setStatus(await window.desktop.ai.status());
+      }else if(previewMode==="knowledge"){
+        await window.desktop.ai.knowledge.cancel();
         setStatus(await window.desktop.ai.status());
       }else setStatus(await window.desktop.ai.cancel());
       setPreview(null);setNotice("已尝试中止当前 AI 请求。服务商可能仍已处理或计费，请在平台核对用量；不会自动重试。");
