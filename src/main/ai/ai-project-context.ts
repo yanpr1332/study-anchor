@@ -60,7 +60,7 @@ const MAX_PROMPT_CHARS=9000,MAX_ESTIMATED_INPUT_TOKENS=5000;
 export function estimateContextTokens(value:string):number{
   const latin=(value.match(/[\x20-\x7e]/g)??[]).length;
   const total=Array.from(value).length;
-  return Math.ceil(latin/3.5+(total-latin)/1.2);
+  return Math.ceil(latin/3.5+(total-latin)/0.75);
 }
 /** One bounded, read-only project context. Mail bodies are fetched only on demand;
  * knowledge passages are searched locally. No source text is persisted here. */
