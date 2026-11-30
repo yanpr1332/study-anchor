@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { KnowledgeStore } from "./knowledge-store";
 import { LocalStore } from "./local-store";
 import { PlanningStore } from "./planning-store";
+import { AIProjectStore } from "./ai/ai-project-store";
 import { WorkspaceHistoryStore } from "./cloud/workspace-history-store";
 import {testHistoryCipher} from "./cloud/workspace-history-crypto.test-helper";
 import { createLocalBackup, backupBeforeMigration } from "./local-backup";
@@ -112,6 +113,31 @@ describe("verified online SQLite snapshots",()=>{
     migrated.close();
     expect(await backupBeforeMigration(dir,"study-anchor-team-history.sqlite",3))
       .toBeNull();
+  });
+
+  it("snapshots early v2 AI project permissions before the schema v3 repair",async()=>{
+    const dir=fixture(),path=join(dir,"study-anchor-ai-projects.sqlite");
+    const projects=new AIProjectStore(path);
+    const created=projects.createProject({name:"Local project",purpose:"Keep permissions"});
+    projects.setActionGrant({projectId:created.id,action:"planning.propose",
+      enabled:true,expiresAt:null});
+    projects.close();
+    const earlyV2=new DatabaseSync(path);
+    earlyV2.exec("PRAGMA user_version=2");
+    earlyV2.close();
+    const snapshot=await backupBeforeMigration(dir,"study-anchor-ai-projects.sqlite",3);
+    expect(snapshot).toBeTruthy();
+    const saved=new DatabaseSync(join(snapshot!,"study-anchor-ai-projects.sqlite"),{readOnly:true});
+    expect((saved.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(2);
+    expect((saved.prepare("SELECT COUNT(*) AS n FROM ai_projects").get() as {n:number}).n).toBe(1);
+    saved.close();
+    const upgraded=new AIProjectStore(path);
+    try{
+      expect(upgraded.listProjects()).toHaveLength(1);
+      expect(upgraded.setActionGrant({projectId:created.id,action:"knowledge.answer",
+        enabled:true,expiresAt:null})).toMatchObject({enabled:true,available:true});
+    }finally{upgraded.close();}
+    expect(await backupBeforeMigration(dir,"study-anchor-ai-projects.sqlite",3)).toBeNull();
   });
 
   it("does not replace originals or silently overwrite existing backups",async()=>{
