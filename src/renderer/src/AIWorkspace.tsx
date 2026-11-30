@@ -643,8 +643,7 @@ export default function AIWorkspace(){
       <div className="eyebrow">LOCAL AI PROJECTS · EXPLICIT PERMISSIONS</div>
       <h2>AI 项目空间与权限</h2>
       <p className="privacy-note">
-        项目及授权记录仅保存在此设备，不会自动同步到团队空间。当前支持个人任务和本机知识库文档；
-        邮箱、Canvas 和其他本地文件尚未接入此项目授权层。项目权限不会自动赋予 AI 写入、发信或使用外部工具的能力。
+        项目及授权记录仅保存在此设备，不会自动同步到团队空间。当前支持个人任务、已同步 Canvas 作业、本机知识库文档、逐封邮件头和单独授权的按需 IMAP 正文；正文不缓存、不读取附件。其他本地文件尚未接入此项目授权层。项目权限不会自动赋予 AI 写入、发信或使用外部工具的能力。
       </p>
       {projects.some(item=>!item.archivedAt)&&<div className="ai-config-form">
         <label>当前 AI 项目
@@ -825,6 +824,10 @@ export default function AIWorkspace(){
           <div className="planner-candidates">
             {contextSources.map(source=>{
               const key=contextKey(source),grant=contextGrant(source);
+              const counterpart=contextSources.find(candidate=>candidate.sourceId===source.sourceId&&
+                ((source.sourceType==="mail-header"&&candidate.sourceType==="mail-body")||
+                 (source.sourceType==="mail-body"&&candidate.sourceType==="mail-header")));
+              const mailConflict=!!counterpart&&contextSelected.includes(contextKey(counterpart));
               const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":source.sourceType==="mail-header"?"邮件头":source.sourceType==="mail-body"?"邮件正文（按需读取）":"知识库文档（本机检索）";
               return <div key={key} className="planner-select">
                 <div><strong>{kind} · {source.title}</strong><small>{source.date??"无日期"}</small></div>
@@ -833,7 +836,7 @@ export default function AIWorkspace(){
                 <label><input type="checkbox" checked={!!grant?.canSendRemote} disabled={busy||sending||!!preview||!grant?.canReadLocal}
                   onChange={e=>void changeContextGrant(source,"remote",e.target.checked)}/>模型外传</label>
                 <label><input type="checkbox" checked={contextSelected.includes(key)}
-                  disabled={busy||sending||!!preview||!grant?.canReadLocal||!grant?.canSendRemote||
+                  disabled={busy||sending||!!preview||!grant?.canReadLocal||!grant?.canSendRemote||mailConflict||
                     (!contextSelected.includes(key)&&contextSelected.length>=6)}
                   onChange={e=>setContextSelected(old=>e.target.checked?[...old,key]:old.filter(x=>x!==key))}/>本轮选择</label>
               </div>;

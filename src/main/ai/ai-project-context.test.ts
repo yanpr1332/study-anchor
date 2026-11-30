@@ -120,6 +120,12 @@ describe("project context analysis",()=>{
     const accepted=await f.coordinator.confirm(approvalId);
     expect(accepted.citations[0]).toMatchObject({sourceType:"mail-body",excerpt:"The lab report is due on December 3. Please bring your draft."});
   });
+  it("cancels an in-flight body read without creating a provider approval",async()=>{
+    const f=setup();f.grant(3);f.enable();
+    f.readMailBody.mockImplementationOnce(async()=>{f.coordinator.cancel();return "Private body";});
+    await expect(f.coordinator.prepare({...f.request,sources:[f.keys[3]]})).rejects.toThrow("canceled or replaced");
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
   it("retrieves only selected knowledge documents and returns locally resolved page citations",async()=>{
     const f=setup();f.grant(4);f.enable();
     const preview=await f.coordinator.prepare({...f.request,sources:[f.keys[4]]});
