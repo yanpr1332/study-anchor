@@ -70,7 +70,7 @@ export class AIProjectStore{
       "CREATE TABLE IF NOT EXISTS ai_project_action_grants("+
       "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
       "action TEXT NOT NULL CHECK(action IN ("+
-      "'planning.propose','task.write','calendar.write','mail.send','file.write','external.tool')),"+
+      "'planning.propose','knowledge.answer','task.write','calendar.write','mail.send','file.write','external.tool')),"+
       "enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),expires_at TEXT,updated_at TEXT NOT NULL,"+
       "PRIMARY KEY(project_id,action));"+
       "CREATE TABLE IF NOT EXISTS ai_project_audit("+
