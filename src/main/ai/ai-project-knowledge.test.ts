@@ -66,6 +66,21 @@ describe("AI project knowledge retrieval with source-scoped consent and verified
     expect(result.citations[0].excerpt).toContain("25-minute");
   });
 
+  it("retrieves scoped Chinese evidence from a natural-language question without a neural model",async()=>{
+    const f=setup();
+    const document=f.knowledge.importText({
+      sourcePath:"/private/student-notes/chinese-spacing.md",title:"间隔重复学习笔记",
+      format:"markdown",text:"间隔重复学习应安排在逐渐增加的时间间隔中，并在查看笔记前先尝试回忆。",
+    },now).document;
+    f.grant(document.id);f.enable();
+    const preview=await f.coordinator.prepare({
+      projectId:f.project.id,documentIds:[document.id],question:"请解释间隔重复学习的方法？",
+    });
+    expect(preview.prompt).toContain("间隔重复学习");
+    expect(preview.prompt).not.toContain("/private/student-notes");
+    expect(f.prepare).toHaveBeenCalledTimes(1);
+  });
+
   it("requires local read, remote-send consent and the separate knowledge answer action",async()=>{
     const f=setup();f.grant(f.first.id,false);f.enable();
     await expect(f.coordinator.prepare({
