@@ -5,6 +5,8 @@ import {
   type AIAnswer, type AIPreview, type AIStatus,
 } from "../../shared/ai-model";
 import type { LocalTask } from "../../shared/local-model";
+import type {KnowledgeDocument} from "../../shared/knowledge-model";
+import type {AIProjectKnowledgeAccepted} from "../../shared/ai-project-knowledge-model";
 import {eligibleAIPlanTasks,type AIPlanSuggestion} from "../../shared/ai-planning";
 import type {AIProject,AIProjectSourceGrant,AIProjectActionGrant,AIProjectAuditEvent} from "../../shared/ai-project-model";
 
@@ -39,6 +41,10 @@ export default function AIWorkspace(){
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [tasks,setTasks]=useState<LocalTask[]>([]);
+  const [knowledgeDocuments,setKnowledgeDocuments]=useState<KnowledgeDocument[]>([]);
+  const [selectedKnowledgeIds,setSelectedKnowledgeIds]=useState<string[]>([]);
+  const [knowledgeQuestion,setKnowledgeQuestion]=useState("");
+  const [knowledgeAnswer,setKnowledgeAnswer]=useState<AIProjectKnowledgeAccepted|null>(null);
   const [projects,setProjects]=useState<AIProject[]>([]);
   const [activeProjectId,setActiveProjectId]=useState("");
   const [projectGrants,setProjectGrants]=useState<AIProjectSourceGrant[]>([]);
@@ -51,13 +57,14 @@ export default function AIWorkspace(){
   const [grantDuration,setGrantDuration]=useState<"1d"|"7d"|"30d"|"never">("7d");
   const [chosen,setChosen]=useState<string[]>([]);
   const [planStart,setPlanStart]=useState(()=>new Date().toLocaleDateString("en-CA"));
-  const [previewMode,setPreviewMode]=useState<"chat"|"plan">("chat");
+  const [previewMode,setPreviewMode]=useState<"chat"|"plan"|"knowledge">("chat");
   const [planDraft,setPlanDraft]=useState<AIPlanSuggestion[]|null>(null);
   const [planNames,setPlanNames]=useState<Record<string,string>>({});
 
 
   const activeProject=projects.find(item=>item.id===activeProjectId&&!item.archivedAt)??null;
   const planningAction=projectActions.find(item=>item.action==="planning.propose");
+  const knowledgeAction=projectActions.find(item=>item.action==="knowledge.answer");
   function expiryFromDuration():string|null{
     const duration=grantDuration==="1d"?86_400_000:
       grantDuration==="7d"?7*86_400_000:
@@ -82,6 +89,8 @@ export default function AIWorkspace(){
         if(next.provider)setProvider(next.provider);}
     }).catch(e=>{if(active)setError(describeError(e));});
     void window.desktop.tasks.list().then(value=>{if(active)setTasks(value);})
+      .catch(e=>{if(active)setError(describeError(e));});
+    void window.desktop.knowledge.documents().then(value=>{if(active)setKnowledgeDocuments(value);})
       .catch(e=>{if(active)setError(describeError(e));});
     void window.desktop.ai.projects.list().then(value=>{
       if(!active)return;
@@ -113,6 +122,7 @@ export default function AIWorkspace(){
   async function cancelActivePreview():Promise<void>{
     if(!preview)return;
     if(previewMode==="plan")await window.desktop.ai.planCancel();
+    else if(previewMode==="knowledge")await window.desktop.ai.knowledge.cancel();
     else setStatus(await window.desktop.ai.cancel());
     setPreview(null);
   }
@@ -129,7 +139,7 @@ export default function AIWorkspace(){
       const next=await window.desktop.ai.projects.list();
       setProjects(next);setActiveProjectId(created.id);
       setNewProjectName("");setNewProjectPurpose("");
-      setChosen([]);setPlanDraft(null);setPreview(null);
+      setChosen([]);setSelectedKnowledgeIds([]);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
       setNotice("已创建仅保存在本机的 AI 项目空间。项目没有自动读取任何资料。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
@@ -157,7 +167,7 @@ export default function AIWorkspace(){
       await window.desktop.ai.projects.archive(activeProject.id);
       const next=await window.desktop.ai.projects.list();
       setProjects(next);setActiveProjectId(next.find(item=>!item.archivedAt)?.id??"");
-      setChosen([]);setPlanDraft(null);setPreview(null);
+      setChosen([]);setSelectedKnowledgeIds([]);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
       setNotice("项目已归档，所有项目授权已撤销；原始任务和日历数据未删除。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
@@ -166,7 +176,7 @@ export default function AIWorkspace(){
   async function switchProject(id:string):Promise<void>{
     if(id===activeProjectId)return;
     try{await cancelActivePreview();}catch(e){setError(describeError(e));return;}
-    setPlanDraft(null);setChosen([]);
+    setPlanDraft(null);setChosen([]);setSelectedKnowledgeIds([]);setKnowledgeAnswer(null);
     setActiveProjectId(id);
   }
 
