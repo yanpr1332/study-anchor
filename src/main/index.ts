@@ -1391,6 +1391,7 @@ app.whenReady().then(async () => {
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-knowledge.sqlite",6);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-calendar.sqlite",5);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-planning.sqlite",2);
+    await backupBeforeMigration(app.getPath("userData"),"study-anchor-ai-projects.sqlite",3);
     store = new LocalStore(join(app.getPath("userData"), "study-anchor-tasks.sqlite"));
     knowledgeStore = new KnowledgeStore(join(app.getPath("userData"), "study-anchor-knowledge.sqlite"));
     // No downloads or cloud lookups. Optional models are restored only from
