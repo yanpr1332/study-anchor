@@ -59,8 +59,13 @@ describe("paid AI requires explicit one-time approval",()=>{
     await expect(service.confirm(mail.approvalId,new Date(),undefined,"project-plan"))
       .rejects.toThrow("scope mismatch");
     await service.confirm(mail.approvalId,new Date(),undefined,"mail");
-    expect(ask).toHaveBeenCalledTimes(2);
-    expect(ledger.today().used).toBe(2);
+    const knowledge=service.prepare("Project knowledge",new Date(),"project-knowledge");
+    await expect(service.confirm(knowledge.approvalId,new Date(),undefined,"project-plan"))
+      .rejects.toThrow("scope mismatch");
+    await expect(service.confirm(knowledge.approvalId)).rejects.toThrow("scope mismatch");
+    await service.confirm(knowledge.approvalId,new Date(),undefined,"project-knowledge");
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(ledger.today().used).toBe(3);
     ledger.close();
   });
   it("scoped cancellation only invalidates a pending approval from its own domain",async()=>{
@@ -72,10 +77,13 @@ describe("paid AI requires explicit one-time approval",()=>{
     const mail=service.prepare("Mail review",new Date(),"mail");
     service.cancelScope("project-plan");
     await service.confirm(mail.approvalId,new Date(),undefined,"mail");
+    const knowledge=service.prepare("Project knowledge",new Date(),"project-knowledge");
+    service.cancelScope("project-plan");
+    await service.confirm(knowledge.approvalId,new Date(),undefined,"project-knowledge");
     const chat=service.prepare("Chat question");
     service.cancelScope("chat");
     await expect(service.confirm(chat.approvalId)).rejects.toThrow("expired");
-    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask).toHaveBeenCalledTimes(3);
     ledger.close();
   });
   it("only aborts an in-flight request when its own approval domain is canceled",async()=>{
