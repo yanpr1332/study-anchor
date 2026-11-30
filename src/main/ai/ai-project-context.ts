@@ -130,6 +130,7 @@ export class AIProjectContextCoordinator{
   async prepare(raw:unknown):Promise<AIPreview>{
     const req=parseContextPrepare(raw),generation=++this.generation;
     this.pending=null;
+    this.authorize(req.projectId,req.sources);
     const items=this.resolve(req.sources);
     const p:Pending={approvalId:"",projectId:req.projectId,items,evidence:[],generation};
     const verify=()=>this.verify(p);
