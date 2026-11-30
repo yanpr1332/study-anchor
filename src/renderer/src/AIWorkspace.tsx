@@ -577,8 +577,8 @@ export default function AIWorkspace(){
       <div className="eyebrow">LOCAL AI PROJECTS · EXPLICIT PERMISSIONS</div>
       <h2>AI 项目空间与权限</h2>
       <p className="privacy-note">
-        项目及授权记录仅保存在此设备，不会自动同步到团队空间。当前仅接入个人任务作为项目资料；
-        知识库、邮箱、Canvas 和本地文件尚未接入此项目授权层。项目权限不会自动赋予 AI 写入、发信或使用外部工具的能力。
+        项目及授权记录仅保存在此设备，不会自动同步到团队空间。当前支持个人任务和本机知识库文档；
+        邮箱、Canvas 和其他本地文件尚未接入此项目授权层。项目权限不会自动赋予 AI 写入、发信或使用外部工具的能力。
       </p>
       {projects.some(item=>!item.archivedAt)&&<div className="ai-config-form">
         <label>当前 AI 项目
@@ -622,6 +622,16 @@ export default function AIWorkspace(){
           </div>
           {planningAction?.enabled&&planningAction.expiresAt&&
             <p className="privacy-note">规划草稿动作授权到期：{new Date(planningAction.expiresAt).toLocaleString("zh-CN")}</p>}
+          <div className="planner-select">
+            <label>
+              <input type="checkbox" checked={!!knowledgeAction?.enabled}
+                disabled={busy||sending||!knowledgeAction?.available}
+                onChange={event=>void setKnowledgeAction(event.target.checked)}/>
+              <span>允许 AI 在此项目基于已授权知识库片段回答问题，并返回可核对的来源引用</span>
+            </label>
+          </div>
+          {knowledgeAction?.enabled&&knowledgeAction.expiresAt&&
+            <p className="privacy-note">知识问答动作授权到期：{new Date(knowledgeAction.expiresAt).toLocaleString("zh-CN")}</p>}
           <h3>项目资料访问权限</h3>
           <p className="privacy-note">
             本地读取与模型服务端点发送必须分别授权。发送前仍会完整预览实际提示词并要求你再次确认；
@@ -659,21 +669,21 @@ export default function AIWorkspace(){
             })}
             {!tasks.some(task=>task.visible&&!task.completed&&task.source===null)&&<p>当前没有可授权的个人任务。</p>}
           </div>
-          <p className="privacy-note">项目已授权 {projectGrants.filter(item=>item.canReadLocal&&item.revokedAt===null&&
+          <p className="privacy-note">项目已授权 {projectGrants.filter(item=>item.sourceType==="task"&&item.canReadLocal&&item.revokedAt===null&&
             (!item.expiresAt||Date.parse(item.expiresAt)>Date.now())).length} 项任务；
             已选择 {chosen.length}/8 项用于本次规划。任务描述、Canvas 链接和其他任务不会发送。</p>
           <h3>尚未开放的高影响动作（默认拒绝）</h3>
           <div className="planner-candidates">
-            {projectActions.filter(action=>action.action!=="planning.propose").map(action=><label key={action.action} className="planner-select">
+            {projectActions.filter(action=>action.action!=="planning.propose"&&action.action!=="knowledge.answer").map(action=><label key={action.action} className="planner-select">
               <input type="checkbox" checked={action.enabled}
                 disabled={!action.available||busy||sending}
                 onChange={event=>void setPlanningPermission(event.target.checked)}/>
-              <span>{action.action} · {action.available?"当前支持：仅生成规划草稿":"尚未实现，保持禁止"}</span>
+              <span>{action.action} · 尚未实现，保持禁止</span>
             </label>)}
           </div>
           <p className="privacy-note">
             修改任务、写入日历、发送邮件、写入文件和调用外部工具目前没有执行器，即使未来出现模型请求也会被拒绝。
-            规划草稿不会自动应用。
+            知识问答只返回带本地证据锚点的答案，不会自动改写原始文档；规划草稿也不会自动应用。
           </p>
           <h3>最近权限审计</h3>
           {projectAudit.length===0?<p className="privacy-note">尚无授权或访问记录。</p>:
