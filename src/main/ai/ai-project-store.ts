@@ -314,7 +314,7 @@ export class AIProjectStore{
     });
     if(!allowed)throw Error(destination==="configured-model"
       ?"Project permission required: explicitly allow local reading and configured model endpoint transmission for every selected source"
-      :"Project permission required: explicitly allow local reading for every selected task");
+      :"Project permission required: explicitly allow local reading for every selected source");
   }
   authorizeAction(rawProjectId:unknown,action:AIProjectAction,now=new Date()):void{
     const id=parseAIProjectId(rawProjectId),stamp=utc(now);
