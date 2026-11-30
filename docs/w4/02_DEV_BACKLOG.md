@@ -2,12 +2,13 @@
 
 > 本表是任务唯一索引。正式产品优先级仍以 PRD 为准。“Alpha 门槛”表示 2026-11-25 内部原型交付要求，不等于把其他正式 P0 降为 P1。初始状态均为“待开始”；只有代码/配置、测试结果和验收证据齐全后才能标记“已通过”。
 
-## 2026-11-25：V0.2 正式开发轨道（Alpha 汇报之后）
+## 2026-11-30：V0.2 正式开发轨道（Alpha 汇报之后）
 
-- **V02-STABILITY-01（本轮唯一 PR）**：Electron 二进制缺失在 dev 之前诊断，用户显式按锁定版本补装；Supabase Auth epoch 阻止旧登录/刷新/REST 结果污染新账号，刷新返回不同身份时失败关闭；Realtime 第一次离线进入 RLS REST 轮询并定时重连，授权拒绝停重试，UI 可手动刷新并查看最近成功核对时间。见 [60](../w5/60_V02_01_ELECTRON_CLOUD_STABILITY.md)。
-- **V02-SYNC-02（下一大开发批次）**：个人数据逐文件授权的跨设备同步、远端文件版本/占位、断网恢复、删除云端副本与停止同步的分离；不得自动上传任何 Canvas/邮件/知识原件。
-- **V02-KB-03（其后）**：真正自包含、可离线可选的 E5/BGE/ONNX Embedding 运行/许可/质量基准与 Windows/macOS 可安装包；不把静态词向量或 mock 当成真实神经质量。
-- 实际多人 Supabase、学校 Canvas OAuth/IMAP/SMTP、真实 AI Provider、双平台 Keychain/安装恢复仍是独立授权/验收依赖，未取得证据前不可标已通过。每轮只有一个 PR 串行开发；双平台 CI + Review + 证据矩阵均需更新。
+- **V02-STABILITY-01（已实现，PR #68）**：Electron 二进制缺失在 dev 之前诊断，用户显式按锁定版本补装；Supabase Auth epoch 阻止旧登录/刷新/REST 结果污染新账号，刷新返回不同身份时失败关闭；Realtime 离线恢复与状态提示。见 [60](../w5/60_V02_01_ELECTRON_CLOUD_STABILITY.md)。
+- **V02-SYNC-02（代码已实现，PR #69；真实云端验收仍阻塞）**：个人数据逐文件授权的跨设备同步、远端文件版本/占位、断网恢复、删除云端副本与停止同步的分离；不得自动上传任何 Canvas/邮件/知识原件。见 [61](../w5/61_V02_02_CONSENTED_FILE_SYNC.md)。
+- **V02-KB-03（运行时诊断/安装已实现，PR #70；真实模型质量仍阻塞）**：本机 E5/BGE/ONNX CPU 运行时选择、只读诊断和用户主动安装；真实权重下的准确率、资源占用、全依赖 hash-lock/SBOM 与可安装包自包含仍未完成。见 [62](../w5/62_V02_03_NEURAL_RUNTIME.md)。
+- **V02-AI-05（当前唯一 PR）**：AI 项目逐份授权本机知识库文档，使用严格受限的本地混合检索；每次只外发最多 6 个已预览片段，回答引用必须绑定本机文档版本/页码，撤权/更新竞态不返回答案。见 [64](../w5/64_V02_05_AI_PROJECT_KNOWLEDGE.md)。
+- 后续优先顺序：先完成本轮 AI 项目知识来源闭环，再评估 Canvas/邮箱的项目级来源 ACL；实际多人 Supabase、学校 Canvas OAuth/IMAP/SMTP、真实 AI Provider、双平台 Keychain/安装恢复仍是独立授权/验收依赖。每轮只有一个 PR 串行开发；双平台 CI + Review + 证据矩阵均需更新。
 
 ## V0.2-02 个人文件选择性云同步（2026-11-25）
 
@@ -20,6 +21,14 @@
 - 新增可单独运行的 Python/ONNX CPU 依赖预检（Main-only IPC 与知识库 UI），同一个 Python 选择规则供推理与诊断复用：显式绝对路径 > 用户可选独立虚拟环境 > 系统 PATH。见 [62](../w5/62_V02_03_NEURAL_RUNTIME.md)。
 - 用户可主动选择 Python 直接依赖固定版本在线 PyPI 安装或从经过审核的本机 wheelhouse 离线安装；程序启动、CI、模型导入绝不自动下载。推理拒绝未知 ONNX inputs，限制最多 4 CPU 线程和输出 batch/维度，并延续准确优先/模糊/语义混合检索与证据引用。
 - **仍 Blocked**：真正 E5/BGE 权重下两平台 CPU/内存/时延、≥30 条中英文相关性评价、Python wheels 的全传递依赖 hash-lock/SBOM/签名与系统安装包自包含 runtime。不能把无模型 CI 当成真实神经运行验收。
+
+## 2026-11-30：V0.2-05 AI 项目知识库来源与可核验引用（进行中）
+
+- 将 AI 项目 source grants 从 task 扩展为 `task` / `knowledge-document`，项目数据库 schema v1→v2 事务迁移保留已有权限、动作和审计；新增默认关闭的 `knowledge.answer` 动作。
+- 每次问答仅允许 1–5 份显式授权文档进入 Main-only scoped hybrid retrieval；精确、容错、语义检索都按文档 ID 限定，最多 6 个片段、每个最多 500 字符。
+- Prompt 必须完整预览并二次确认。模型返回严格 JSON；引用 ID 必须来自本轮证据集，再由 Main 回填本机文档版本、页码和摘录。来源删除/更新、授权撤销、项目归档和响应期间的竞态均失败关闭。
+- chat/mail/project-plan/project-knowledge 审批与取消 scope 隔离；请求被取消但服务商仍未结束时不释放唯一请求槽。
+- **不包含** Canvas、邮箱、其他本地文件、团队 AI 项目、AI 自动写入、工具执行。真实 Provider、Windows/macOS GUI、重启持久化和撤权竞态仍需用户真机验收。
 
 ## 状态定义
 - 待开始：尚未动工。
