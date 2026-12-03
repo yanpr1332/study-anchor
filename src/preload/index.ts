@@ -68,8 +68,10 @@ import type {
 import type {ContextPrepareInput,ContextAccepted,ContextSource,ContextTaskCreateInput} from "../shared/ai-project-context-model";
 
 import type {GlobalSearchResult} from "../shared/global-search-model";
+import type {QuickCaptureInput,QuickCaptureResult} from "../shared/quick-capture-model";
 
 const desktopApi = Object.freeze({
+  quickCapture: (input:QuickCaptureInput) => ipcRenderer.invoke(IPC_CHANNELS.appQuickCapture,input) as Promise<QuickCaptureResult>,
   searchLocal: (query:string) => ipcRenderer.invoke(IPC_CHANNELS.appSearch,query) as Promise<GlobalSearchResult>,
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.appPing) as Promise<{ ok: true }>,
   getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.appGetVersion) as Promise<string>,

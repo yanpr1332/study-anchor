@@ -53,8 +53,9 @@ export function KnowledgeSearchResults({query,report,busy,onOpen}:{
   </section>;
 }
 
-export default function KnowledgeBase({searchHit}:{
+export default function KnowledgeBase({searchHit,refreshSignal=0}:{
   searchHit?:Extract<GlobalSearchHit,{kind:"knowledge"}>;
+  refreshSignal?:number;
 }={}){
   const [documents,setDocuments]=useState<KnowledgeDocument[]>([]);
   const [documentsLoaded,setDocumentsLoaded]=useState(false);
@@ -100,7 +101,7 @@ export default function KnowledgeBase({searchHit}:{
       if(active)setEmbeddingStatus(embeddings);
     }).catch(()=>{/* Missing optional model status never blocks baseline search. */});
     return ()=>{active=false;};
-  },[]);
+  },[refreshSignal]);
 
   useEffect(()=>{
     if(!embeddingStatus?.running)return;
@@ -206,11 +207,14 @@ export default function KnowledgeBase({searchHit}:{
 
   async function deleteDocument():Promise<void>{
     if(!selected)return;
-    if(!window.confirm(`删除本地知识库中的「${selected.title}」、复习卡及对应知识图谱节点/关系？原始磁盘文件不会删除。`))return;
+    const prompt=selected.sourceKind==="local-note"
+      ?`永久删除本机笔记「${selected.title}」、关联复习卡和图谱记录？笔记没有独立原件。`
+      :`删除本地知识库中的「${selected.title}」、复习卡及对应知识图谱节点/关系？原始磁盘文件不会删除。`;
+    if(!window.confirm(prompt))return;
     await perform(async()=>{
       await window.desktop.knowledge.delete(selected.id);
       setSelected(null);setPassage(null);setSourceOrdinal(null);setSearchRun(null);
-      await reload();setNotice("索引和相关复习卡已删除；原始文件仍在原路径。");
+      await reload();setNotice(selected.sourceKind==="local-note"?"本机笔记和关联记录已删除。":"索引和相关复习卡已删除；原始文件仍在原路径。");
     });
   }
 
@@ -520,7 +524,7 @@ export default function KnowledgeBase({searchHit}:{
           <ul className="kb-document-list">{documents.map(doc=><li key={doc.id}>
             <button className={selected?.id===doc.id?"kb-doc-active":"kb-doc"}
               onClick={()=>void openDocument(doc.id)} disabled={busy}>{doc.title}</button>
-            <small>{doc.format==="pdf"?"PDF":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
+            <small>{doc.sourceKind==="local-note"?"本机笔记":doc.format==="pdf"?"PDF":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
               {doc.pageCount?` · ${doc.pageCount} 页`:""} · {Math.ceil(doc.byteLength/1024)} KiB · 第 {doc.revision} 版 · {doc.chunkCount} 段</small>
           </li>)}</ul>:
           <p className="empty-state">还没有资料。点击「选择并导入资料」开始建立私有本地知识库。</p>}
@@ -535,7 +539,8 @@ export default function KnowledgeBase({searchHit}:{
             <div className="panel-heading"><h2>{selected.title}</h2>
               <button className="secondary-button" disabled={busy}
                 onClick={()=>void deleteDocument()}>从知识库移除</button></div>
-            <p className="privacy-note">本机来源：{selected.sourcePath} · 文本快照版本 {selected.revision}</p>
+            <p className="privacy-note">{selected.sourceKind==="local-note"?"本机笔记，无外部源文件":"本机来源："+selected.sourcePath}
+              {" · 文本快照版本 "+selected.revision}</p>
             {passage?.pageNumber&&<p className="kb-page-citation">
               当前定位：PDF 第 {passage.pageNumber} 页 · 片段 #{passage.ordinal+1} · 第 {passage.revision} 版
             </p>}

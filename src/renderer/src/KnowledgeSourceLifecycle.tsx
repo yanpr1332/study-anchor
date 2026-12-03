@@ -13,6 +13,7 @@ const auditLabel:Record<KnowledgeSourceAuditEntry["status"],string>={
   missing:"原文件已移动或不存在（已导入快照保留）",
   unreadable:"当前无法安全读取（已导入快照保留）",
   stale:"检查时资料已更新，请重新检查",
+  "local-note":"本机笔记，无外部源文件",
 };
 
 export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){

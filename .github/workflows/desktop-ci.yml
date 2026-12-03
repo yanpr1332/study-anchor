@@ -35,6 +35,14 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      # Electron's npm package can install the binary lazily on first import.
+      # Hydrate it once before parallel test workers can unpack the same archive.
+      - name: Prepare the locked Electron binary
+        run: npm run setup:electron
+
+      - name: Verify the Electron executable
+        run: npm run doctor:electron
+
       - name: Type-check
         run: npm run typecheck
 

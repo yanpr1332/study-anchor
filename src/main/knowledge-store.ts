@@ -1,3 +1,4 @@
+import {isOwnedNoteSource} from "../shared/quick-capture-model";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -44,6 +45,7 @@ function fromDocument(row: DocumentRow):KnowledgeDocument {
     contentHash:row.content_hash,byteLength:row.byte_length,chunkCount:row.chunk_count,
     importedAt:row.imported_at,updatedAt:row.updated_at,revision:row.revision,
     pageCount:row.page_count??null,
+    ...(isOwnedNoteSource(row.source_path)?{sourceKind:"local-note" as const}:{}),
   };
 }
 function fromCard(row:CardRow):KnowledgeReviewCard {

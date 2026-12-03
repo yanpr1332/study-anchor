@@ -18,6 +18,8 @@ import TaskSchedulePanel from "./TaskSchedulePanel";
 import type { CalendarDisplayEvent } from "../../shared/canvas-calendar-model";
 import Workbench from "./Workbench";
 import GlobalSearch,{focusSearchTarget} from "./GlobalSearch";
+import QuickCapture from "./QuickCapture";
+import type {QuickCaptureResult} from "../../shared/quick-capture-model";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
 import AIWorkspace from "./AIWorkspace";
 import { minuteString, type PlanBlock } from "../../shared/planning-model";
@@ -330,6 +332,8 @@ export default function App() {
   const today = localDateKey(new Date());
   const [page, setPage] = useState<Page>("overview");
   const [searchOpen,setSearchOpen]=useState(false);
+  const [captureOpen,setCaptureOpen]=useState(false);
+  const [knowledgeRefreshSignal,setKnowledgeRefreshSignal]=useState(0);
   const [searchHit,setSearchHit]=useState<GlobalSearchHit|null>(null);
   const [runtime, setRuntime] = useState<RuntimeStatus>("checking");
   const [workbenchRefreshSignal,setWorkbenchRefreshSignal]=useState(0);
@@ -571,13 +575,17 @@ export default function App() {
   const selectedModule = menu.find((item) => item.page === page)!;
   useEffect(()=>{
     function shortcut(event:KeyboardEvent){
-      if(event.repeat||event.isComposing||event.altKey||event.shiftKey||
+      if(event.repeat||event.isComposing||event.altKey||
         !(event.ctrlKey||event.metaKey)||event.key.toLowerCase()!=="k")return;
-      event.preventDefault();setSearchOpen(true);
+      if(searchOpen||captureOpen)return;
+      if(event.shiftKey){
+        if(runtime!=="connected")return;
+        event.preventDefault();setCaptureOpen(true);
+      }else{event.preventDefault();setSearchOpen(true);}
     }
     window.addEventListener("keydown",shortcut);
     return ()=>window.removeEventListener("keydown",shortcut);
-  },[]);
+  },[searchOpen,captureOpen,runtime]);
   function navigate(target:Page){
     setSearchHit(null);setPage(target);
   }
@@ -590,6 +598,20 @@ export default function App() {
     if(hit.day)setSelectedDate(hit.day);
     setFilter(hit.day?"day":"undated");
     if(hit.kind==="calendar")setCalendarView("day");
+  }
+  function onCaptured(result:QuickCaptureResult){
+    if(result.kind==="task")setTasks(items=>[...items.filter(item=>item.id!==result.item.id),result.item]);
+    else if(result.kind==="event")setFixedEvents(items=>[...items.filter(item=>item.id!==result.item.id),result.item]);
+    else setKnowledgeRefreshSignal(n=>n+1);
+    setWorkbenchRefreshSignal(n=>n+1);
+  }
+  function openCaptured(result:QuickCaptureResult){
+    const {id,title}=result.item;
+    if(result.kind==="task")openSearchHit({kind:"tasks",id,title,day:result.item.dueDate,detail:null});
+    else if(result.kind==="event")openSearchHit({
+      kind:"calendar",eventKind:"fixed",id,title,day:result.item.day,detail:null,
+    });
+    else openSearchHit({kind:"knowledge",id,title,ordinal:null,revision:result.item.revision,detail:null});
   }
 
   return (
@@ -621,12 +643,17 @@ export default function App() {
       </aside>
 
       {searchOpen&&<GlobalSearch onClose={()=>setSearchOpen(false)} onOpen={openSearchHit}/>}
+      {captureOpen&&<QuickCapture today={today} onClose={()=>setCaptureOpen(false)}
+        onSaved={onCaptured} onOpen={openCaptured}/>}
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb">个人工作空间 <span>/</span> {selectedModule.label}</div>
           <div className="top-actions">
             <button type="button" className="small-button" onClick={()=>setSearchOpen(true)}
               aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="快捷键：Ctrl / ⌘ + K">全局搜索</button>
+            <button type="button" className="small-button" onClick={()=>setCaptureOpen(true)} disabled={runtime!=="connected"}
+              aria-haspopup="dialog" aria-keyshortcuts="Control+Shift+K Meta+Shift+K"
+              title="快捷键：Ctrl / ⌘ + Shift + K">快速新建</button>
             <span className="local-label">◈ 本地优先</span><div className="avatar small">U</div>
           </div>
         </header>
@@ -782,7 +809,8 @@ export default function App() {
             </div>
           </div>
 
-          {page === "knowledge" && <KnowledgeBase searchHit={searchHit?.kind==="knowledge"?searchHit:undefined} />}
+          {page === "knowledge" && <KnowledgeBase searchHit={searchHit?.kind==="knowledge"?searchHit:undefined}
+            refreshSignal={knowledgeRefreshSignal}/>}
           {page === "ai" && <StudyPlanner onChanged={refreshPlanning} />}
           {page === "assistant" && <AIWorkspace onTaskCreated={task=>{
             setTasks(items=>[...items.filter(item=>item.id!==task.id),task]);

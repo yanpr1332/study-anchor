@@ -56,6 +56,7 @@ import {AIProjectKnowledgeCoordinator} from "./ai/ai-project-knowledge";
 import {AIProjectStore} from "./ai/ai-project-store";
 import {AIProjectContextCoordinator,contextSnapshots} from "./ai/ai-project-context";
 import {globalSearch} from "./global-search";
+import {quickCapture} from "./quick-capture";
 import {parseAIProjectSourceGrant} from "../shared/ai-project-model";
 import { MailAIReviewCoordinator } from "./ai/mail-ai-coordinator";
 
@@ -287,6 +288,10 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.appGetVersion, (event) => {
     requireTrustedSender(event);
     return app.getVersion();
+  });
+  handle(IPC_CHANNELS.appQuickCapture,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return quickCapture(input,{tasks:localStore,calendar:fixedCalendar,knowledge});
   });
   handle(IPC_CHANNELS.appSearch, (event,query:unknown) => {
     requireTrustedSender(event);
