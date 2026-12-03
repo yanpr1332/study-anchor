@@ -57,6 +57,7 @@ import {AIProjectStore} from "./ai/ai-project-store";
 import {AIProjectContextCoordinator,contextSnapshots} from "./ai/ai-project-context";
 import {globalSearch} from "./global-search";
 import {quickCapture} from "./quick-capture";
+import {NotificationCenter} from "./notification-center";
 import {parseAIProjectSourceGrant} from "../shared/ai-project-model";
 import { MailAIReviewCoordinator } from "./ai/mail-ai-coordinator";
 
@@ -224,7 +225,16 @@ function purgeSignedInTeamHistory():void{
     catch{report("TEAM_HISTORY_CACHE_PURGE_FAILED","storage");}
   }
 }
+const notificationCenter=new NotificationCenter();
+function cloudNoticeScope():string|null{
+  const status=sharedCloud.status();
+  if(!status.configured||!status.authenticated||!status.userId)return null;
+  return JSON.stringify([sharedCloud.currentProjectUrl(),status.userId]);
+}
 const workspaceRealtime=new WorkspaceRealtimeBridge(sharedCloud,update=>{
+  if(update.phase==="revoked")notificationCenter.revokeTeam(update.workspaceId);
+  const scope=cloudNoticeScope();
+  if(scope&&update.phase==="live"&&update.hint)notificationCenter.teamHint(scope,update.workspaceId);
   for(const window of BrowserWindow.getAllWindows()){
     if(!window.isDestroyed())window.webContents.send(IPC_CHANNELS.cloudWorkspaceLiveUpdated,update);
   }
@@ -288,6 +298,21 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.appGetVersion, (event) => {
     requireTrustedSender(event);
     return app.getVersion();
+  });
+  handle(IPC_CHANNELS.appNotifications,(event)=>{
+    requireTrustedSender(event);
+    const canvas=canvasSync?.snapshot(),mail=mailService?.snapshot(),canvasIdentity=canvasSync?.scope();
+    return notificationCenter.snapshot({
+      tasks:()=>localStore().listTasks(),
+      canvasScope:contextConnectorTransitions?null:canvasSync?.searchScope()??null,
+      mailAccount:!contextConnectorTransitions&&mail?.connected&&!mail.lastError?mail.email:null,
+      mail:account=>mailStore?.list(account)??[],
+      mailError:!contextConnectorTransitions&&mail?.connected&&mail.email&&mail.lastError
+        ?{account:mail.email,at:mail.lastAttempt}:null,
+      canvasError:!contextConnectorTransitions&&canvas?.connected&&canvas.lastError&&canvasIdentity
+        ?{scope:JSON.stringify([canvasIdentity.origin,canvasIdentity.accountId]),at:canvas.lastAttempt}:null,
+      cloudScope:cloudNoticeScope(),
+    });
   });
   handle(IPC_CHANNELS.appQuickCapture,(event,input:unknown)=>{
     requireTrustedSender(event);
@@ -1150,24 +1175,28 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.cloudConfigure, (event, input: unknown) => {
     requireTrustedSender(event);
     pendingRecovery=null;
-  workspaceRealtime.stop();
+    notificationCenter.clearCloud();
+    workspaceRealtime.stop();
     purgeSignedInTeamHistory();
     return sharedCloud.configure(input);
   });
   handle(IPC_CHANNELS.cloudLogin, (event, input: unknown) => {
     requireTrustedSender(event);
+    notificationCenter.clearCloud();
     workspaceRealtime.stop();
     purgeSignedInTeamHistory();
     return sharedCloud.login(input);
   });
   handle(IPC_CHANNELS.cloudSignup, (event, input: unknown) => {
     requireTrustedSender(event);
+    notificationCenter.clearCloud();
     workspaceRealtime.stop();
     purgeSignedInTeamHistory();
     return sharedCloud.signUp(input);
   });
   handle(IPC_CHANNELS.cloudLogout, (event) => {
     requireTrustedSender(event);
+    notificationCenter.clearCloud();
     workspaceRealtime.stop();
     purgeSignedInTeamHistory();
     sharedCloud.signOut();
@@ -1339,7 +1368,16 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.cloudPersonalSyncNow, async (event) => {
     requireTrustedSender(event);
-    return personalSyncService().syncNow();
+    const scope=cloudNoticeScope();
+    try{
+      const result=await personalSyncService().syncNow();
+      if(scope&&cloudNoticeScope()===scope)notificationCenter.syncResult(scope,
+        Boolean(result.conflicts||result.pushConflicts||result.rejected||result.retryableFailures));
+      return result;
+    }catch(error){
+      if(scope&&cloudNoticeScope()===scope)notificationCenter.syncResult(scope,true);
+      throw error;
+    }
   });
   handle(IPC_CHANNELS.cloudReviewPersonalSyncDeviceReplacement, (event) => {
     requireTrustedSender(event);

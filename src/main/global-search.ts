@@ -6,7 +6,7 @@ import {minuteString,type PlanBlock} from "../shared/planning-model";
 import {GLOBAL_SEARCH_GROUPS,GLOBAL_SEARCH_LIMIT,normalizeGlobalSearch,parseGlobalSearchQuery,
   type GlobalSearchGroup,type GlobalSearchHit,type GlobalSearchResult,type GlobalSearchSection} from "../shared/global-search-model";
 
-type Scope={origin:string;accountId:number;courseIds:ReadonlySet<number>};
+export type CanvasSearchScope={origin:string;accountId:number;courseIds:ReadonlySet<number>};
 export interface GlobalSearchSources{
   tasks:()=>readonly LocalTask[];
   events:()=>readonly CalendarDisplayEvent[];
@@ -14,15 +14,15 @@ export interface GlobalSearchSources{
   documents:()=>readonly KnowledgeDocument[];
   passages:(query:string)=>readonly KnowledgeSearchHit[];
   mail:(account:string)=>readonly MailRecord[];
-  canvasScope:Scope|null;
+  canvasScope:CanvasSearchScope|null;
   mailAccount:string|null;
 }
 
-function taskVisible(task:LocalTask,scope:Scope|null):boolean{
+export function taskVisible(task:LocalTask,scope:CanvasSearchScope|null):boolean{
   return task.visible&&(task.source===null||Boolean(scope&&task.source.instanceUrl===scope.origin&&
     task.source.accountId===scope.accountId&&scope.courseIds.has(task.source.courseId)));
 }
-function eventVisible(event:CalendarDisplayEvent,scope:Scope|null):boolean{
+function eventVisible(event:CalendarDisplayEvent,scope:CanvasSearchScope|null):boolean{
   if(event.source!=="canvas")return true;
   const e:CanvasCalendarFixedEvent=event;
   return e.visible&&!e.missing&&Boolean(scope&&e.instanceOrigin===scope.origin&&e.accountId===scope.accountId&&scope.courseIds.has(e.courseId));

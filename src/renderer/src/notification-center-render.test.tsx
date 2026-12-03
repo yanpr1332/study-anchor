@@ -1,0 +1,37 @@
+import {afterEach,describe,expect,it,vi} from "vitest";
+import {renderToStaticMarkup} from "react-dom/server";
+import App from "./App";
+import NotificationCenter,{NoticeGroups} from "./NotificationCenter";
+import {NOTICE_PREF_KEY,type NoticeFeed} from "../../shared/notification-center-model";
+
+const seen="a".repeat(32),unseen="b".repeat(32);
+const feed:NoticeFeed={capped:true,unavailable:["mail"],items:[
+  {id:seen,kind:"deadline",title:"已读任务样本",detail:"今日",target:{kind:"page",page:"team"}},
+  {id:unseen,kind:"team",title:"<svg onload=alert(1)>",detail:"合成数据",target:{kind:"page",page:"team"}},
+]};
+afterEach(()=>vi.unstubAllGlobals());
+describe("local notification center surface",()=>{
+  it("is mounted in the application shell and keeps other top actions",()=>{
+    vi.stubGlobal("window",{localStorage:{getItem:()=>null}});
+    const html=renderToStaticMarkup(<App/>);
+    for(const text of ["全局搜索","快速新建","通知"])expect(html).toContain(text);
+  });
+  it("quiet mode in the actual modal leaves the list accessible and identifies read controls",()=>{
+    vi.stubGlobal("window",{localStorage:{getItem:(k:string)=>k===NOTICE_PREF_KEY?'{"quiet":true}':null}});
+    const html=renderToStaticMarkup(<NotificationCenter enabled isOpen refreshSignal={0}
+      onOpenChange={()=>{}} onNavigate={()=>{}}/>);
+    expect(html).toContain('aria-labelledby="notice-heading"');
+    expect(html).toContain("免打扰（隐藏未读角标）");
+    expect(html).toContain("全部标为已读");
+    expect(html).toContain("不会把邮件标为已读");
+  });
+  it("filters read rows, shows unavailable sources and escapes untrusted titles",()=>{
+    const html=renderToStaticMarkup(<NoticeGroups feed={feed} prefs={{quiet:false,read:[seen]}}
+      unreadOnly busy={false} onRead={()=>{}} onOpen={()=>{}}/>);
+    expect(html).not.toContain("已读任务样本");
+    expect(html).toContain("&lt;svg onload=alert(1)&gt;");
+    expect(html).not.toContain("<svg");
+    expect(html).toContain("暂时无法读取：近期邮件");
+    expect(html).toContain("查看来源");
+  });
+});

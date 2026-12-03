@@ -19,6 +19,8 @@ import type { CalendarDisplayEvent } from "../../shared/canvas-calendar-model";
 import Workbench from "./Workbench";
 import GlobalSearch,{focusSearchTarget} from "./GlobalSearch";
 import QuickCapture from "./QuickCapture";
+import NotificationCenter from "./NotificationCenter";
+import type {NoticeTarget} from "../../shared/notification-center-model";
 import type {QuickCaptureResult} from "../../shared/quick-capture-model";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
 import AIWorkspace from "./AIWorkspace";
@@ -333,6 +335,7 @@ export default function App() {
   const [page, setPage] = useState<Page>("overview");
   const [searchOpen,setSearchOpen]=useState(false);
   const [captureOpen,setCaptureOpen]=useState(false);
+  const [noticesOpen,setNoticesOpen]=useState(false);
   const [knowledgeRefreshSignal,setKnowledgeRefreshSignal]=useState(0);
   const [searchHit,setSearchHit]=useState<GlobalSearchHit|null>(null);
   const [runtime, setRuntime] = useState<RuntimeStatus>("checking");
@@ -577,7 +580,7 @@ export default function App() {
     function shortcut(event:KeyboardEvent){
       if(event.repeat||event.isComposing||event.altKey||
         !(event.ctrlKey||event.metaKey)||event.key.toLowerCase()!=="k")return;
-      if(searchOpen||captureOpen)return;
+      if(searchOpen||captureOpen||noticesOpen)return;
       if(event.shiftKey){
         if(runtime!=="connected")return;
         event.preventDefault();setCaptureOpen(true);
@@ -585,7 +588,7 @@ export default function App() {
     }
     window.addEventListener("keydown",shortcut);
     return ()=>window.removeEventListener("keydown",shortcut);
-  },[searchOpen,captureOpen,runtime]);
+  },[searchOpen,captureOpen,noticesOpen,runtime]);
   function navigate(target:Page){
     setSearchHit(null);setPage(target);
   }
@@ -598,6 +601,10 @@ export default function App() {
     if(hit.day)setSelectedDate(hit.day);
     setFilter(hit.day?"day":"undated");
     if(hit.kind==="calendar")setCalendarView("day");
+  }
+  function openNotice(target:NoticeTarget){
+    if(target.kind==="record")openSearchHit(target.hit);
+    else navigate(target.page);
   }
   function onCaptured(result:QuickCaptureResult){
     if(result.kind==="task")setTasks(items=>[...items.filter(item=>item.id!==result.item.id),result.item]);
@@ -654,6 +661,8 @@ export default function App() {
             <button type="button" className="small-button" onClick={()=>setCaptureOpen(true)} disabled={runtime!=="connected"}
               aria-haspopup="dialog" aria-keyshortcuts="Control+Shift+K Meta+Shift+K"
               title="快捷键：Ctrl / ⌘ + Shift + K">快速新建</button>
+            <NotificationCenter enabled={runtime==="connected"} isOpen={noticesOpen}
+              onOpenChange={setNoticesOpen} onNavigate={openNotice} refreshSignal={workbenchRefreshSignal}/>
             <span className="local-label">◈ 本地优先</span><div className="avatar small">U</div>
           </div>
         </header>
