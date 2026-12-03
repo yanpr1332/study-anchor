@@ -4,9 +4,11 @@ import {
   type AIProvider,
   type AIAnswer, type AIPreview, type AIStatus,
 } from "../../shared/ai-model";
+import "./AIContextTasks.css";
+import AIContextTaskCandidate from "./AIContextTaskCandidate";
 import type { LocalTask } from "../../shared/local-model";
 import type {KnowledgeDocument} from "../../shared/knowledge-model";
-import {contextKey,type ContextSource,type ContextAccepted} from "../../shared/ai-project-context-model";
+import {contextKey,type ContextSource,type ContextAccepted,type ContextTaskCreateInput} from "../../shared/ai-project-context-model";
 import type {AIProjectKnowledgeAccepted} from "../../shared/ai-project-knowledge-model";
 import {eligibleAIPlanTasks,type AIPlanSuggestion} from "../../shared/ai-planning";
 import type {AIProject,AIProjectSourceGrant,AIProjectActionGrant,AIProjectAuditEvent} from "../../shared/ai-project-model";
@@ -28,7 +30,7 @@ function describeError(error:unknown):string{
 }
 
 /** No automatic network calls: this page only asks on explicit confirmation. */
-export default function AIWorkspace(){
+export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTask)=>void}){
   const [status,setStatus]=useState<AIStatus>(empty);
   const [apiKey,setApiKey]=useState("");
   const [model,setModel]=useState(AI_DEFAULT_MODEL);
@@ -49,6 +51,7 @@ export default function AIWorkspace(){
   const [contextSources,setContextSources]=useState<ContextSource[]>([]);
   const [contextSelected,setContextSelected]=useState<string[]>([]);
   const [contextQuestion,setContextQuestion]=useState("");
+  const [includeTaskCandidates,setIncludeTaskCandidates]=useState(false);
   const [contextAnswer,setContextAnswer]=useState<ContextAccepted|null>(null);
   const [projects,setProjects]=useState<AIProject[]>([]);
   const [activeProjectId,setActiveProjectId]=useState("");
@@ -104,7 +107,7 @@ export default function AIWorkspace(){
       const first=value.find(item=>!item.archivedAt);
       if(first)setActiveProjectId(first.id);
     }).catch(e=>{if(active)setError(describeError(e));});
-    return()=>{active=false;};
+    return()=>{active=false;void window.desktop.ai.context.cancel().catch(()=>{});};
   },[]);
 
   useEffect(()=>{
@@ -146,7 +149,7 @@ export default function AIWorkspace(){
       const next=await window.desktop.ai.projects.list();
       setProjects(next);setActiveProjectId(created.id);
       setNewProjectName("");setNewProjectPurpose("");
-      setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
+      setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
       setNotice("已创建仅保存在本机的 AI 项目空间。项目没有自动读取任何资料。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
@@ -174,16 +177,16 @@ export default function AIWorkspace(){
       await window.desktop.ai.projects.archive(activeProject.id);
       const next=await window.desktop.ai.projects.list();
       setProjects(next);setActiveProjectId(next.find(item=>!item.archivedAt)?.id??"");
-      setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
+      setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
       setNotice("项目已归档，所有项目授权已撤销；原始任务和日历数据未删除。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
   }
 
   async function switchProject(id:string):Promise<void>{
-    if(id===activeProjectId)return;
-    try{await cancelActivePreview();}catch(e){setError(describeError(e));return;}
-    setPlanDraft(null);setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setKnowledgeAnswer(null);
+    if(id===activeProjectId||busy||sending)return;
+    try{await cancelActivePreview();await window.desktop.ai.context.cancel();}catch(e){setError(describeError(e));return;}
+    setPlanDraft(null);setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setKnowledgeAnswer(null);
     setActiveProjectId(id);
   }
 
@@ -322,6 +325,7 @@ export default function AIWorkspace(){
     if(!activeProject||busy||sending||preview)return;
     setBusy(true);setError("");setContextAnswer(null);
     try{
+      await window.desktop.ai.context.cancel();
       const current=contextGrant(source);
       const local=permission==="local"?enabled:!!current?.canReadLocal;
       const remote=local&&(permission==="remote"?enabled:!!current?.canSendRemote);
@@ -337,6 +341,7 @@ export default function AIWorkspace(){
     if(!activeProject||busy||sending||preview)return;
     setBusy(true);setError("");setContextAnswer(null);
     try{
+      await window.desktop.ai.context.cancel();
       await window.desktop.ai.projects.setActionGrant({projectId:activeProject.id,action:"context.analyze",
         enabled,expiresAt:enabled?expiryFromDuration():null});
       await reloadProjectDetails(activeProject.id);
@@ -349,9 +354,23 @@ export default function AIWorkspace(){
     try{
       const sources=contextSources.filter(s=>contextSelected.includes(contextKey(s)))
         .map(s=>({sourceType:s.sourceType,sourceId:s.sourceId}));
-      const next=await window.desktop.ai.context.prepare({projectId:activeProject.id,sources,question:contextQuestion});
+      const next=await window.desktop.ai.context.prepare({projectId:activeProject.id,sources,question:contextQuestion,includeTaskCandidates});
       setPreview(next);setPreviewMode("context");
     }catch(e){setError(describeError(e));}finally{setBusy(false);}
+  }
+
+  async function createContextTask(input:ContextTaskCreateInput):Promise<LocalTask|null>{
+    if(busy||sending||preview||activeProjectId!==input.projectId)throw Error("请打开对应的项目分析结果后重试。");
+    setBusy(true);setNotice("");
+    try{
+      const task=await window.desktop.ai.context.createTask(input);
+      if(!task)return null;
+      onTaskCreated(task);
+      setTasks(items=>[...items,task]);
+      setContextSources(items=>[...items,{sourceType:"task",sourceId:task.id,title:task.title,
+        date:task.dueDate,priority:task.priority}]);
+      return task;
+    }finally{setBusy(false);}
   }
 
   async function setPlanningPermission(enabled:boolean):Promise<void>{
@@ -857,6 +876,9 @@ export default function AIWorkspace(){
             <label>联合分析问题<textarea value={contextQuestion} maxLength={1500} required
               disabled={busy||sending||!!preview} onChange={e=>setContextQuestion(e.target.value)}
               placeholder="例如：综合作业、邮件正文和课程资料，建议我先完成哪些事项？"/></label>
+            <label className="ai-context-task-opt-in"><input type="checkbox" checked={includeTaskCandidates}
+              disabled={busy||sending||!!preview} onChange={e=>setIncludeTaskCandidates(e.target.checked)}/>
+              同时给出最多 3 个待审核的个人任务候选</label>
             <button className="primary-button" type="submit" disabled={busy||sending||!!preview||!status.connected||
               !contextAction?.enabled||!contextSelected.length||status.remainingToday===0}>预览本轮将外传的摘要</button>
           </form>
@@ -865,6 +887,13 @@ export default function AIWorkspace(){
             <p className="ai-answer-text">{contextAnswer.answer}</p>
             <ol>{contextAnswer.citations.map(c=><li key={c.evidenceId}>[{c.evidenceId}] {c.sourceType} · {c.title} · {c.date??"无日期"}{c.pageNumber!==undefined&&c.pageNumber!==null?" · 第 "+c.pageNumber+" 页":""}{c.excerpt&&<p>{c.excerpt}</p>}</li>)}</ol>
             <small>仅核验引用 ID 和本机摘要，不保证模型推理正确。模型：{contextAnswer.providerModel}</small>
+            {activeProject&&contextAnswer.taskCandidates.length>0&&<section className="ai-context-tasks" aria-label="个人任务候选">
+              <h4>个人任务候选</h4>
+              <p className="privacy-note">候选仅在本轮保留 15 分钟。请核对依据，补充需要的截止日期，再逐条确认。AI 不会自行建任务，也不会将编辑发给服务商。</p>
+              {contextAnswer.taskCandidates.map(candidate=><AIContextTaskCandidate key={candidate.candidateId}
+                candidate={candidate} projectId={activeProject.id} disabled={busy||sending||!!preview}
+                onCreate={createContextTask}/>)}
+            </section>}
           </div>}
 
           <h3>尚未开放的高影响动作（默认拒绝）</h3>
@@ -877,7 +906,7 @@ export default function AIWorkspace(){
             </label>)}
           </div>
           <p className="privacy-note">
-            修改任务、写入日历、发送邮件、写入文件和调用外部工具目前没有执行器，即使未来出现模型请求也会被拒绝。
+            AI 没有任务、日历、邮件、文件或外部工具的写入权限。上面的候选只能由你审核后手动创建为新的本机个人任务。
             知识问答只返回带本地证据锚点的答案，不会自动改写原始文档；规划草稿也不会自动应用。
           </p>
           <h3>最近权限审计</h3>

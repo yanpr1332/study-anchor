@@ -33,7 +33,7 @@ import type {
 
 import type {
   KnowledgeNeuralRuntimeStatus,
-  KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchHit,
+  KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchMode, KnowledgeSearchReport,
   KnowledgeBatchImportResult, KnowledgeSourceAuditEntry,
   KnowledgeSourceRefreshRequest, KnowledgeSourceRefreshResult,
   KnowledgeReviewCard, ReviewCardInput, ReviewCardEditInput, ReviewCardRebindInput,
@@ -63,7 +63,7 @@ import type {
   AIProjectActionGrant,AIProjectActionGrantInput,AIProjectAuditEvent,
 } from "../../shared/ai-project-model";
 
-import type {ContextPrepareInput,ContextAccepted,ContextSource} from "../../shared/ai-project-context-model";
+import type {ContextPrepareInput,ContextAccepted,ContextSource,ContextTaskCreateInput} from "../../shared/ai-project-context-model";
 
 declare global {
   interface Window {
@@ -122,6 +122,7 @@ declare global {
         markTask: (workspaceId: string, taskId: string, completed: boolean) => Promise<SharedTask>;
         filesOverview:() => Promise<PersonalFilesOverview>;
         stageFile:(replace?:{fileId:string;version:number}|null) => Promise<StagedPersonalFile|null>;
+        recoverLocalFile:(fileId:string,mode:"copy"|"rebase"|"finish",reviewedVersion?:number) => Promise<void>;
         uploadFile:(fileId:string) => Promise<{status:"uploaded"|"conflict"|"cancelled";version:number|null}>;
         stopLocalFile:(fileId:string) => Promise<{stopped:true}>;
         downloadFile:(fileId:string,version:number) => Promise<{path:string;bytes:number}>;
@@ -177,6 +178,7 @@ declare global {
           catalog:()=>Promise<ContextSource[]>;
           prepare:(input:ContextPrepareInput)=>Promise<AIPreview>;
           confirm:(id:string)=>Promise<ContextAccepted>;
+          createTask:(input:ContextTaskCreateInput)=>Promise<LocalTask|null>;
           cancel:()=>Promise<{cancelled:true}>;
         };
         projects:{
@@ -231,7 +233,7 @@ declare global {
         auditSources: (ids:string[]) => Promise<KnowledgeSourceAuditEntry[]>;
         refreshSources: (consent:boolean,items:KnowledgeSourceRefreshRequest[]) => Promise<KnowledgeSourceRefreshResult>;
         delete: (id: string) => Promise<boolean>;
-        search: (query: string) => Promise<KnowledgeSearchHit[]>;
+        search: (query:string, mode?:KnowledgeSearchMode) => Promise<KnowledgeSearchReport>;
         embeddingStatus: () => Promise<KnowledgeEmbeddingStatus>;
         checkNeuralRuntime:()=>Promise<KnowledgeNeuralRuntimeStatus>;
         importOfflineModel: (acknowledged:boolean) => Promise<KnowledgeEmbeddingStatus|null>;

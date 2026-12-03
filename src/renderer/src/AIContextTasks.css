@@ -1,0 +1,32 @@
+.ai-config-form .ai-context-task-opt-in {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
+.ai-config-form .ai-context-task-opt-in input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.ai-context-tasks {
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.ai-context-task-fields {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.ai-context-task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -1,4 +1,5 @@
 import {parentPort} from "node:worker_threads";
+import {NoOfflineVocabularyError} from "./knowledge-embeddings";
 import {readStaticWordVectors,staticWordVector} from "./knowledge-word-vectors";
 import {modelForStaticVectors} from "./knowledge-word-vectors";
 import type {StaticWordVectors} from "./knowledge-word-vectors";
@@ -32,16 +33,15 @@ port.on("message",(raw:unknown)=>{
     const values=req.texts.map(x=>{
       try{return staticWordVector(x,active!);}
       catch(error){
-        if(req.kind==="passage"&&error instanceof Error&&
-          error.message==="No known words in this offline embedding passage")
-          return null;
+        if(req.kind==="passage"&&error instanceof NoOfflineVocabularyError)return null;
         throw error;
       }
     });
     port.postMessage({id,ok:true,values});
-  }catch{
+  }catch(error){
     // Never send model paths, raw user passages, parsed content or stack traces
     // back across the Worker boundary.
-    port.postMessage({id,ok:false,error:"LOCAL_EMBEDDING_FAILED"});
+    port.postMessage({id,ok:false,error:error instanceof NoOfflineVocabularyError
+      ?"LOCAL_EMBEDDING_NO_VOCABULARY":"LOCAL_EMBEDDING_FAILED"});
   }
 });

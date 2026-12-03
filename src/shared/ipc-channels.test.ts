@@ -16,7 +16,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "ai:project-archive",
       "ai:project-audit",
       "ai:project-create",
-      "ai:project-context-catalog","ai:project-context-prepare","ai:project-context-confirm","ai:project-context-cancel",
+      "ai:project-context-catalog","ai:project-context-prepare","ai:project-context-confirm","ai:project-context-create-task","ai:project-context-cancel",
       "ai:project-knowledge-cancel",
       "ai:project-knowledge-confirm",
       "ai:project-knowledge-prepare",
@@ -63,6 +63,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "cloud:file-overview",
       "cloud:file-stage",
       "cloud:file-upload",
+      "cloud:file-recover-local",
       "cloud:file-stop-local",
       "cloud:file-download",
       "cloud:file-delete",
@@ -189,8 +190,8 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
     const all = Object.values(IPC_CHANNELS);
     expect(new Set(all).size).toBe(all.length);
     expect(all.filter((name) => name.startsWith("mail:"))).toHaveLength(18);
-    expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(42);
-    expect(all.filter(name=>name.startsWith("cloud:file-"))).toHaveLength(6);
+    expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(43);
+    expect(all.filter(name=>name.startsWith("cloud:file-"))).toHaveLength(7);
   });
 
   it("permits only explicit AI status, configuration, approval, cancel and disconnect calls",()=>{
@@ -198,7 +199,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "ai:status","ai:connect","ai:disconnect","ai:prepare","ai:confirm","ai:cancel",
       "ai:plan-prepare","ai:plan-confirm","ai:plan-cancel",
       "ai:project-knowledge-prepare","ai:project-knowledge-confirm","ai:project-knowledge-cancel",
-      "ai:project-context-catalog","ai:project-context-prepare","ai:project-context-confirm","ai:project-context-cancel",
+      "ai:project-context-catalog","ai:project-context-prepare","ai:project-context-confirm","ai:project-context-create-task","ai:project-context-cancel",
       "ai:projects-list","ai:project-create","ai:project-rename","ai:project-archive",
       "ai:project-source-grants","ai:project-set-source-grant","ai:project-revoke-source-grant",
       "ai:project-action-grants","ai:project-set-action-grant","ai:project-audit",

@@ -7,8 +7,9 @@ import LocalEvaluationLab from "./LocalEvaluationLab";
 import ReviewCardMaintenance from "./ReviewCardMaintenance";
 import KnowledgeSourceLifecycle from "./KnowledgeSourceLifecycle";
 import RecoveryCenter from "./RecoveryCenter";
+import "./KnowledgeSearch.css";
 import type {
-  KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchHit,
+  KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchHit, KnowledgeSearchMode, KnowledgeSearchReport,
   KnowledgeReviewCard, ReviewProgress, ReviewRating, KnowledgePassage, KnowledgeEmbeddingStatus, KnowledgeNeuralRuntimeStatus, KnowledgeEvaluationReport,
 } from "../../shared/knowledge-model";
 
@@ -18,12 +19,46 @@ function detail(error:unknown):string{
 const emptyProgress:ReviewProgress={due:0,total:0,reviewedToday:0};
 const day=()=>new Date().toISOString().slice(0,10);
 
+function searchMethod(report:KnowledgeSearchReport):string{
+  if(report.mode==="hybrid")return "本次使用了精确、容错和本机语义检索。";
+  switch(report.fallback){
+    case "requested":return "本次仅使用精确和容错检索（按你的选择）。";
+    case "model-unavailable":return "本次使用了精确和容错检索；本机语义模型未启用或无法加载。";
+    case "no-index":return "本次使用了精确和容错检索；目前没有可用的语义索引片段。";
+    case "query-unencodable":return "本机模型无法编码这条查询；已返回精确和容错结果。";
+    case "inference-failed":return "本机语义检索未成功；已返回精确和容错结果。";
+    case "model-changed":return "查询时模型已变更；已返回精确和容错结果，可重新搜索。";
+  }
+}
+
+export function KnowledgeSearchResults({query,report,busy,onOpen}:{
+  query:string;report:KnowledgeSearchReport;busy:boolean;onOpen:(hit:KnowledgeSearchHit)=>void;
+}){
+  return <section className="panel kb-results" aria-label="本地搜索结果">
+    <div className="eyebrow">TRACEABLE EXCERPTS</div>
+    <h2>「{query}」 · {report.hits.length} 条结果</h2>
+    <p className="privacy-note" role="status">{searchMethod(report)}</p>
+    {report.hits.length===0
+      ?<p className="empty-state">没有找到匹配的原文片段。试试更短的关键词或原文中的术语。</p>
+      :<ul className="kb-result-list">{report.hits.map(hit=><li
+        key={`${hit.documentId}:${hit.ordinal}`}>
+        <button className="kb-source-link" disabled={busy}
+          onClick={()=>onOpen(hit)}>{hit.documentTitle} · {
+            hit.matchType==="semantic"?"本地语义":hit.matchType==="fuzzy"?"容错匹配":"精确匹配"
+          } · {hit.pageNumber?`PDF 第 ${hit.pageNumber} 页 · `:""}原文片段 #{hit.ordinal+1} · v{hit.documentRevision}</button>
+        <p>{hit.excerpt}</p>
+      </li>)}</ul>}
+  </section>;
+}
+
 export default function KnowledgeBase(){
   const [documents,setDocuments]=useState<KnowledgeDocument[]>([]);
+  const [documentsLoaded,setDocumentsLoaded]=useState(false);
   const [selected,setSelected]=useState<KnowledgeSnapshot|null>(null);
   const [passage,setPassage]=useState<KnowledgePassage|null>(null);
   const [query,setQuery]=useState("");
-  const [results,setResults]=useState<KnowledgeSearchHit[]>([]);
+  const [searchMode,setSearchMode]=useState<KnowledgeSearchMode>("auto");
+  const [searchRun,setSearchRun]=useState<{query:string;report:KnowledgeSearchReport}|null>(null);
   const [embeddingStatus,setEmbeddingStatus]=useState<KnowledgeEmbeddingStatus|null>(null);
   const [neuralKind,setNeuralKind]=useState<"e5"|"bge">("e5");
   const [neuralRuntime,setNeuralRuntime]=useState<KnowledgeNeuralRuntimeStatus|null>(null);
@@ -45,18 +80,20 @@ export default function KnowledgeBase(){
       window.desktop.knowledge.documents(),window.desktop.knowledge.cards(),
       window.desktop.knowledge.progress(),window.desktop.knowledge.embeddingStatus(),
     ]);
-    setDocuments(docs);setCards(items);setProgress(summary);setEmbeddingStatus(embeddings);
+    setDocuments(docs);setDocumentsLoaded(true);setCards(items);setProgress(summary);setEmbeddingStatus(embeddings);
   }
 
   useEffect(()=>{
     let active=true;
-    void Promise.all([
-      window.desktop.knowledge.documents(),window.desktop.knowledge.cards(),
-      window.desktop.knowledge.progress(),window.desktop.knowledge.embeddingStatus(),
-    ]).then(([docs,items,summary,embeddings])=>{
-      if(!active)return;
-      setDocuments(docs);setCards(items);setProgress(summary);setEmbeddingStatus(embeddings);
+    void window.desktop.knowledge.documents().then(docs=>{
+      if(active){setDocuments(docs);setDocumentsLoaded(true);}
     }).catch(reason=>{if(active)setError(detail(reason));});
+    void Promise.all([window.desktop.knowledge.cards(),window.desktop.knowledge.progress()])
+      .then(([items,summary])=>{if(active){setCards(items);setProgress(summary);}})
+      .catch(reason=>{if(active)setError(detail(reason));});
+    void window.desktop.knowledge.embeddingStatus().then(embeddings=>{
+      if(active)setEmbeddingStatus(embeddings);
+    }).catch(()=>{/* Missing optional model status never blocks baseline search. */});
     return ()=>{active=false;};
   },[]);
 
@@ -104,7 +141,7 @@ export default function KnowledgeBase(){
       ]);
       chooseSource(doc,part);
       await reload();
-      setResults([]);
+      setSearchRun(null);
       setNotice(imported.changed
         ?"资料已建立本机全文索引；原文件未被修改或上传，阅读预览不会执行文档代码。"
         :"文件内容未变化，已有索引保持不变。");
@@ -113,8 +150,12 @@ export default function KnowledgeBase(){
 
   async function find(event:FormEvent<HTMLFormElement>):Promise<void>{
     event.preventDefault();
+    const term=query.trim();
+    if(!term||busy||!documents.length)return;
     await perform(async()=>{
-      setResults(await window.desktop.knowledge.search(query));
+      setSearchRun(null);
+      const report=await window.desktop.knowledge.search(term,searchMode);
+      setSearchRun({query:term,report});
     });
   }
 
@@ -141,7 +182,7 @@ export default function KnowledgeBase(){
     if(!window.confirm(`删除本地知识库中的「${selected.title}」、复习卡及对应知识图谱节点/关系？原始磁盘文件不会删除。`))return;
     await perform(async()=>{
       await window.desktop.knowledge.delete(selected.id);
-      setSelected(null);setPassage(null);setSourceOrdinal(null);setResults([]);
+      setSelected(null);setPassage(null);setSourceOrdinal(null);setSearchRun(null);
       await reload();setNotice("索引和相关复习卡已删除；原始文件仍在原路径。");
     });
   }
@@ -225,7 +266,7 @@ export default function KnowledgeBase(){
     await perform(async()=>{
       setEmbeddingStatus(await window.desktop.knowledge.removeOfflineModel(
         "REMOVE_LOCAL_MODEL_AND_VECTORS"));
-      setResults([]);setEvaluation(null);
+      setSearchRun(null);setEvaluation(null);
       setNotice("本机模型副本及当前向量索引已清除，原始知识库资料仍完整保留。");
     });
   }
@@ -299,124 +340,152 @@ export default function KnowledgeBase(){
 
     {activeTab==="library"&&<>
       <form className="kb-search" onSubmit={event=>void find(event)}>
-        <label htmlFor="kb-search-input">全文搜索</label>
+        <label htmlFor="kb-search-input">搜索本机资料</label>
         <div className="kb-search-row">
           <input id="kb-search-input" type="search" maxLength={120} required value={query}
             onChange={event=>setQuery(event.target.value)}
-            placeholder="例如 DNA polymerase / 实验报告；支持少量拼写偏差" />
-          <button className="secondary-button" disabled={busy} type="submit">本地搜索</button>
+            aria-describedby="kb-search-hint"
+            placeholder="例如 DNA polymerase / 实验报告" />
+          <button className="primary-button" disabled={busy||!documents.length||!query.trim()} type="submit">
+            本地搜索
+          </button>
         </div>
+        <p className="privacy-note kb-search-hint" id="kb-search-hint">
+          {!documentsLoaded ? "本地资料列表尚未就绪。"
+            : documents.length ? "导入即能搜索，支持少量拼写偏差。不需要网络、模型或 API Key。"
+              : "请先导入一份资料，即可直接搜索；不需要安装模型。"}
+        </p>
+        <label className="kb-search-mode"><input type="checkbox" disabled={busy}
+          checked={searchMode==="lexical"} onChange={e=>setSearchMode(e.target.checked?"lexical":"auto")}/>
+          仅搜关键词（不运行语义模型）
+        </label>
       </form>
-      <div className="panel">
-        <div className="eyebrow">OPT-IN OFFLINE EMBEDDINGS</div>
-        <h3>本机语义索引（静态词向量 / E5 / BGE 神经模型）</h3>
-        <p className="privacy-note" role="status">
-          {embeddingStatus?.installed
-            ? "已安装 "+(
-              embeddingStatus.engine==="onnx-e5"?"multilingual-e5-small 神经 ONNX":
-              embeddingStatus.engine==="onnx-bge"?"bge-small-zh-v1.5 神经 ONNX":
-              "静态词向量")+" · 已索引 "+embeddingStatus.indexed+
-              " / 不在词表内 "+(embeddingStatus.skipped??0)+
-              " / 待处理 "+(embeddingStatus.pending??0)+
-              " / 总片段 "+embeddingStatus.total+"。搜索保留精确、容错及有效语义证据。"
-            : "未启用语义模型：当前只使用精确及容错搜索，不会自动下载任何模型。"}
-          {embeddingStatus?.running?" · 正在构建索引，可随时取消。":""}
-          {embeddingStatus?.error?" · "+embeddingStatus.error:""}
-        </p>
-        <div className="button-row">
-          <button type="button" className="secondary-button" disabled={busy||embeddingStatus?.running}
-            onClick={()=>void importOfflineModel()}>导入本机 .vec 词向量</button>
-          <label>神经模型类型
-            <select value={neuralKind} disabled={busy||embeddingStatus?.running}
-              onChange={e=>setNeuralKind(e.target.value as "e5"|"bge")}>
-              <option value="e5">multilingual-e5-small（中英混合，384维）</option>
-              <option value="bge">bge-small-zh-v1.5（中文优先，512维）</option>
-            </select>
-          </label>
-          <button type="button" className="secondary-button" disabled={busy}
-            onClick={()=>void checkNeuralRuntime()}>检查本机 Python / ONNX CPU 环境</button>
-          <button type="button" className="secondary-button"
-            disabled={busy||embeddingStatus?.running}
-            onClick={()=>void importNeuralModel()}>选择本地 ONNX 文件夹并启用神经推理</button>
-          {embeddingStatus?.installed&&<>
-            <button type="button" className="secondary-button"
-              disabled={busy||embeddingStatus.running}
-              onClick={()=>void startOfflineIndex()}>构建/继续本地索引</button>
-            <button type="button" className="secondary-button"
-              disabled={busy||!embeddingStatus.running}
-              onClick={()=>void cancelOfflineIndex()}>取消索引</button>
-            <button type="button" className="secondary-button" disabled={busy}
-              onClick={()=>void exportEvidenceCatalog()}>导出证据目录（供手动标注）</button>
-            <button type="button" className="secondary-button"
-              disabled={busy||embeddingStatus.running||!embeddingStatus.indexed}
-              onClick={()=>void evaluateOfflineModel()}>用本地标注集评测检索</button>
-            <button type="button" className="secondary-button" disabled={busy}
-              onClick={()=>void removeOfflineModel()}>卸载本机模型与向量</button>
-          </>}
-        </div>
-        {neuralRuntime&&<p className="privacy-note" role="status">
-          神经运行环境：{neuralRuntime.ready?"依赖就绪":"尚不可用"} ·
-          Python {neuralRuntime.pythonVersion??"未检测到"} ·
-          {neuralRuntime.source==="managed"?"Study Anchor 独立虚拟环境":
-            neuralRuntime.source==="custom"?"用户指定 Python":"系统 Python"}。
-          {neuralRuntime.reason==="missing-packages"
-            ?"缺少或无法导入："+neuralRuntime.missing.join("、")+"。":""}
-          {neuralRuntime.reason==="missing-python"?"找不到 Python 可执行文件。":""}
-          {neuralRuntime.reason==="invalid-config"?"STUDY_ANCHOR_PYTHON_PATH 必须是存在的绝对路径。":""}
-          {neuralRuntime.reason==="unsupported-python"?"请使用 Python 3.11–3.13。":""}
-          {neuralRuntime.reason==="cpu-provider-unavailable"?"ONNX Runtime 不支持 CPUExecutionProvider。":""}
-          {neuralRuntime.reason==="runtime-unavailable"?"ONNX Runtime CPU 初始化失败。":""}
-          {neuralRuntime.reason==="timeout"?"运行环境检查超时。":""}
-          {neuralRuntime.reason==="invalid-response"?"运行环境检查返回格式异常，未启用模型。":""}
-          {!neuralRuntime.ready?" 在项目终端可主动运行 npm run setup:neural:runtime -- --online（安装第三方 Python 包，需联网），或指定经过审核的离线 wheelhouse。安装后重新检查。":""}
-        </p>}
-        <p className="privacy-note">
-          可选择本地 .vec 静态词向量，或通过自备 ONNX 文件夹启用真实 E5/BGE CPU 神经推理。
-          E5 查询与文档分别添加 query:/passage: 前缀并使用 masked mean pooling；BGE 使用 CLS pooling，
-          均进行 L2 归一化。神经模型需事先安装隔离 Python 和 onnxruntime、transformers、numpy。
-          权重来源/许可需自行核对，原文和查询不会上传；模型文件逐个 SHA-256 校验。
-          运行环境缺失或权重不兼容时失败关闭并保留原有精确/容错搜索。
-          ONNX 推理速度、内存和中英相关性仍需真实设备与人工标注验收，安装成功不等于质量达标。
-        </p>
-        {evaluation&&<div className="kb-evaluation" role="status">
-          <strong>本机标注检索评测 · {evaluation.cases} 条查询</strong>
-          <p>模型版本：{evaluation.modelRevision.slice(0,12)} ·
-            索引 {evaluation.indexed} · 跳过 {evaluation.skipped} · 待处理 {evaluation.pending}</p>
-          <table>
-            <thead><tr><th>指标</th><th>精确＋容错</th><th>混合检索</th></tr></thead>
-            <tbody>
-              <tr><td>Precision@5</td><td>{pct(evaluation.baseline.precisionAt5)}</td>
-                <td>{pct(evaluation.hybrid.precisionAt5)}</td></tr>
-              <tr><td>Recall@10</td><td>{pct(evaluation.baseline.recallAt10)}</td>
-                <td>{pct(evaluation.hybrid.recallAt10)}</td></tr>
-              <tr><td>MRR@10</td><td>{evaluation.baseline.mrrAt10.toFixed(3)}</td>
-                <td>{evaluation.hybrid.mrrAt10.toFixed(3)}</td></tr>
-              <tr><td>P50 查询延迟</td><td>{evaluation.latencyMs.lexicalP50} ms</td>
-                <td>{evaluation.latencyMs.hybridP50} ms</td></tr>
-              <tr><td>P95 查询延迟</td><td>{evaluation.latencyMs.lexicalP95} ms</td>
-                <td>{evaluation.latencyMs.hybridP95} ms</td></tr>
-            </tbody>
-          </table>
-          <p className="privacy-note">
-            含语义候选的查询：{evaluation.semanticCases}/{evaluation.cases}。
-            仅比较此标注集的证据命中，不能推断模型对所有中文/英文问题的准确率。
+      {searchRun&&<KnowledgeSearchResults query={searchRun.query} report={searchRun.report}
+        busy={busy} onOpen={hit=>void openHit(hit)}/>}
+      <details className="panel kb-optional-model">
+        <summary>增强语义搜索（可选）</summary>
+        <div className="kb-optional-model-body">
+          <h3>本机语义索引</h3>
+          <p className="privacy-note" role="status">
+            {!embeddingStatus ? "还未取得语义模型状态；不影响关键词搜索。"
+              : embeddingStatus.installed ? "已安装 "+(
+                embeddingStatus.engine==="onnx-e5"?"multilingual-e5-small 神经 ONNX":
+                embeddingStatus.engine==="onnx-bge"?"bge-small-zh-v1.5 神经 ONNX":
+                "静态词向量")+" · 已索引 "+embeddingStatus.indexed+
+                " / 不在词表内 "+(embeddingStatus.skipped??0)+
+                " / 待处理 "+(embeddingStatus.pending??0)+
+                " / 总片段 "+embeddingStatus.total+"。搜索保留精确、容错及有效语义证据。"
+              : "未启用语义模型：当前只使用精确及容错搜索，不会自动下载任何模型。"}
+            {embeddingStatus?.running?" · 正在构建索引，可随时取消。":""}
+            {embeddingStatus?.error?" · "+embeddingStatus.error:""}
           </p>
-        </div>}
-      </div>
+          <ol className="kb-model-steps">
+            <li>
+              <strong>检查本机运行环境</strong>
+              <p>使用 E5 或 BGE 需要 Python 3.11–3.13 和 ONNX CPU 依赖。</p>
+              <button type="button" className="secondary-button" disabled={busy}
+                onClick={()=>void checkNeuralRuntime()}>检查 Python / ONNX CPU 环境</button>
+              {neuralRuntime&&<p className="privacy-note" role="status">
+                神经运行环境：{neuralRuntime.ready?"依赖就绪":"尚不可用"} ·
+                Python {neuralRuntime.pythonVersion??"未检测到"} ·
+                {neuralRuntime.source==="managed"?"Study Anchor 独立虚拟环境":
+                  neuralRuntime.source==="custom"?"用户指定 Python":"系统 Python"}。
+                {neuralRuntime.reason==="missing-packages"
+                  ?"缺少或无法导入："+neuralRuntime.missing.join("、")+"。":""}
+                {neuralRuntime.reason==="missing-python"?"找不到 Python 可执行文件。":""}
+                {neuralRuntime.reason==="invalid-config"?"STUDY_ANCHOR_PYTHON_PATH 必须是存在的绝对路径。":""}
+                {neuralRuntime.reason==="unsupported-python"?"请使用 Python 3.11–3.13。":""}
+                {neuralRuntime.reason==="cpu-provider-unavailable"?"ONNX Runtime 不支持 CPUExecutionProvider。":""}
+                {neuralRuntime.reason==="runtime-unavailable"?"ONNX Runtime CPU 初始化失败。":""}
+                {neuralRuntime.reason==="timeout"?"运行环境检查超时。":""}
+                {neuralRuntime.reason==="invalid-response"?"运行环境检查返回格式异常，未启用模型。":""}
+              </p>}
+              {neuralRuntime&&!neuralRuntime.ready&&<p className="privacy-note">
+                仍可立即使用关键词搜索。开发版可在项目目录手动运行
+                <code> npm run setup:neural:runtime -- --online </code>（下载第三方 Python 依赖）；
+                或用 <code>--wheelhouse</code> 与已审核的本地目录离线安装。桌面安装包不附带 Python 或模型；
+                已有隔离环境的用户可通过 <code>STUDY_ANCHOR_PYTHON_PATH</code> 配置后重启应用并重新检查。
+              </p>}
+            </li>
+            <li>
+              <strong>选择并校验本机模型</strong>
+              <p>请先核对来源和许可。所选目录需含 ONNX 权重、config.json，以及 tokenizer.json 或 vocab.txt。应用不会替你下载权重。</p>
+              <div className="button-row">
+                <label>模型类型
+                  <select value={neuralKind} disabled={busy||embeddingStatus?.running}
+                    onChange={e=>setNeuralKind(e.target.value==="bge"?"bge":"e5")}>
+                    <option value="e5">multilingual-e5-small（中英混合，384维）</option>
+                    <option value="bge">bge-small-zh-v1.5（中文优先，512维）</option>
+                  </select>
+                </label>
+                <button type="button" className="secondary-button"
+                  disabled={busy||embeddingStatus?.running||!neuralRuntime?.ready}
+                  onClick={()=>void importNeuralModel()}>选择并验证本机 ONNX 文件夹</button>
+              </div>
+            </li>
+            <li>
+              <strong>构建索引，再搜索</strong>
+              <p>已索引的片段可参与混合检索。关键词搜索不必等索引构建完成。</p>
+              <div className="button-row">
+                <button type="button" className="secondary-button"
+                  disabled={busy||!embeddingStatus?.installed||embeddingStatus.running||!embeddingStatus.pending}
+                  onClick={()=>void startOfflineIndex()}>构建／继续本地索引</button>
+                {embeddingStatus?.running&&<button type="button" className="secondary-button"
+                  disabled={busy} onClick={()=>void cancelOfflineIndex()}>取消索引</button>}
+              </div>
+            </li>
+          </ol>
+          <details className="kb-model-advanced">
+            <summary>其他模型与评测工具</summary>
+            <p className="privacy-note">
+              也可导入本地 .vec 文件作为静态词向量，不依赖 Python。
+              权重逐个 SHA-256 校验；检索和索引在此设备运行，原文、查询、标签不会上传。
+            </p>
+            <div className="button-row">
+              <button type="button" className="secondary-button" disabled={busy||embeddingStatus?.running}
+                onClick={()=>void importOfflineModel()}>导入本机 .vec 词向量</button>
+              {embeddingStatus?.installed&&<>
+                <button type="button" className="secondary-button" disabled={busy}
+                  onClick={()=>void exportEvidenceCatalog()}>导出证据目录（供手动标注）</button>
+                <button type="button" className="secondary-button"
+                  disabled={busy||embeddingStatus.running||!embeddingStatus.indexed}
+                  onClick={()=>void evaluateOfflineModel()}>用本地标注集评测检索</button>
+                <button type="button" className="secondary-button" disabled={busy}
+                  onClick={()=>void removeOfflineModel()}>卸载本机模型与向量</button>
+              </>}
+            </div>
+          </details>
+          {evaluation&&<div className="kb-evaluation" role="status">
+            <strong>本机标注检索评测 · {evaluation.cases} 条查询</strong>
+            <p>模型版本：{evaluation.modelRevision.slice(0,12)} ·
+              索引 {evaluation.indexed} · 跳过 {evaluation.skipped} · 待处理 {evaluation.pending}</p>
+            <table>
+              <thead><tr><th>指标</th><th>精确＋容错</th><th>混合检索</th></tr></thead>
+              <tbody>
+                <tr><td>Precision@5</td><td>{pct(evaluation.baseline.precisionAt5)}</td>
+                  <td>{pct(evaluation.hybrid.precisionAt5)}</td></tr>
+                <tr><td>Recall@10</td><td>{pct(evaluation.baseline.recallAt10)}</td>
+                  <td>{pct(evaluation.hybrid.recallAt10)}</td></tr>
+                <tr><td>MRR@10</td><td>{evaluation.baseline.mrrAt10.toFixed(3)}</td>
+                  <td>{evaluation.hybrid.mrrAt10.toFixed(3)}</td></tr>
+                <tr><td>P50 查询延迟</td><td>{evaluation.latencyMs.lexicalP50} ms</td>
+                  <td>{evaluation.latencyMs.hybridP50} ms</td></tr>
+                <tr><td>P95 查询延迟</td><td>{evaluation.latencyMs.lexicalP95} ms</td>
+                  <td>{evaluation.latencyMs.hybridP95} ms</td></tr>
+              </tbody>
+            </table>
+            <p className="privacy-note">
+              含语义候选的查询：{evaluation.semanticCases}/{evaluation.cases}。
+              仅比较此标注集的证据命中，不能推断模型对所有中文/英文问题的准确率。
+            </p>
+          </div>}
+        </div>
+      </details>
       <KnowledgeSourceLifecycle documents={documents} onChanged={async()=>{
         setSelected(null);setPassage(null);setSourceOrdinal(null);
-        setResults([]);setEvaluation(null);await reload();
+        setSearchRun(null);setEvaluation(null);await reload();
       }}/>
       <LocalEvaluationLab/>
-      {results.length>0&&<section className="panel kb-results">
-        <div className="eyebrow">TRACEABLE EXCERPTS</div><h2>搜索结果 · {results.length} 条</h2>
-        <ul className="kb-result-list">{results.map(hit=><li
-          key={`${hit.documentId}:${hit.ordinal}`}>
-          <button className="kb-source-link" disabled={busy}
-            onClick={()=>void openHit(hit)}>{hit.documentTitle} · {hit.matchType==="fuzzy"?"容错匹配 · ":hit.matchType==="semantic"?"本地语义 · ":""}{hit.pageNumber?`PDF 第 ${hit.pageNumber} 页 · `:""}原文片段 #{hit.ordinal+1} · v{hit.documentRevision}</button>
-          <p>{hit.excerpt}</p>
-        </li>)}</ul>
-      </section>}
       <div className="kb-layout">
         <section className="panel kb-library">
           <div className="eyebrow">LOCAL DOCUMENTS</div><h2>已导入资料</h2>

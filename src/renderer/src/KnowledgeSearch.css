@@ -1,0 +1,9 @@
+.kb-search .kb-search-hint { margin: 0; }
+.kb-search .kb-search-mode { display: flex; gap: 6px; align-items: center; width: fit-content; }
+.kb-optional-model > summary, .kb-model-advanced > summary { font-weight: 650; cursor: pointer; }
+.kb-optional-model-body { margin-block-start: 12px; }
+.kb-model-steps { display: grid; gap: 16px; padding-inline-start: 24px; }
+.kb-model-steps li > p { margin-block: 4px 8px; color: var(--muted); }
+.kb-model-steps label select { display: block; max-width: 100%; }
+.kb-model-advanced { margin-block: 12px 0; }
+.kb-model-advanced .button-row { margin-block-start: 8px; }

@@ -15,7 +15,7 @@ import {
 import {parseLocalEmbeddingModel,sameEmbeddingModel,type LocalEmbeddingModel,
   type LocalEmbeddingProvider} from "./knowledge-embeddings";
 import type {KnowledgeSearchHit,KnowledgeEmbeddingStatus,
-  KnowledgeEvaluationReport} from "../shared/knowledge-model";
+  KnowledgeEvaluationReport,KnowledgeSearchMode,KnowledgeSearchReport} from "../shared/knowledge-model";
 import {readLocalEvaluationLabels,evaluateLocalRetrieval} from "./knowledge-quality-audit";
 
 type Handle=LocalEmbeddingProvider & {close():void};
@@ -226,6 +226,16 @@ export class KnowledgeOfflineModels {
     catch{
       this.error="本机模型推理失败，已退回词法检索；请核查离线运行环境。";
       return this.store.search(query,documentScope);
+    }
+  }
+  /** The knowledge UI can request the fast baseline explicitly. Search
+   * instrumentation returns status only; it never records the query. */
+  async searchReport(query:unknown,mode:KnowledgeSearchMode):Promise<KnowledgeSearchReport>{
+    if(mode==="lexical")return {hits:this.store.search(query),mode:"lexical",fallback:"requested"};
+    try{return await this.store.searchWithEmbeddingReport(query,this.provider);}
+    catch{
+      // Keep the baseline available if querying the vector index itself fails.
+      return {hits:this.store.search(query),mode:"lexical",fallback:"inference-failed"};
     }
   }
   /** Local-only paired relevance evaluation. Main passes a path from its

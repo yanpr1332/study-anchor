@@ -134,6 +134,13 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
     return "Canvas 请求频率受限，请稍后重新同步。";
   if(message==="Canvas access denied. Check account permissions and rate limits")
     return "Canvas 拒绝访问，请检查课程权限。";
+  if(channel==="ai:project-context-create-task"){
+    if(message==="This task candidate expired, already created a task, or belongs to another analysis")
+      return "此候选已过期、已保存或不属于当前项目。请重新分析后审核。";
+    if(message==="Finish reviewing the open task confirmation first")
+      return "请先处理已经打开的任务确认窗口。";
+    return "本机任务未创建。请核对标题、截止日期和来源授权后重试。";
+  }
   return genericMessages[channel.split(":")[0]]??genericMessages.app;
 }
 

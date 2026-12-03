@@ -20,10 +20,12 @@ afterEach(()=>{
 
 function fake(){
   let owner=A;
+  let project="https://one.supabase.co";
   let offline=false;
   const rows=new Map<string,{item:RemotePersonalFile;bytes:Buffer}>();
   const cloud={
     currentUserId:vi.fn(()=>owner),
+    currentProjectUrl:vi.fn(()=>project),
     listPersonalFiles:vi.fn(async()=>{
       if(offline)throw Error("Network offline");
       return [...rows.entries()].filter(([key])=>key.startsWith(owner+":")).map(([,v])=>v.item);
@@ -64,7 +66,7 @@ function fake(){
     }),
   };
   return {cloud,rows,asUser:(id:string)=>{owner=id;},
-    setOffline:(v:boolean)=>{offline=v;}};
+    setOffline:(v:boolean)=>{offline=v;},setProject:(value:string)=>{project=value;}};
 }
 function root(){
   const dir=mkdtempSync(join(tmpdir(),"study-anchor-file-"));
@@ -124,6 +126,75 @@ describe("V02-SYNC-02: opt-in durable small-file cross-device transfer",()=>{
     writeFileSync(fresh.path,"unrelated local changes");
     await expect(b.download(staged.fileId,2)).rejects.toThrow("refusing to overwrite");
     expect(readFileSync(fresh.path,"utf8")).toBe("unrelated local changes");
+  });
+
+  it("recovers a conflict using a verified new baseline without sending bytes",async()=>{
+    const remote=fake(),a=service(remote.cloud,root()),b=service(remote.cloud,root()),files=root();
+    const initial=await a.stagePickedFile(source(files,"initial.txt","initial"));
+    await a.upload(initial.fileId);
+    const previous={fileId:initial.fileId,version:1};
+    await a.stagePickedFile(source(files,"their.txt","their version"),previous);
+    const edited=await b.stagePickedFile(source(files,"mine.txt","my version"),previous);
+    await a.upload(initial.fileId);
+    expect(await b.upload(edited.fileId)).toEqual({status:"conflict",version:2});
+    await expect(b.recoverLocal(edited.fileId,"rebase",3)).rejects.toThrow("changed again");
+    expect(b.pending()).toMatchObject([{baseVersion:1}]);
+    await b.recoverLocal(edited.fileId,"rebase",2);
+    expect(b.pending()).toEqual([{...edited,baseVersion:2}]);
+    expect(remote.cloud.applyPersonalFile).toHaveBeenCalledTimes(2);
+    await a.stagePickedFile(source(files,"newer.txt","changed again"),{fileId:initial.fileId,version:2});
+    await a.upload(initial.fileId);
+    expect(await b.upload(edited.fileId)).toEqual({status:"conflict",version:3});
+    expect(b.pending()).toEqual([{...edited,baseVersion:2}]);
+    expect(remote.rows.get(A+":"+edited.fileId)?.bytes.toString()).toBe("changed again");
+    await b.recoverLocal(edited.fileId,"rebase",3);
+    expect(await b.upload(edited.fileId)).toEqual({status:"uploaded",version:4});
+    expect(remote.rows.get(A+":"+edited.fileId)?.bytes.toString()).toBe("my version");
+  });
+
+  it("preserves staged bytes after remote deletion and can recover them offline as a new ID",async()=>{
+    const remote=fake(),a=service(remote.cloud,root()),files=root();
+    const first=await a.stagePickedFile(source(files,"original.md","old"));
+    await a.upload(first.fileId);
+    const edited=await a.stagePickedFile(source(files,"edited.md","retain it"),{fileId:first.fileId,version:1});
+    await a.deleteRemote(first.fileId,1);
+    expect(a.pending()).toEqual([edited]);
+    remote.setOffline(true);
+    await a.recoverLocal(first.fileId,"copy",undefined);
+    expect(remote.cloud.applyPersonalFile).toHaveBeenCalledTimes(1);
+    const [kept]=a.pending();
+    expect(kept).toEqual({...edited,fileId:kept.fileId,baseVersion:0});
+    expect(kept.fileId).not.toBe(first.fileId);
+    remote.setOffline(false);
+    expect(await a.upload(kept.fileId)).toEqual({status:"uploaded",version:1});
+    expect(remote.rows.get(A+":"+kept.fileId)?.bytes.toString()).toBe("retain it");
+  });
+
+  it("only clears a lost-receipt snapshot after a fresh read proves an exact match",async()=>{
+    const remote=fake(),a=service(remote.cloud,root()),files=root();
+    const pending=await a.stagePickedFile(source(files,"local.md","unchanged"));
+    await expect(a.recoverLocal(pending.fileId,"finish",1)).rejects.toThrow("changed again");
+    expect(a.pending()).toEqual([pending]);
+    await remote.cloud.applyPersonalFile({...pending,filename:"other.md",base64:Buffer.from("unchanged").toString("base64")});
+    await expect(a.recoverLocal(pending.fileId,"finish",1)).rejects.toThrow("does not match");
+    expect(a.pending()).toEqual([pending]);
+    await remote.cloud.applyPersonalFile({...pending,baseVersion:1,base64:Buffer.from("unchanged").toString("base64")});
+    await a.recoverLocal(pending.fileId,"finish",2);
+    expect(a.pending()).toEqual([]);
+    expect(remote.cloud.applyPersonalFile).toHaveBeenCalledTimes(2);
+    expect(remote.rows.get(A+":"+pending.fileId)?.item.version).toBe(2);
+  });
+
+  it("does not move a local baseline if the project changes under the same owner",async()=>{
+    const remote=fake(),a=service(remote.cloud,root()),files=root();
+    const staged=await a.stagePickedFile(source(files,"same-account.txt","retained"));
+    remote.cloud.listPersonalFiles.mockImplementationOnce(async()=>{
+      remote.setProject("https://two.supabase.co");
+      return [{...staged,version:1,updatedAt:"2026-11-25T00:00:00.000Z"}];
+    });
+    await expect(a.recoverLocal(staged.fileId,"rebase",1)).rejects.toThrow("project changed");
+    expect(a.pending()).toEqual([staged]);
+    expect(remote.cloud.applyPersonalFile).not.toHaveBeenCalled();
   });
 
   it("refuses a modified staged byte snapshot, invalid file, unsupported extension and oversized input",async()=>{

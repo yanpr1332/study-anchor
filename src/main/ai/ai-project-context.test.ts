@@ -1,4 +1,5 @@
 import {describe,it,expect,vi,afterEach} from "vitest";
+import {LocalStore} from "../local-store";
 import {AIProjectStore} from "./ai-project-store";
 import {AIProjectContextCoordinator,contextSnapshots,estimateContextTokens} from "./ai-project-context";
 import type {LocalTask} from "../../shared/local-model";
@@ -23,10 +24,13 @@ const passage:KnowledgePassage={documentId:document.id,documentTitle:document.ti
   ordinal:0,pageNumber:4,body:"Spectral decomposition expresses a symmetric matrix using orthogonal eigenvectors."};
 const hit:KnowledgeSearchHit={documentId:document.id,documentTitle:document.title,documentRevision:1,
   ordinal:0,excerpt:"Spectral decomposition expresses a symmetric matrix",pageNumber:4,matchType:"exact"};
-const stores:AIProjectStore[]=[];
-afterEach(()=>{while(stores.length)stores.pop()!.close();});
+const stores:Array<AIProjectStore|LocalStore>=[];
+const coordinators:AIProjectContextCoordinator[]=[];
+afterEach(()=>{while(coordinators.length)coordinators.pop()!.cancel();while(stores.length)stores.pop()!.close();});
 function setup(){
-  const projects=new AIProjectStore(":memory:");stores.push(projects);
+  const projects=new AIProjectStore(":memory:"),local=new LocalStore(":memory:");stores.push(projects,local);
+  let clock=now;
+  const createLocalTask=vi.fn((input:unknown)=>local.createTask(input));
   const project=projects.createProject({name:"Coursework",purpose:""},now);
   let documents=[document];
   let body="The lab report is due on December 3. Please bring your draft.";
@@ -40,14 +44,15 @@ function setup(){
   const readMailBody=vi.fn(async(_record:MailRecord)=>body);
   const knowledge={listDocuments:vi.fn(()=>documents),getPassage:vi.fn((_id:unknown,_ordinal:unknown)=>passage)};
   const search=vi.fn(async(_query:string,ids:readonly string[])=>ids.includes(document.id)?[hit]:[]);
-  const coordinator=new AIProjectContextCoordinator({prepare,confirm},projects,snapshot,()=>now,
-    {readMailBody,knowledge,search});
+  const coordinator=new AIProjectContextCoordinator({prepare,confirm},projects,snapshot,()=>clock,
+    {readMailBody,knowledge,search,createLocalTask});
+  coordinators.push(coordinator);
   const keys=snapshots.map(({sourceType,sourceId})=>({sourceType,sourceId}));
   const enable=()=>projects.setActionGrant({projectId:project.id,action:"context.analyze",enabled:true,expiresAt:null},now);
   const grant=(i:number,remote=true)=>projects.setSourceGrant({projectId:project.id,...keys[i],canReadLocal:true,canSendRemote:remote,expiresAt:null},now);
   const request={projectId:project.id,sources:[keys[1],keys[2]],question:"What should I review?"};
   return {projects,project,coordinator,snapshot,prepare,confirm,response,keys,enable,grant,request,
-    readMailBody,knowledge,search,
+    readMailBody,knowledge,search,createLocalTask,local,advance:(ms:number)=>{clock=new Date(clock.getTime()+ms);},
     replace:(next:typeof snapshots)=>{snapshots=next;},
     replaceDocuments:(next:KnowledgeDocument[])=>{documents=next;snapshots=contextSnapshots([task,canvas],scope,[mail],mail.account,documents);}};
 }
@@ -162,5 +167,83 @@ describe("project context analysis",()=>{
     f.confirm.mockResolvedValueOnce({...f.response,text:JSON.stringify({status:"answered",answer:"Fake",citations:["E6"]})});
     await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("citation validation failed");
     await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("expired");
+  });
+});
+
+describe("explicit local task review",()=>{
+  async function candidates(){
+    const f=setup();f.grant(1);f.grant(2);f.enable();
+    const preview=await f.coordinator.prepare({...f.request,includeTaskCandidates:true});
+    expect(preview.prompt).toContain("taskCandidates");
+    f.confirm.mockResolvedValueOnce({...f.response,text:JSON.stringify({
+      status:"answered",answer:"Check the requirements",citations:["E1","E2"],
+      taskCandidates:[{title:"Ask about the report",citations:["E2"]}],
+    })});
+    const result=await f.coordinator.confirm(approvalId);
+    expect(result.taskCandidates[0]).toMatchObject({title:"Ask about the report",citationIds:["E2"]});
+    const input={projectId:f.project.id,candidateId:result.taskCandidates[0].candidateId,
+      title:"Ask about the report rubric",dueDate:"2026-12-04",priority:"high"};
+    return {...f,input};
+  }
+  const approve=async()=>true;
+  it("does not write during provider analysis; creates exactly one edited personal task after explicit confirmation",async()=>{
+    const f=await candidates();
+    expect(f.local.listTasks()).toEqual([]);
+    expect(f.createLocalTask).not.toHaveBeenCalled();
+    await expect(f.coordinator.createTask({...f.input,confirmed:true},approve)).rejects.toThrow("Invalid project task");
+    await expect(f.coordinator.createTask(f.input,async()=>false)).resolves.toBeNull();
+    expect(f.createLocalTask).not.toHaveBeenCalled();
+    await expect(f.coordinator.createTask({...f.input,dueDate:"2026-02-30"},approve)).rejects.toThrow("due date");
+    await expect(f.coordinator.createTask({...f.input,description:"do not accept"},approve)).rejects.toThrow();
+    const result=await f.coordinator.createTask(f.input,approve);
+    expect(f.local.listTasks()).toEqual([result]);
+    expect(result).toMatchObject({title:f.input.title,dueDate:f.input.dueDate,priority:"high",
+      description:"",visible:true,source:null,completed:false});
+    await expect(f.coordinator.createTask(f.input,approve)).rejects.toThrow("already created");
+    expect(f.createLocalTask).toHaveBeenCalledTimes(1);
+    expect(f.confirm).toHaveBeenCalledTimes(1);
+  });
+  it("rejects a mismatched project and a revoked source without saving",async()=>{
+    const f=await candidates();
+    const other=f.projects.createProject({name:"Other",purpose:""},now);
+    await expect(f.coordinator.createTask({...f.input,projectId:other.id},approve)).rejects.toThrow("another analysis");
+    f.projects.revokeSourceGrant({projectId:f.project.id,...f.keys[2]},now);
+    await expect(f.coordinator.createTask(f.input,approve)).rejects.toThrow("local reading");
+    expect(f.createLocalTask).not.toHaveBeenCalled();
+  });
+  it("expires candidates and invalidates them when canceled or replaced",async()=>{
+    const expired=await candidates();
+    expired.advance(15*60*1000);
+    await expect(expired.coordinator.createTask(expired.input,approve)).rejects.toThrow("expired");
+    const canceled=await candidates();
+    canceled.coordinator.cancel();
+    await expect(canceled.coordinator.createTask(canceled.input,approve)).rejects.toThrow("expired");
+    const replaced=await candidates();
+    await replaced.coordinator.prepare(replaced.request);
+    await expect(replaced.coordinator.createTask(replaced.input,approve)).rejects.toThrow("expired");
+  });
+  it("rechecks permissions after the native confirmation and rejects overlapping dialogs",async()=>{
+    const f=await candidates();
+    let reply!:(value:boolean)=>void;
+    const pending=f.coordinator.createTask(f.input,()=>new Promise<boolean>(resolve=>{reply=resolve;}));
+    await expect(f.coordinator.createTask(f.input,approve)).rejects.toThrow("open task confirmation");
+    f.projects.revokeSourceGrant({projectId:f.project.id,...f.keys[2]},now);
+    reply(true);
+    await expect(pending).rejects.toThrow("local reading");
+    expect(f.createLocalTask).not.toHaveBeenCalled();
+  });
+  it.each([
+    [{title:"Unknown reference",citations:["E6"]}],
+    [{title:"Unexpected fields",citations:["E1"],dueDate:"2026-12-04"}],
+    [{title:"Repeated",citations:["E1"]},{title:" repeated ",citations:["E1"]}],
+    [{title:"Malicious controls\nnext instruction",citations:["E1"]}],
+  ].map(taskCandidates=>({taskCandidates})))("rejects malformed provider candidate list %#",async({taskCandidates})=>{
+    const f=setup();f.grant(1);f.grant(2);f.enable();
+    await f.coordinator.prepare({...f.request,includeTaskCandidates:true});
+    f.confirm.mockResolvedValueOnce({...f.response,text:JSON.stringify({
+      status:"answered",answer:"Review",citations:["E1"],taskCandidates,
+    })});
+    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("validation failed");
+    expect(f.createLocalTask).not.toHaveBeenCalled();
   });
 });

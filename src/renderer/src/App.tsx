@@ -747,7 +747,10 @@ export default function App() {
 
           {page === "knowledge" && <KnowledgeBase />}
           {page === "ai" && <StudyPlanner onChanged={refreshPlanning} />}
-          {page === "assistant" && <AIWorkspace />}
+          {page === "assistant" && <AIWorkspace onTaskCreated={task=>{
+            setTasks(items=>[...items.filter(item=>item.id!==task.id),task]);
+            setWorkbenchRefreshSignal(signal=>signal+1);
+          }}/>}
           {page === "connectors" && <CanvasConnector onTasksChanged={refresh} />}
           {page === "team" && <CloudWorkspace />}
           {page === "mail" && <CampusMail />}

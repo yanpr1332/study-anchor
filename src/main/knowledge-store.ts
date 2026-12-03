@@ -5,7 +5,7 @@ import { DatabaseSync, backup } from "node:sqlite";
 import {
   dueDay, nextReviewInterval, parseKnowledgeQuery, parseReviewCardInput,
   parseReviewCardEdit,parseReviewCardRebind,parseReviewRating, requireKnowledgeId, utcDay,
-  type KnowledgeDocument, type KnowledgeSnapshot, type KnowledgeSearchHit,
+  type KnowledgeDocument, type KnowledgeSnapshot, type KnowledgeSearchHit, type KnowledgeSearchReport,
   type KnowledgeReviewCard, type ReviewProgress, type ReviewRating, type KnowledgePassage,
   type ReviewCardEvidenceHistory,
 } from "../shared/knowledge-model";
@@ -13,7 +13,7 @@ import {extractKnowledgeText,fuzzyCandidateExpression,fuzzySubstringMatch,normal
   from "../shared/knowledge-search-text";
 import {
   encodeEmbedding,embeddingCosine,fuseKnowledgeHits,parseLocalEmbeddingModel,
-  passageHash,sameEmbeddingModel,MAX_EMBED_BATCH,MAX_LOCAL_EMBEDDINGS,
+  passageHash,sameEmbeddingModel,MAX_EMBED_BATCH,MAX_LOCAL_EMBEDDINGS,NoOfflineVocabularyError,
   type LocalEmbeddingModel,type LocalEmbeddingProvider,
 } from "./knowledge-embeddings";
 import {parseGraphNode,parseGraphNodeEdit,parseGraphEdge,
@@ -700,21 +700,32 @@ export class KnowledgeStore {
    * local model is attached, or it fails, exact/fuzzy remains unchanged. */
   async searchWithEmbeddings(input:unknown,provider:LocalEmbeddingProvider|null,
     documentScope?:readonly string[]):Promise<KnowledgeSearchHit[]>{
+    return (await this.searchWithEmbeddingReport(input,provider,documentScope)).hits;
+  }
+
+  async searchWithEmbeddingReport(input:unknown,provider:LocalEmbeddingProvider|null,
+    documentScope?:readonly string[]):Promise<KnowledgeSearchReport>{
     const query=parseKnowledgeQuery(input),scope=this.parseSearchDocumentScope(documentScope);
     const lexical=this.search(query,scope??undefined);
-    if(!provider)return lexical;
+    const fallback=(reason:NonNullable<KnowledgeSearchReport["fallback"]>):KnowledgeSearchReport=>
+      ({hits:lexical,mode:"lexical",fallback:reason});
+    if(!provider)return fallback("model-unavailable");
     let model:LocalEmbeddingModel;
-    try{model=parseLocalEmbeddingModel(provider.model);}catch{return lexical;}
+    try{model=parseLocalEmbeddingModel(provider.model);}
+    catch{return fallback("model-unavailable");}
     const configured=this.embeddingModel();
-    if(!configured||!sameEmbeddingModel(configured,model))return lexical;
+    if(!configured||!sameEmbeddingModel(configured,model))return fallback("model-unavailable");
+    // Do not start an inference for a newly installed model with no indexed passages.
+    if(!this.db.prepare("SELECT 1 FROM knowledge_vectors LIMIT 1").get())return fallback("no-index");
     let queryVector:Buffer;
     try{
       const batch=await provider.embed([query],"query");
-      if(!Array.isArray(batch)||batch.length!==1)return lexical;
+      if(!Array.isArray(batch)||batch.length!==1)return fallback("inference-failed");
       queryVector=encodeEmbedding(batch[0],model.dimension);
-    }catch{return lexical;}
+    }catch(error){return fallback(error instanceof NoOfflineVocabularyError
+      ?"query-unencodable":"inference-failed");}
     const active=this.embeddingModel();
-    if(!active||!sameEmbeddingModel(active,model))return lexical;
+    if(!active||!sameEmbeddingModel(active,model))return fallback("model-changed");
     type VectorRow={document_id:string;ordinal:number;body:string;title:string;
       revision:number;page_number:number|null;passage_hash:string;vector:Buffer};
     const whereScope=scope?" AND c.document_id IN ("+scope.map(()=>"?").join(",")+")":"";
@@ -728,6 +739,7 @@ export class KnowledgeStore {
       "AND v.model_id=? AND v.model_revision=? AND v.dimension=?"+whereScope+
       " ORDER BY c.document_id,c.ordinal LIMIT ?"
     ).all(model.id,model.revision,model.dimension,...scopeArgs,MAX_LOCAL_EMBEDDINGS) as unknown as VectorRow[];
+    if(records.length===0)return fallback("no-index");
     const semantic:Array<{hit:KnowledgeSearchHit;score:number}>=[];
     for(const row of records){
       if(passageHash(row.body)!==row.passage_hash)continue;
@@ -743,7 +755,7 @@ export class KnowledgeStore {
     }
     semantic.sort((a,b)=>b.score-a.score||
       a.hit.documentId.localeCompare(b.hit.documentId)||a.hit.ordinal-b.hit.ordinal);
-    return fuseKnowledgeHits(lexical,semantic.slice(0,40).map(x=>x.hit));
+    return {mode:"hybrid",hits:fuseKnowledgeHits(lexical,semantic.slice(0,40).map(x=>x.hit))};
   }
 
   /** All graph records are local. Evidence is copied from the current trusted FTS passage. */

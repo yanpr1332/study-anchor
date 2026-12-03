@@ -1,7 +1,7 @@
 import {Worker} from "node:worker_threads";
 import {join} from "node:path";
 import {
-  parseLocalEmbeddingModel,sameEmbeddingModel,type LocalEmbeddingModel,
+  parseLocalEmbeddingModel,sameEmbeddingModel,NoOfflineVocabularyError,type LocalEmbeddingModel,
   type LocalEmbeddingProvider,
 } from "./knowledge-embeddings";
 
@@ -49,7 +49,8 @@ export class OfflineWordVectorWorker implements LocalEmbeddingProvider {
     this.pending.delete(raw.id);
     clearTimeout(item.timeout);
     if(raw.ok)item.resolve(raw);
-    else item.reject(Error("Offline embedding inference failed"));
+    else item.reject(raw.error==="LOCAL_EMBEDDING_NO_VOCABULARY"
+      ?new NoOfflineVocabularyError():Error("Offline embedding inference failed"));
   }
   private abort(reason:string):void{
     if(this.closed)return;
@@ -85,7 +86,7 @@ export class OfflineWordVectorWorker implements LocalEmbeddingProvider {
     Promise<readonly (readonly number[])[]>{
     const values=await this.ask(texts,kind);
     if(values.some(v=>v===null))
-      throw Error("No known words in this offline embedding passage");
+      throw new NoOfflineVocabularyError();
     return values as number[][];
   }
   embedPassages(texts:readonly string[]):
