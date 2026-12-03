@@ -3,7 +3,7 @@ import {WORKBENCH_WIDGETS,WORKBENCH_PRESETS,WORKBENCH_STORAGE_KEY,
   loadWorkbenchLayout,parseWorkbenchLayout,presetLayout,saveWorkbenchLayout,
   moveWorkbenchWidget,reorderWorkbenchWidget,setWidgetSize,setWidgetVisible,visibleWorkbenchWidgets,widgetSize} from "./workbench-layout";
 describe("DASH-02 workbench layout",()=>{
-  it("offers all eight live-module widgets in each known preset",()=>{
+  it("preserves the eight-module views of the existing presets",()=>{
     expect(WORKBENCH_STORAGE_KEY).toContain("workbench");
     for(const name of ["balanced","study","collaboration"] as const){
       const layout=presetLayout(name);
@@ -95,5 +95,32 @@ describe("DASH-02 workbench layout",()=>{
     expect(visibleWorkbenchWidgets(layout)).toEqual([]);
     expect(loadWorkbenchLayout(saveWorkbenchLayout(layout)).hidden).toHaveLength(8);
     expect(presetLayout()).toEqual(loadWorkbenchLayout(null));
+  });
+});
+
+describe("DASH-04 preset selection",()=>{
+  it("persists the simple view and retains all the other module IDs for editing",()=>{
+    const minimal=presetLayout("minimal");
+    expect(loadWorkbenchLayout(saveWorkbenchLayout(minimal))).toEqual(minimal);
+    expect(visibleWorkbenchWidgets(minimal)).toEqual(["schedule","tasks"]);
+    expect(new Set(minimal.order)).toEqual(new Set(WORKBENCH_WIDGETS));
+    const custom=setWidgetVisible(minimal,"knowledge",true);
+    expect(custom.preset).toBe("custom");
+    expect(visibleWorkbenchWidgets(loadWorkbenchLayout(saveWorkbenchLayout(custom))))
+      .toEqual(["schedule","tasks","knowledge"]);
+    expect(visibleWorkbenchWidgets(presetLayout("balanced"))).toHaveLength(8);
+  });
+  it("keeps old study and collaboration preferences compatible and rejects inconsistent named presets",()=>{
+    for(const id of ["balanced","study","collaboration"] as const){
+      const {wide:_,...old}=presetLayout(id);
+      expect(loadWorkbenchLayout(null,JSON.stringify({...old,version:1}))).toEqual(presetLayout(id));
+    }
+    const minimal=presetLayout("minimal");
+    for(const candidate of [
+      {...minimal,hidden:[]},
+      {...minimal,hidden:[...minimal.hidden.slice(1),"tasks"]},
+      {...minimal,wide:["tasks"]},
+      {version:1,preset:minimal.preset,order:minimal.order,hidden:minimal.hidden},
+    ])expect(()=>parseWorkbenchLayout(candidate)).toThrow();
   });
 });
