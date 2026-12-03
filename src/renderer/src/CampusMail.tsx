@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { replyAddress, type MailRecord, type MailSendPreview, type MailSyncState, type MailSavedDraft } from "../../shared/mail-model";
 import type { MailCandidate, MailCandidateAction } from "../../shared/mail-candidates";
 import MailAIReviewPanel from "./MailAIReviewPanel";
+import type {GlobalSearchHit} from "../../shared/global-search-model";
+import {focusSearchTarget} from "./GlobalSearch";
 
 const initial: MailSyncState = {
   connected:false,email:null,running:false,lastAttempt:null,
@@ -15,7 +17,9 @@ function date(value:string|null):string {
 }
 
 /** Personal mail headers stay in local SQLite; sending always needs confirmation. */
-export default function CampusMail() {
+export default function CampusMail({searchHit}:{
+  searchHit?:Extract<GlobalSearchHit,{kind:"mail"}>;
+}={}) {
   const [status,setStatus] = useState<MailSyncState>(initial);
   const [messages,setMessages] = useState<MailRecord[]>([]);
   const [candidates,setCandidates] = useState<MailCandidate[]>([]);
@@ -264,7 +268,12 @@ export default function CampusMail() {
           <div className="eyebrow">LOCAL INBOX HEADERS</div>
           <div className="panel-heading"><h2>最近收件</h2><span className="muted-tag">{messages.length} 条</span></div>
           {messages.length ? (
-            <ul className="mail-list">{messages.map(item=><li key={`${item.account}:${item.uidValidity}:${item.uid}`}>
+            <ul className="mail-list">{messages.map(item=>{
+              const matched=searchHit?.account===status.email&&searchHit?.account===item.account&&
+                searchHit.uidValidity===item.uidValidity&&searchHit.uid===item.uid;
+              return <li key={`${item.account}:${item.uidValidity}:${item.uid}`}
+                data-global-search-target={matched||undefined} tabIndex={matched?-1:undefined}
+                ref={matched?focusSearchTarget:undefined}>
               <strong>{item.subject}</strong>
               <div className="mail-meta"><span>发件人：{item.from}</span>
                 <span>{date(item.date)}</span></div>
@@ -278,7 +287,7 @@ export default function CampusMail() {
                 <div className="mail-preview-body" aria-label="本次授权阅读的纯文本正文">{openedBody.text}</div>}
               {/作业|截止|报名|deadline|assignment|meeting|提交/i.test(item.subject) &&
                 <small className="mail-candidate">可能包含待办事项 · 尚未自动创建任务</small>}
-            </li>)}</ul>
+            </li>;})}</ul>
           ) : <p className="empty-state">{status.connected ? "暂无最近的收件箱邮件头。" : "连接后在这里查看你邮箱中最近的邮件元数据。"}</p>}
           <p className="privacy-note">仅 INBOX，最多保留 200 条邮件头；正文只在逐封确认后临时获取，切换页面或断开连接会清空显示；附件及其他文件夹不会下载，也不会标记邮件已读。</p>
         </section>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import KnowledgeGraph from "./KnowledgeGraph";
 import SafeKnowledgePreview from "./SafeKnowledgePreview";
 import KnowledgeAIFlashcard from "./KnowledgeAIFlashcard";
@@ -8,6 +8,8 @@ import ReviewCardMaintenance from "./ReviewCardMaintenance";
 import KnowledgeSourceLifecycle from "./KnowledgeSourceLifecycle";
 import RecoveryCenter from "./RecoveryCenter";
 import "./KnowledgeSearch.css";
+import type {GlobalSearchHit} from "../../shared/global-search-model";
+import {focusSearchTarget} from "./GlobalSearch";
 import type {
   KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchHit, KnowledgeSearchMode, KnowledgeSearchReport,
   KnowledgeReviewCard, ReviewProgress, ReviewRating, KnowledgePassage, KnowledgeEmbeddingStatus, KnowledgeNeuralRuntimeStatus, KnowledgeEvaluationReport,
@@ -51,10 +53,13 @@ export function KnowledgeSearchResults({query,report,busy,onOpen}:{
   </section>;
 }
 
-export default function KnowledgeBase(){
+export default function KnowledgeBase({searchHit}:{
+  searchHit?:Extract<GlobalSearchHit,{kind:"knowledge"}>;
+}={}){
   const [documents,setDocuments]=useState<KnowledgeDocument[]>([]);
   const [documentsLoaded,setDocumentsLoaded]=useState(false);
   const [selected,setSelected]=useState<KnowledgeSnapshot|null>(null);
+  const searchLoad=useRef(0);
   const [passage,setPassage]=useState<KnowledgePassage|null>(null);
   const [query,setQuery]=useState("");
   const [searchMode,setSearchMode]=useState<KnowledgeSearchMode>("auto");
@@ -110,6 +115,7 @@ export default function KnowledgeBase(){
 
   async function perform(fn:()=>Promise<void>):Promise<void>{
     if(busy)return;
+    searchLoad.current++;
     setBusy(true);setError("");setNotice("");
     try{await fn();}catch(reason){setError(detail(reason));}
     finally{setBusy(false);}
@@ -130,6 +136,27 @@ export default function KnowledgeBase(){
       chooseSource(doc,part);
     });
   }
+
+  useEffect(()=>{
+    if(!searchHit)return;
+    const request=++searchLoad.current;
+    let active=true;
+    setActiveTab("library");
+    setError("");
+    setSelected(null);setPassage(null);setSourceOrdinal(null);
+    void Promise.all([
+      window.desktop.knowledge.get(searchHit.id),
+      window.desktop.knowledge.passage(searchHit.id,searchHit.ordinal??0),
+    ]).then(([doc,part])=>{
+      if(!active||request!==searchLoad.current)return;
+      if(doc.revision!==searchHit.revision||part.revision!==doc.revision)
+        throw Error("资料版本已变化，请重新搜索。");
+      chooseSource(doc,part);
+    }).catch(()=>{
+      if(active&&request===searchLoad.current)setError("无法打开该搜索结果；资料可能已经更新或移除，请重新搜索。");
+    });
+    return ()=>{active=false;};
+  },[searchHit]);
 
   async function importFile():Promise<void>{
     await perform(async()=>{
@@ -499,7 +526,10 @@ export default function KnowledgeBase(){
           <p className="empty-state">还没有资料。点击「选择并导入资料」开始建立私有本地知识库。</p>}
           <p className="privacy-note">再次导入同一路径会按内容哈希更新索引。导入不会编辑或删除原始文件。</p>
         </section>
-        <section className="panel kb-reader">
+        <section className="panel kb-reader"
+          data-global-search-target={Boolean(searchHit&&selected?.id===searchHit.id)||undefined}
+          tabIndex={searchHit&&selected?.id===searchHit.id?-1:undefined}
+          ref={searchHit&&selected?.id===searchHit.id?focusSearchTarget:undefined}>
           <div className="eyebrow">SOURCE PREVIEW</div>
           {!selected?<p className="empty-state">选择一份资料或搜索结果查看原文证据。</p>:<>
             <div className="panel-heading"><h2>{selected.title}</h2>

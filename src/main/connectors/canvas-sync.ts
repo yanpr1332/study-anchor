@@ -19,6 +19,11 @@ export class CanvasSyncService {
   private reconnectRequired=false;
   private activeContext:{origin:string;accountId:number}|null=null;
   scope():{origin:string;accountId:number}|null{return this.activeContext?{...this.activeContext}:null;}
+  private searchableCourses:ReadonlySet<number>|null=null;
+  searchScope():{origin:string;accountId:number;courseIds:ReadonlySet<number>}|null{
+    return this.activeContext&&this.searchableCourses&&!this.pending&&this.latest.connected&&!this.latest.lastError
+      ?{...this.activeContext,courseIds:new Set(this.searchableCourses)}:null;
+  }
   private interval: ReturnType<typeof setInterval> | null = null;
   private latest: CanvasAutoSyncSummary = {
     connected: false, running: false, coursesChecked: 0,
@@ -56,6 +61,7 @@ export class CanvasSyncService {
     this.generation++;
     this.reconnectRequired=false;
     this.activeContext=null;
+    this.searchableCourses=null;
     this.pending = null;
     this.latest = { ...this.latest, connected: false, running: false,
       lastError: null };
@@ -68,6 +74,7 @@ export class CanvasSyncService {
     // Explicit reconnect calls cancel(), clearing this gate only after validation.
     if(this.reconnectRequired) return Promise.resolve(this.snapshot());
     const generation = this.generation;
+    this.searchableCourses=null;
     this.latest = { ...this.latest, running: true };
     const job = this.execute().then((result) => {
       if (generation === this.generation) this.latest = result;
@@ -163,6 +170,7 @@ export class CanvasSyncService {
       return summary;
     }
 
+    this.searchableCourses=new Set(courses.map(course=>course.id));
     const start=new Date(),end=new Date();
     start.setDate(start.getDate()-14);
     end.setDate(end.getDate()+180);

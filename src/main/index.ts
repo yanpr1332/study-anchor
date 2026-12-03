@@ -55,6 +55,7 @@ import { AIPlanningCoordinator } from "./ai/ai-planner";
 import {AIProjectKnowledgeCoordinator} from "./ai/ai-project-knowledge";
 import {AIProjectStore} from "./ai/ai-project-store";
 import {AIProjectContextCoordinator,contextSnapshots} from "./ai/ai-project-context";
+import {globalSearch} from "./global-search";
 import {parseAIProjectSourceGrant} from "../shared/ai-project-model";
 import { MailAIReviewCoordinator } from "./ai/mail-ai-coordinator";
 
@@ -286,6 +287,24 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.appGetVersion, (event) => {
     requireTrustedSender(event);
     return app.getVersion();
+  });
+  handle(IPC_CHANNELS.appSearch, (event,query:unknown) => {
+    requireTrustedSender(event);
+    const mail=mailService?.snapshot();
+    // Resolve source scope in Main. Never accept account/scope from Renderer or query
+    // a remote platform. Reads below are synchronous, so scope cannot change mid-read.
+    const canvasScope=!contextConnectorTransitions?canvasSync?.searchScope()??null:null;
+    const mailAccount=!contextConnectorTransitions&&mail?.connected&&!mail.lastError
+      ?mail.email:null;
+    return globalSearch(query,{
+      canvasScope,mailAccount,
+      tasks:()=>localStore().listTasks(),
+      events:()=>fixedCalendar().listForDisplay(),
+      plans:()=>planner().listCommitted(),
+      documents:()=>knowledge().listDocuments(),
+      passages:term=>knowledge().search(term),
+      mail:account=>mailStore?.list(account)??[],
+    });
   });
   handle(IPC_CHANNELS.tasksList, (event) => {
     requireTrustedSender(event);

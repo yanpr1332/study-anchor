@@ -67,7 +67,10 @@ import type {
 
 import type {ContextPrepareInput,ContextAccepted,ContextSource,ContextTaskCreateInput} from "../shared/ai-project-context-model";
 
+import type {GlobalSearchResult} from "../shared/global-search-model";
+
 const desktopApi = Object.freeze({
+  searchLocal: (query:string) => ipcRenderer.invoke(IPC_CHANNELS.appSearch,query) as Promise<GlobalSearchResult>,
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.appPing) as Promise<{ ok: true }>,
   getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.appGetVersion) as Promise<string>,
   tasks: Object.freeze({

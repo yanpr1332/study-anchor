@@ -1,4 +1,6 @@
 import type {FocusSession,LocalTask} from "../../shared/local-model";
+import type {GlobalSearchHit} from "../../shared/global-search-model";
+import {focusSearchTarget} from "./GlobalSearch";
 import type {CalendarDisplayEvent} from "../../shared/canvas-calendar-model";
 import {minuteString,type PlanBlock} from "../../shared/planning-model";
 import {formatDueDate} from "./calendar";
@@ -15,7 +17,7 @@ function clock(start:number,duration:number):string{
 }
 
 export default function CalendarAgenda({
-  view,selectedDay,today,tasks,blocks,events,sessions,onSelectDate,onEditTask,
+  view,selectedDay,today,tasks,blocks,events,sessions,onSelectDate,onEditTask,searchHit,
 }:{
   view:Extract<CalendarView,"day"|"week">;
   selectedDay:string;
@@ -26,6 +28,7 @@ export default function CalendarAgenda({
   sessions:readonly FocusSession[];
   onSelectDate:(day:string)=>void;
   onEditTask:(task:LocalTask)=>void;
+  searchHit?:Extract<GlobalSearchHit,{kind:"calendar"}>;
 }){
   const dates=view==="day"?[selectedDay]:calendarWeekDays(selectedDay);
   const days=buildCalendarAgenda(dates,tasks,blocks,events,sessions);
@@ -60,7 +63,10 @@ export default function CalendarAgenda({
             <p className="agenda-empty">无日程</p>:
             <div className="agenda-date-body">
               {day.timed.length>0&&<ol className="agenda-events">
-                {day.timed.map(entry=><li key={entry.kind+":"+entry.id}
+                {day.timed.map(entry=>{
+                  const matched=searchHit?.day===day.day&&searchHit.id===entry.id&&searchHit.eventKind===entry.kind;
+                  return <li key={entry.kind+":"+entry.id} data-global-search-target={matched||undefined}
+                  tabIndex={matched?-1:undefined} ref={matched?focusSearchTarget:undefined}
                   className={"agenda-entry agenda-"+entry.kind+(entry.conflict?" agenda-conflict":"")}>
                   <span className="agenda-clock">{clock(entry.startMinute,entry.durationMinutes)}</span>
                   <strong>{entry.title}</strong>
@@ -68,7 +74,7 @@ export default function CalendarAgenda({
                     ? `实际专注 · 整段有效 ${Math.floor((entry.effectiveFocusSeconds ?? 0)/60)} 分钟${entry.focusCompleted?" · 完成":" · 提前结束"}`
                     : entry.kind==="study"?"学习计划":entry.kind==="canvas"?"Canvas":"固定事项"}
                     {entry.conflict?" · 时间重叠":""}</small>
-                </li>)}
+                </li>;})}
               </ol>}
               {day.deadlines.length>0&&<div className="agenda-deadlines">
                 <small>截止任务 · {day.deadlines.length}</small>

@@ -1,0 +1,44 @@
+.global-search-dialog {
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: min(46rem, calc(100vh - 2rem));
+  overflow: auto;
+  border: 1px solid var(--line, #637486);
+  border-radius: 1rem;
+  background: var(--surface, Canvas);
+  color: var(--ink, CanvasText);
+  padding: 1.25rem;
+  font: inherit;
+}
+.global-search-dialog::backdrop { background: rgb(12 20 36 / 58%); }
+.global-search-dialog > header, .global-search-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.global-search-dialog h2, .global-search-dialog h3 { margin: 0; }
+.global-search-dialog form label { display: block; margin-bottom: .4rem; }
+.global-search-field input { flex: 1; min-width: 0; }
+.global-search-results { margin-top: 1rem; }
+.global-search-results section { margin-block: 1rem; }
+.global-search-results section p { margin: .35rem 0; }
+.global-search-results ul { list-style: none; padding: 0; margin: .4rem 0; }
+.global-search-results li { margin-bottom: .3rem; }
+.global-search-results li button {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  gap: .2rem;
+  overflow-wrap: anywhere;
+}
+[data-global-search-target="true"] { outline: 2px solid var(--accent, #5269d4); outline-offset: 2px; }
+.global-search-field input, .global-search-results li button {
+  border: 1px solid var(--line, #637486);
+  border-radius: .5rem;
+  padding: .55rem .7rem;
+  background: var(--surface, Canvas);
+  color: var(--ink, CanvasText);
+  font: inherit;
+}
+.global-search-results li button:hover { background: var(--tint, ButtonFace); }
+.global-search-results li button span { color: var(--muted, CanvasText); }
