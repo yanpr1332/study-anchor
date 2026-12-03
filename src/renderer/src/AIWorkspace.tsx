@@ -643,8 +643,7 @@ export default function AIWorkspace(){
       <div className="eyebrow">LOCAL AI PROJECTS · EXPLICIT PERMISSIONS</div>
       <h2>AI 项目空间与权限</h2>
       <p className="privacy-note">
-        项目及授权记录仅保存在此设备，不会自动同步到团队空间。当前支持个人任务和本机知识库文档；
-        邮箱、Canvas 和其他本地文件尚未接入此项目授权层。项目权限不会自动赋予 AI 写入、发信或使用外部工具的能力。
+        项目及授权记录仅保存在此设备，不会自动同步到团队空间。当前支持个人任务、已同步 Canvas 作业、本机知识库文档、逐封邮件头和单独授权的按需 IMAP 正文；正文不缓存、不读取附件；正文自身可能包含个人信息，必须检查完整 Prompt 后再确认。其他本地文件尚未接入此项目授权层。项目权限不会自动赋予 AI 写入、发信或使用外部工具的能力。
       </p>
       {projects.some(item=>!item.archivedAt)&&<div className="ai-config-form">
         <label>当前 AI 项目
@@ -816,7 +815,7 @@ export default function AIWorkspace(){
           </div>}
 
           <h3>项目跨来源联合分析</h3>
-          <p className="privacy-note">只列出本机缓存的个人任务、当前已同步的 Canvas 作业和当前邮箱邮件头。逐项授权并选择最多 6 项；不读取正文、附件或整门课程，不自动联网获取资料。邮件日期是发送时间，不是截止时间。</p>
+          <p className="privacy-note">可联合选择个人任务、当前账号 Canvas 作业、邮件头、按需读取的邮件纯文本正文和知识库检索片段。每项分别授权应用读取与模型外传；正文仅在点击预览时通过只读 IMAP 按需读取，不缓存、不读取附件；正文内容可能包含邮箱地址或签名等个人信息，须检查完整 Prompt。最多显示最近更新的 80 份知识文档；每轮最多 6 项来源、2 封正文、3 份知识文档和 6 条证据，并限制输入预算（估算输入不超过 5000 tokens）；不读取附件或整门课程，不自动联网获取其他资料。邮件日期是发送时间，不是截止时间。</p>
           <button type="button" disabled={busy||sending||!!preview} onClick={()=>void refreshContext()}>刷新可选本机来源</button>
           <label className="planner-select"><input type="checkbox" checked={!!contextAction?.enabled}
             disabled={busy||sending||!!preview} onChange={e=>void changeContextAction(e.target.checked)}/>
@@ -825,37 +824,46 @@ export default function AIWorkspace(){
           <div className="planner-candidates">
             {contextSources.map(source=>{
               const key=contextKey(source),grant=contextGrant(source);
-              const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":"邮件头";
+              const counterpart=contextSources.find(candidate=>candidate.sourceId===source.sourceId&&
+                ((source.sourceType==="mail-header"&&candidate.sourceType==="mail-body")||
+                 (source.sourceType==="mail-body"&&candidate.sourceType==="mail-header")));
+              const mailConflict=!!counterpart&&contextSelected.includes(contextKey(counterpart));
+              const selectedBodyCount=contextSelected.filter(selected=>contextSources.find(x=>contextKey(x)===selected)?.sourceType==="mail-body").length;
+              const selectedDocumentCount=contextSelected.filter(selected=>contextSources.find(x=>contextKey(x)===selected)?.sourceType==="knowledge-document").length;
+              const sourceTypeLimitConflict=!contextSelected.includes(key)&&
+                ((source.sourceType==="mail-body"&&selectedBodyCount>=2)||
+                 (source.sourceType==="knowledge-document"&&selectedDocumentCount>=3));
+              const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":source.sourceType==="mail-header"?"邮件头":source.sourceType==="mail-body"?"邮件正文（按需读取）":"知识库文档（本机检索）";
               return <div key={key} className="planner-select">
                 <div><strong>{kind} · {source.title}</strong><small>{source.date??"无日期"}</small></div>
                 <label><input type="checkbox" checked={!!grant?.canReadLocal} disabled={busy||sending||!!preview}
-                  onChange={e=>void changeContextGrant(source,"local",e.target.checked)}/>本机读取</label>
+                  onChange={e=>void changeContextGrant(source,"local",e.target.checked)}/>{source.sourceType==="mail-body"?"允许应用读取正文（IMAP）":"允许本机读取"}</label>
                 <label><input type="checkbox" checked={!!grant?.canSendRemote} disabled={busy||sending||!!preview||!grant?.canReadLocal}
                   onChange={e=>void changeContextGrant(source,"remote",e.target.checked)}/>模型外传</label>
                 <label><input type="checkbox" checked={contextSelected.includes(key)}
-                  disabled={busy||sending||!!preview||!grant?.canReadLocal||!grant?.canSendRemote||
+                  disabled={busy||sending||!!preview||!grant?.canReadLocal||!grant?.canSendRemote||mailConflict||sourceTypeLimitConflict||
                     (!contextSelected.includes(key)&&contextSelected.length>=6)}
                   onChange={e=>setContextSelected(old=>e.target.checked?[...old,key]:old.filter(x=>x!==key))}/>本轮选择</label>
               </div>;
             })}
           </div>
-          {projectGrants.filter(g=>(g.sourceType==="canvas-assignment"||g.sourceType==="mail-header")&&!g.revokedAt&&
+          {projectGrants.filter(g=>(g.sourceType==="canvas-assignment"||g.sourceType==="mail-header"||g.sourceType==="mail-body"||g.sourceType==="knowledge-document")&&!g.revokedAt&&
             !contextSources.some(s=>s.sourceType===g.sourceType&&s.sourceId===g.sourceId)).map(g=>
               <button key={g.sourceType+g.sourceId} type="button" disabled={busy||sending||!!preview}
-                onClick={()=>void changeContextGrant({sourceType:g.sourceType as "canvas-assignment"|"mail-header",sourceId:g.sourceId,title:"",date:null,priority:null},"local",false)}>
-                撤销未列出的 {g.sourceType==="mail-header"?"邮件":"Canvas"} 来源授权 · {g.sourceId.slice(0,8)}
+                onClick={()=>void changeContextGrant({sourceType:g.sourceType,sourceId:g.sourceId,title:"",date:null,priority:null},"local",false)}>
+                撤销未列出的 {g.sourceType==="knowledge-document"?"知识库":g.sourceType==="mail-body"?"邮件正文":g.sourceType==="mail-header"?"邮件头":"Canvas"} 来源授权 · {g.sourceId.slice(0,8)}
               </button>)}
           <form className="ai-config-form" onSubmit={e=>void prepareContext(e)}>
             <label>联合分析问题<textarea value={contextQuestion} maxLength={1500} required
               disabled={busy||sending||!!preview} onChange={e=>setContextQuestion(e.target.value)}
-              placeholder="例如：根据作业和邮件主题，建议我优先核对哪些学习事项？"/></label>
+              placeholder="例如：综合作业、邮件正文和课程资料，建议我先完成哪些事项？"/></label>
             <button className="primary-button" type="submit" disabled={busy||sending||!!preview||!status.connected||
               !contextAction?.enabled||!contextSelected.length||status.remainingToday===0}>预览本轮将外传的摘要</button>
           </form>
           {contextAnswer&&<div className="ai-answer">
             <h3>{contextAnswer.status==="answered"?"联合分析建议（非已执行事项）":"证据不足"}</h3>
             <p className="ai-answer-text">{contextAnswer.answer}</p>
-            <ol>{contextAnswer.citations.map(c=><li key={c.evidenceId}>[{c.evidenceId}] {c.sourceType} · {c.title} · {c.date??"无日期"}</li>)}</ol>
+            <ol>{contextAnswer.citations.map(c=><li key={c.evidenceId}>[{c.evidenceId}] {c.sourceType} · {c.title} · {c.date??"无日期"}{c.pageNumber!==undefined&&c.pageNumber!==null?" · 第 "+c.pageNumber+" 页":""}{c.excerpt&&<p>{c.excerpt}</p>}</li>)}</ol>
             <small>仅核验引用 ID 和本机摘要，不保证模型推理正确。模型：{contextAnswer.providerModel}</small>
           </div>}
 

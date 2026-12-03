@@ -345,4 +345,9 @@ PR #36 已合并：个人同步服务端 SQL/RLS、owner 认证的设备注册/�
 
 ## V0.2-06 项目跨来源联合分析（V02-06）
 
-逐条授权当前账号的本机 Canvas 作业与邮件头，结合选定个人任务，独立 context.analyze 许可和一次性审批，受限摘要与本机引用校验；ACL v4 事务迁移与预迁移备份。只读建议，不读取邮件正文/附件、不自动创建任务、不自动发信。真机/外部服务及本轮 CI 待核验。详见 [65](65_V02_06_AI_PROJECT_CONTEXT.md)。
+逐条授权当前账号的本机 Canvas 作业与邮件头，结合选定个人任务，独立 context.analyze 许可和一次性审批，受限摘要与本机引用校验；ACL v4 事务迁移与预迁移备份。只读建议，不读取邮件正文/附件、不自动创建任务、不自动发信。Windows/macOS CI 已通过；真实 Canvas/邮箱/Provider 与 GUI 验收仍待用户完成。详见 [65](65_V02_06_AI_PROJECT_CONTEXT.md)。
+
+
+## V0.2-07：AI 项目统一上下文——知识库与按需邮件正文
+
+[66 开发/验收手册](66_V02_07_AI_PROJECT_UNIFIED_CONTEXT.md)：项目联合分析接入个人任务、Canvas 作业、邮件头、逐封单独授权的只读 IMAP 正文和本机知识库检索片段。正文不缓存、不读取附件；知识库每轮最多 3 份文档/3 个片段；完整 Prompt 二次确认、来源 revision/权限复核、6 条证据与 5000 tokens 估算预算；ACL schema v5 兼容 v1–v4。只读建议，真实 Provider/IMAP、Windows/macOS GUI 和迁移恢复仍待人工验收。

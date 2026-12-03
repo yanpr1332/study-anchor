@@ -26,7 +26,7 @@ const CJK_QUERY_FILLER=/(?:请问|请你|请|帮我|一下|什么|如何|怎么|
 
 /** Keyword fallback for natural-language questions when lexical phrase or
  * semantic retrieval returns no hit. Every query remains document-scoped. */
-function knowledgeQuestionTerms(question:string):string[]{
+export function knowledgeQuestionTerms(question:string):string[]{
   const terms=new Set<string>();
   const tokens=question.normalize("NFKC")
     .match(/[\p{Script=Han}]+|[\p{L}\p{N}]{3,}/gu)??[];

@@ -148,7 +148,7 @@ function contextSources(){
   const account=!contextConnectorTransitions&&mail?.connected&&!mail.running&&!mail.lastError&&mail.lastSuccess
     ?mail.email:null;
   return contextSnapshots(localStore().listTasks(),scope,
-    account&&mailStore?mailStore.list(account):[],account);
+    account&&mailStore?mailStore.list(account):[],account,knowledge().listDocuments());
 }
 async function withContextConnectorTransition<T>(work:()=>Promise<T>):Promise<T>{
   contextConnectorTransitions++;
@@ -1434,7 +1434,7 @@ app.whenReady().then(async () => {
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-knowledge.sqlite",6);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-calendar.sqlite",5);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-planning.sqlite",2);
-    await backupBeforeMigration(app.getPath("userData"),"study-anchor-ai-projects.sqlite",4);
+    await backupBeforeMigration(app.getPath("userData"),"study-anchor-ai-projects.sqlite",5);
     store = new LocalStore(join(app.getPath("userData"), "study-anchor-tasks.sqlite"));
     knowledgeStore = new KnowledgeStore(join(app.getPath("userData"), "study-anchor-knowledge.sqlite"));
     // No downloads or cloud lookups. Optional models are restored only from
@@ -1488,7 +1488,11 @@ app.whenReady().then(async () => {
       aiPlanning = new AIPlanningCoordinator(
         aiService,planningStore,()=>localStore().listTasks(),aiProjectStore,
       );
-      aiContext=new AIProjectContextCoordinator(aiService,aiProjectStore,contextSources);
+      aiContext=new AIProjectContextCoordinator(aiService,aiProjectStore,contextSources,()=>new Date(),{
+        readMailBody:record=>campusMail().readApprovedBody(record),
+        knowledge:knowledge(),
+        search:(query,documentIds)=>localModels().search(query,documentIds),
+      });
       aiProjectKnowledge = new AIProjectKnowledgeCoordinator(
         aiService,aiProjectStore,knowledge(),
         (query,documentIds)=>localModels().search(query,documentIds),
