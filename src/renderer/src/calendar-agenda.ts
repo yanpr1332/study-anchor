@@ -71,9 +71,16 @@ export function buildCalendarAgenda(
   events:readonly CalendarDisplayEvent[],
   sessions:readonly FocusSession[] = [],
 ):AgendaDay[]{
-  const shownTasks=tasks.filter(t=>t.visible&&t.dueDate!==null);
   const shownEvents=events.filter(e=>e.source!=="canvas"||(e.visible&&!e.missing));
   const daySet=new Set(days);
+  const deadlinesByDay=new Map<string,LocalTask[]>();
+  for(const task of tasks){
+    const day=task.dueDate;
+    if(!task.visible||day===null||!daySet.has(day))continue;
+    const entries=deadlinesByDay.get(day)??[];
+    entries.push(task);
+    deadlinesByDay.set(day,entries);
+  }
   const indexed=new Map<string,AgendaEntry[]>();
   for(const block of blocks){
     if(!daySet.has(block.day))continue;
@@ -106,8 +113,7 @@ export function buildCalendarAgenda(
         records.some((other,j)=>i!==j&&other.kind!=="focus"&&timesOverlap(entry,other)),
     })).sort((a,b)=>a.startMinute-b.startMinute||
       a.durationMinutes-b.durationMinutes||a.id.localeCompare(b.id));
-    return {day,timed,deadlines:shownTasks
-      .filter(t=>t.dueDate===day)
+    return {day,timed,deadlines:(deadlinesByDay.get(day)??[]).slice()
       .sort((a,b)=>Number(a.completed)-Number(b.completed)||
         ({high:0,normal:1,low:2}[a.priority]-{high:0,normal:1,low:2}[b.priority])||
         a.title.localeCompare(b.title))};
