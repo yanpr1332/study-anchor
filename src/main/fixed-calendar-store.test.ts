@@ -1,10 +1,11 @@
+import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
 import {afterEach,describe,expect,it} from "vitest";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {backupBeforeMigration} from "./local-backup";
-import {parseICS} from "../shared/ics-calendar";
+import {exportICS,parseICS} from "../shared/ics-calendar";
 import {FixedCalendarStore} from "./fixed-calendar-store";
 import type {PersonalSyncChange} from "../shared/personal-sync-contract";
 import {PlanningStore} from "./planning-store";
@@ -76,6 +77,59 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
       durationMinutes:60,weeks:2,recurrence:{firstWeek:3,pattern:"even",skipDates:[]}});
     expect(event).toMatchObject({day:"2026-12-30",seriesId:null});
     expect(db.list()).toHaveLength(1);
+  });
+
+  it("upgrades a real v5 file, saves private detail per occurrence and keeps sync/export isolated",async()=>{
+    const folder=mkdtempSync(join(tmpdir(),"ate-local-event-details-"));folders.push(folder);
+    const file=join(folder,"study-anchor-calendar.sqlite");
+    const initial=new FixedCalendarStore(file);
+    const previous=initial.create({title:"V5 record",day:"2026-11-10",startMinute:600,durationMinutes:60,weeks:1},now)[0];
+    initial.close();
+    const prior=new DatabaseSync(file);
+    prior.exec("ALTER TABLE fixed_events DROP COLUMN local_location; ALTER TABLE fixed_events DROP COLUMN local_notes; PRAGMA user_version=5");
+    prior.close();
+    expect(await backupBeforeMigration(folder,"study-anchor-calendar.sqlite",CALENDAR_DB_SCHEMA_VERSION)).toBeTruthy();
+    const upgraded=new FixedCalendarStore(file);opened.push(upgraded);
+    expect(upgraded.list()).toEqual([previous]);
+    const details={location:"Room 203",notes:"Private agenda\nsecond line"};
+    const created=upgraded.create({title:"Study",day:"2026-11-11",startMinute:540,durationMinutes:60,weeks:2,
+      details:{location:" Room 203 ",notes:"Private agenda\r\nsecond line "}},now);
+    expect(created.map(x=>x.details)).toEqual([details,details]);
+    const [first,second]=created;
+    opened.pop()!.close();
+    const reopened=new FixedCalendarStore(file);opened.push(reopened);
+    expect(reopened.list().find(x=>x.id===first.id)?.details).toEqual(details);
+    reopened.setManualEventSyncEnabled(first.id,true,OWNER_A,now);
+    const queued=reopened.listManualCalendarSyncOutbox(OWNER_A);
+    expect(JSON.parse(queued[0].payload!)).not.toHaveProperty("details");
+    const edit={id:first.id,title:first.title,day:first.day,startMinute:first.startMinute,durationMinutes:first.durationMinutes};
+    expect(reopened.edit({...edit,details:{location:"Changed room",notes:"Still private"}}).details)
+      .toEqual({location:"Changed room",notes:"Still private"});
+    expect(reopened.listManualCalendarSyncOutbox(OWNER_A)).toEqual(queued);
+    expect(reopened.list().find(x=>x.id===second.id)?.details).toEqual(details);
+    const ics=exportICS(reopened.list());
+    for(const privateText of ["Changed room","Still private","Room 203","Private agenda"])
+      expect(ics).not.toContain(privateText);
+    expect(reopened.edit({...edit,details:{location:"",notes:""}})).not.toHaveProperty("details");
+  },15_000);
+  it("rejects private detail fields on ICS and leaves the original event untouched",()=>{
+    const db=calendar();
+    db.import([{title:"Imported",day:"2026-11-11",startMinute:540,durationMinutes:60,sourceUid:"import"}],now);
+    const [original]=db.list();
+    expect(()=>db.edit({id:original.id,title:"Changed",day:original.day,startMinute:545,durationMinutes:55,
+      details:{location:"Room",notes:"Note"}})).toThrow("Only manual");
+    expect(db.list()).toEqual([original]);
+  });
+  it("edits and deletes a new-style 27-week series without overwriting details",()=>{
+    const db=calendar();
+    const details={location:"Room 1",notes:""};
+    const group=db.create({title:"Term class",day:"2026-11-11",startMinute:540,durationMinutes:60,weeks:27,
+      details,recurrence:{firstWeek:1,pattern:"weekly",skipDates:[]}},now);
+    const updates=db.editSeries({id:group[0].id,title:"Moved",day:"2026-11-12",
+      startMinute:600,durationMinutes:60,scope:"all"});
+    expect(updates).toHaveLength(27);
+    expect(updates.every(item=>item.details?.location==="Room 1")).toBe(true);
+    expect(db.deleteSeries(group[0].id)).toBe(27);
   });
 
   it("edits only one weekly occurrence while preserving the remaining series",()=>{
@@ -240,9 +294,9 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
     old.exec("DROP TABLE manual_calendar_sync_outbox; DROP TABLE manual_calendar_sync_enrollment; "+
       "DROP TABLE manual_calendar_sync_legacy_outbox; DROP TABLE manual_calendar_sync_legacy_enrollment; "+
       "DROP TABLE canvas_calendar_events; DROP INDEX fixed_events_series; "+
-      "ALTER TABLE fixed_events DROP COLUMN series_id; PRAGMA user_version=1;");
+      "ALTER TABLE fixed_events DROP COLUMN series_id; ALTER TABLE fixed_events DROP COLUMN local_location; ALTER TABLE fixed_events DROP COLUMN local_notes; PRAGMA user_version=1;");
     old.close();
-    const copied=await backupBeforeMigration(dir,"ate-fixed-calendar.sqlite",5);
+    const copied=await backupBeforeMigration(dir,"ate-fixed-calendar.sqlite",CALENDAR_DB_SCHEMA_VERSION);
     expect(copied).toBeTruthy();
     const pre=new DatabaseSync(join(copied!,"ate-fixed-calendar.sqlite"),{readOnly:true});
     expect((pre.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(1);
@@ -252,7 +306,7 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
     expect(restored.create({title:"New weekly",day:"2026-11-12",
       startMinute:600,durationMinutes:60,weeks:2})).toHaveLength(2);
     restored.close();
-    expect(await backupBeforeMigration(dir,"ate-fixed-calendar.sqlite",5)).toBeNull();
+    expect(await backupBeforeMigration(dir,"ate-fixed-calendar.sqlite",CALENDAR_DB_SCHEMA_VERSION)).toBeNull();
   }, 15_000);
   it("offline proposals skip fixed time, AI proposals reject fixed time, apply rechecks edits",()=>{
     const classes=calendar(),p=planner(()=>classes.busySlots());
@@ -317,7 +371,7 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
     raw.prepare("INSERT INTO manual_calendar_sync_outbox VALUES(?,?,?,?,?,?)")
       .run("55555555-5555-4555-8555-555555555555","66666666-6666-4666-8666-666666666666",
         "delete",12,null,"2026-11-20T10:02:00.000Z");
-    raw.exec("PRAGMA user_version=4");
+    raw.exec("ALTER TABLE fixed_events DROP COLUMN local_location; ALTER TABLE fixed_events DROP COLUMN local_notes; PRAGMA user_version=4");
     raw.close();
 
     const upgraded=new FixedCalendarStore(file);

@@ -116,3 +116,11 @@ describe("combined daily and weekly agenda",()=>{
     expect(result.every(x=>x.deadlines.length===0)).toBe(true);
   });
 });
+
+it("renders only the local location through the agenda data, not private notes",()=>{
+  const day="2026-11-11";
+  const [agenda]=buildCalendarAgenda([day],[],[],[{...fixed,source:"manual",
+    details:{location:"Library 3",notes:"Private note"}}]);
+  expect(agenda.timed[0]).toHaveProperty("location","Library 3");
+  expect(JSON.stringify(agenda)).not.toContain("Private note");
+});

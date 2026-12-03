@@ -51,7 +51,7 @@
 | APP-004 | 主进程结构化诊断与安全 IPC 错误边界已实现；Renderer 内部错误分类待扩展 | 已提交测试，待 CI 和真机诊断验收 |
 | APP-005 / APP-006 | 部分（safeStorage 凭据、明暗主题） | 待真机 |
 | CAL-001 / CAL-003 / CAL-004 / CAL-005 | 已完成（任务 CRUD、ICS 导入导出、Canvas 任务映射与去重） | 单测通过，待真机 |
-| CAL-002 | 月/周/日视图及统一日程已实现；新增学期汇总（[75](../w5/75_P0_SEMESTER_CALENDAR.md)）及手动课程单双周、周次区间和日期例外（[76](../w5/76_P0_FIXED_RECURRENCE.md)） | 单测及双平台 CI 通过，真实 GUI 待验收 |
+| CAL-002 | 月/周/日视图及统一日程已实现；新增学期汇总（[75](../w5/75_P0_SEMESTER_CALENDAR.md)）、手动课程规则（[76](../w5/76_P0_FIXED_RECURRENCE.md)）及本机地点与备注（[77](../w5/77_P0_FIXED_EVENT_DETAILS.md)） | 单测及双平台 CI 通过，真实 GUI 待验收 |
 | CAN-001 / CAN-002 / CAN-004 / CAN-006 / CAN-007 | 已完成（开发者本机 Personal Token 模式） | 无真实 Token 验收 |
 | CAN-003 / CAN-008 | **未实现**（OAuth 多用户、Developer Key 申请） | 阻塞：外部审批 |
 | MAIL-001 ~ MAIL-007 | 已完成（IMAP 邮件头只读、纯文本 SMTP、逐次确认） | 无真实邮箱验收 |

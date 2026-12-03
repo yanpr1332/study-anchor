@@ -70,6 +70,7 @@ export default function CalendarAgenda({
                   className={"agenda-entry agenda-"+entry.kind+(entry.conflict?" agenda-conflict":"")}>
                   <span className="agenda-clock">{clock(entry.startMinute,entry.durationMinutes)}</span>
                   <strong>{entry.title}</strong>
+                  {entry.location&&<small>地点：{entry.location}</small>}
                   <small>{entry.kind==="focus"
                     ? `实际专注 · 整段有效 ${Math.floor((entry.effectiveFocusSeconds ?? 0)/60)} 分钟${entry.focusCompleted?" · 完成":" · 提前结束"}`
                     : entry.kind==="study"?"学习计划":entry.kind==="canvas"?"Canvas":"固定事项"}

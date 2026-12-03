@@ -1,3 +1,4 @@
+import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
 import {afterEach,describe,expect,it} from "vitest";
 import {DatabaseSync} from "node:sqlite";
 import {mkdtempSync,rmSync} from "node:fs";
@@ -96,9 +97,9 @@ describe("Canvas calendar cache is private, durable and user-controlled",()=>{
     const old=new DatabaseSync(path);
     old.exec("DROP TABLE manual_calendar_sync_outbox; DROP TABLE manual_calendar_sync_enrollment; "+
       "DROP TABLE manual_calendar_sync_legacy_outbox; DROP TABLE manual_calendar_sync_legacy_enrollment; "+
-      "DROP INDEX canvas_calendar_scope; DROP TABLE canvas_calendar_events; PRAGMA user_version=2;");
+      "DROP INDEX canvas_calendar_scope; DROP TABLE canvas_calendar_events; ALTER TABLE fixed_events DROP COLUMN local_location; ALTER TABLE fixed_events DROP COLUMN local_notes; PRAGMA user_version=2;");
     old.close();
-    const backupFolder=await backupBeforeMigration(folder,"ate-fixed-calendar.sqlite",5);
+    const backupFolder=await backupBeforeMigration(folder,"ate-fixed-calendar.sqlite",CALENDAR_DB_SCHEMA_VERSION);
     expect(backupFolder).toBeTruthy();
     const preserved=new DatabaseSync(join(backupFolder!,"ate-fixed-calendar.sqlite"),{readOnly:true});
     expect((preserved.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(2);

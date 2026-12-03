@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useState,type FormEvent} from "react";
 import {
-  FIXED_RECURRENCE_PATTERNS,MAX_FIXED_TERM_WEEKS,fixedRecurrenceDates,timesOverlap,
+  FIXED_LOCATION_LIMIT,FIXED_NOTES_LIMIT,FIXED_RECURRENCE_PATTERNS,MAX_FIXED_TERM_WEEKS,fixedRecurrenceDates,timesOverlap,
   type BusySlot,type FixedEvent,type FixedRecurrencePattern,type ICSPreview,
 } from "../../shared/fixed-calendar-model";
 import type {CalendarDisplayEvent,CanvasCalendarFixedEvent} from "../../shared/canvas-calendar-model";
@@ -14,6 +14,8 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
   day:string;events:CalendarDisplayEvent[];studyBlocks:BusySlot[];onChanged:()=>Promise<void>;
 }){
   const [title,setTitle]=useState("");
+  const [location,setLocation]=useState("");
+  const [notes,setNotes]=useState("");
   const [start,setStart]=useState("09:00");
   const [end,setEnd]=useState("10:00");
   const [weeks,setWeeks]=useState(1);
@@ -38,7 +40,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
-  useEffect(()=>{setPreview(null);setEditing(null);setEditDay(day);resetRecurrence();},[day,resetRecurrence]);
+  useEffect(()=>{setPreview(null);setEditing(null);setEditDay(day);setLocation("");setNotes("");resetRecurrence();},[day,resetRecurrence]);
   async function run(callback:()=>Promise<void>):Promise<void>{
     if(busy)return;
     setBusy(true);setError("");setNotice("");
@@ -47,13 +49,14 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
   }
   function cancelEdit():void{
     setEditing(null);setEditScope("single");setRangeStartId("");setRangeEndId("");
-    setTitle("");
+    setTitle("");setLocation("");setNotes("");
     setEditDay(day);setStart("09:00");setEnd("10:00");resetRecurrence();
   }
   function beginEdit(item:FixedEvent):void{
     setEditing(item.id);setEditScope("single");
     setRangeStartId(item.id);setRangeEndId(item.id);
     setEditDay(item.day);setTitle(item.title);
+    setLocation(item.details?.location??"");setNotes(item.details?.notes??"");
     setStart(minuteString(item.startMinute));
     setEnd(minuteString(item.startMinute+item.durationMinutes));
     resetRecurrence();
@@ -66,7 +69,8 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
       if(editing){
         if(editScope==="single"){
           await window.desktop.calendar.edit({id:editing,title,day:editDay,
-            startMinute:from,durationMinutes:to-from});
+            startMinute:from,durationMinutes:to-from,
+            ...(editingEvent?.source==="manual"?{details:{location,notes}}:{})});
           await onChanged();cancelEdit();
           setNotice("已保存本次课程修改，其余课程未改变。");
         }else{
@@ -94,9 +98,9 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
         if(includedDates.length===0)throw Error("当前范围没有要保存的日期");
         const result=await window.desktop.calendar.create({
           title,day,startMinute:from,durationMinutes:to-from,weeks,
-          recurrence:{firstWeek,pattern,skipDates},
+          recurrence:{firstWeek,pattern,skipDates},details:{location,notes},
         });
-        await onChanged();setTitle("");resetRecurrence();
+        await onChanged();setTitle("");setLocation("");setNotes("");resetRecurrence();
         setNotice("已保存 "+result.length+" 个本机固定事件，学习规划将自动避开这些时间。");
       }
     });
@@ -228,8 +232,12 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
         <button className="text-button" disabled={busy}
           onClick={()=>void setCanvasVisible(item)}>{item.visible?"隐藏此项":"重新显示"}</button>
       </>:<>
+        {item.source==="manual"&&item.details?.location&&<small>地点：{item.details.location}</small>}
+        {item.source==="manual"&&item.details?.notes&&<details className="fixed-event-notes">
+          <summary>查看本机备注</summary><p>{item.details.notes}</p>
+        </details>}
         {item.startMinute+item.durationMinutes<1440&&<button className="text-button" disabled={busy}
-          onClick={()=>beginEdit(item)}>修改本次日期/时间</button>}
+          onClick={()=>beginEdit(item)}>编辑本次事项</button>}
         {item.seriesId&&<button className="text-button" disabled={busy}
           onClick={()=>void removeSeries(item)}>删除整组</button>}
         <button className="text-button" disabled={busy} onClick={()=>void remove(item)}>删除单次</button>
@@ -286,10 +294,18 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
         本次仅修改 {affectedSeriesEvents.length} 条本机课程{editScope==="range"?
           "（第 "+(rangeStartIndex+1)+" 次至第 "+(rangeEndIndex+1)+" 次，含两端）":""}。
         新日期相对{editScope==="range"?"所选区间第一条":"当前选中课程"}的日期差会应用到全部选定课程；
-        范围外的课程保持原样，Canvas、ICS、已确认学习时间块也不会被改动。
+        范围外的课程保持原样。地点和备注仅可逐次编辑；Canvas、ICS、已确认学习时间块也不变。
       </p>}
       <label>课程或事项名称<input required maxLength={120} value={title}
         disabled={busy} onChange={e=>setTitle(e.target.value)} placeholder="例如：微积分课"/></label>
+      {(!editing||(editingEvent?.source==="manual"&&editScope==="single"))&&<>
+        <label>地点（可选）<input value={location} maxLength={FIXED_LOCATION_LIMIT} disabled={busy}
+          onChange={e=>setLocation(e.target.value)} placeholder="例如：教学楼 203"/></label>
+        <label>备注（可选）<textarea className="fixed-event-notes-input"
+          value={notes} rows={3} maxLength={FIXED_NOTES_LIMIT} disabled={busy}
+          onChange={e=>setNotes(e.target.value)}/></label>
+        <p className="privacy-note">地点和备注仅留在本机，不进入同步或 ICS 导出。</p>
+      </>}
       <div className="fixed-clock-row">
         <label>开始<input type="time" step={900} required value={start} disabled={busy}
           onChange={e=>setStart(e.target.value)}/></label>

@@ -116,7 +116,7 @@ describe("ALPHA-RC real local eight-module rehearsal and isolated recovery",()=>
     expect(f.tasks.listTasks()).toHaveLength(3);
     expect(f.calendar.listCanvasEvents(api.origin,91)).toHaveLength(1);
     f.calendar.create({title:"Synthetic manual seminar",day:tomorrow,
-      startMinute:900,durationMinutes:60,weeks:1});
+      startMinute:900,durationMinutes:60,weeks:1,details:{location:"Synthetic room",notes:"Private calendar note"}});
 
     const proposal=f.planning.propose({startDate:tomorrow,days:5,dailyStart:"13:00",
       dailyEnd:"19:00",minutesPerTask:45},f.tasks.listTasks(),now);
@@ -197,6 +197,7 @@ describe("ALPHA-RC real local eight-module rehearsal and isolated recovery",()=>
     expect(recoveredMail.list(ACCOUNT)).toHaveLength(1);
     expect(recoveredPlanning.listCommitted()).toHaveLength(1);
     expect(recoveredCalendar.list()).toHaveLength(1); // manual class
+    expect(recoveredCalendar.list()[0].details).toEqual({location:"Synthetic room",notes:"Private calendar note"});
     expect(recoveredCalendar.listCanvasEvents(api.origin,91)).toHaveLength(1);
     expect(recoveredTasks.focusRewards()).toMatchObject({earned:25,spent:10,available:15});
     for(const sensitive of ["study-anchor-ai.enc","study-anchor-ai-usage.sqlite",
@@ -205,6 +206,7 @@ describe("ALPHA-RC real local eight-module rehearsal and isolated recovery",()=>
     }
     expect(readFileSync(join(restored,"study-anchor-recovery.json"),"utf8"))
       .not.toContain("Private draft plaintext");
+    expect(readFileSync(join(restored,"study-anchor-recovery.json"),"utf8")).not.toContain("Private calendar note");
     expect(f.tasks.listTasks()).toHaveLength(4); // recovery never mutates live data
     canvas.cancel();
   },30_000);

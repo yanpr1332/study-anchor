@@ -15,17 +15,20 @@ import type { CalendarDisplayEvent } from "../shared/canvas-calendar-model";
 import {
   parseCreateFixedEvent,parseEditFixedEvent,parseEditFixedSeries,
   validateFixedSlot,validateFixedTitle,weeklyOccurrences,timesOverlap,
-  type BusySlot,type FixedEvent,type FixedEventDraft,type ICSImportResult,
+  CALENDAR_DB_SCHEMA_VERSION,MAX_FIXED_TERM_WEEKS,type BusySlot,type FixedEvent,type FixedEventDraft,type ICSImportResult,
 } from "../shared/fixed-calendar-model";
 
 interface EventRow {
   id:string;source_uid:string|null;series_id:string|null;title:string;day:string;
   start_minute:number;duration_minutes:number;source:"manual"|"ics";created_at:string;
+  local_location:string|null;local_notes:string|null;
 }
 function fromRow(row:EventRow):FixedEvent{
   return {id:row.id,sourceUid:row.source_uid,seriesId:row.series_id??null,title:row.title,day:row.day,
     startMinute:row.start_minute,durationMinutes:row.duration_minutes,
-    source:row.source,createdAt:row.created_at};
+    source:row.source,createdAt:row.created_at,
+    ...(row.source==="manual"&&(row.local_location||row.local_notes)
+      ?{details:{location:row.local_location??"",notes:row.local_notes??""}}:{})};
 }
 const MAX_EVENTS=2000;
 function syncOwnerId(input:unknown):string{return requireUuid(input).toLowerCase();}
@@ -40,8 +43,8 @@ export class FixedCalendarStore {
     this.db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000");
     if(path!==":memory:")this.db.exec("PRAGMA journal_mode=WAL");
     const version=(this.db.prepare("PRAGMA user_version").get() as {user_version:number}).user_version;
-    if(version>5)throw Error("Calendar database is from a newer version");
-    if(version===5)return;
+    if(version>CALENDAR_DB_SCHEMA_VERSION)throw Error("Calendar database is from a newer version");
+    if(version===CALENDAR_DB_SCHEMA_VERSION)return;
     if(version===0)this.db.exec(
       "BEGIN IMMEDIATE;"+
       "CREATE TABLE fixed_events("+
@@ -134,6 +137,17 @@ export class FixedCalendarStore {
           CREATE INDEX manual_calendar_sync_enrollment_owner
             ON manual_calendar_sync_enrollment(owner_id,enabled_at);
           PRAGMA user_version=5;
+        `);
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
+    }
+    if(version<=5){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        this.db.exec(`
+          ALTER TABLE fixed_events ADD COLUMN local_location TEXT;
+          ALTER TABLE fixed_events ADD COLUMN local_notes TEXT;
+          PRAGMA user_version=${CALENDAR_DB_SCHEMA_VERSION};
         `);
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");throw error;}
@@ -759,16 +773,17 @@ export class FixedCalendarStore {
     this.guardCount(candidates.length);
     this.guardStudyConflicts(candidates);
     const created:FixedEvent[]=[];
+    const details=parsed.details&&(parsed.details.location||parsed.details.notes)?parsed.details:undefined;
     const seriesId=candidates.length>1?"manual:"+randomUUID():null;
     this.db.exec("BEGIN IMMEDIATE");
     try{
       const put=this.db.prepare(
-        "INSERT INTO fixed_events(id,source_uid,series_id,title,day,start_minute,duration_minutes,source,created_at)"+
-        " VALUES(?,NULL,?,?,?,?,?,'manual',?)");
+        "INSERT INTO fixed_events(id,source_uid,series_id,title,day,start_minute,duration_minutes,source,created_at,local_location,local_notes)"+
+        " VALUES(?,NULL,?,?,?,?,?,'manual',?,?,?)");
       for(const candidate of candidates){
         const id=randomUUID(),stamp=now.toISOString();
-        put.run(id,seriesId,candidate.title,candidate.day,candidate.startMinute,candidate.durationMinutes,stamp);
-        created.push({id,seriesId,...candidate,source:"manual",createdAt:stamp});
+        put.run(id,seriesId,candidate.title,candidate.day,candidate.startMinute,candidate.durationMinutes,stamp,details?.location??null,details?.notes??null);
+        created.push({id,seriesId,...candidate,source:"manual",createdAt:stamp,...(details?{details}:{})});
       }
       this.db.exec("COMMIT");
     }catch(e){this.db.exec("ROLLBACK");throw e;}
@@ -807,14 +822,21 @@ export class FixedCalendarStore {
     this.guardStudyConflicts([input]);
     this.db.exec("BEGIN IMMEDIATE");
     try{
-      const existing=this.db.prepare("SELECT source FROM fixed_events WHERE id=?")
-        .get(input.id) as {source:"manual"|"ics"}|undefined;
+      const existing=this.db.prepare("SELECT source,title,day,start_minute,duration_minutes FROM fixed_events WHERE id=?")
+        .get(input.id) as Pick<EventRow,"source"|"title"|"day"|"start_minute"|"duration_minutes">|undefined;
       if(!existing)throw Error("Calendar event no longer exists");
       const updated=this.db.prepare(
         "UPDATE fixed_events SET title=?,day=?,start_minute=?,duration_minutes=? WHERE id=?"
       ).run(input.title,input.day,input.startMinute,input.durationMinutes,input.id);
       if(Number(updated.changes)!==1)throw Error("Calendar event no longer exists");
-      if(existing.source==="manual")this.enqueueManualEvent(input.id);
+      if(input.details){
+        if(existing.source!=="manual")throw Error("Only manual events support local calendar details");
+        this.db.prepare("UPDATE fixed_events SET local_location=?,local_notes=? WHERE id=?")
+          .run(input.details.location||null,input.details.notes||null,input.id);
+      }
+      const coreChanged=existing.title!==input.title||existing.day!==input.day||
+        existing.start_minute!==input.startMinute||existing.duration_minutes!==input.durationMinutes;
+      if(existing.source==="manual"&&(!input.details||coreChanged))this.enqueueManualEvent(input.id);
       this.db.exec("COMMIT");
     }catch(error){this.db.exec("ROLLBACK");throw error;}
     const found=this.list().find(item=>item.id===input.id);
@@ -839,7 +861,7 @@ export class FixedCalendarStore {
       const group=this.db.prepare("SELECT * FROM fixed_events WHERE series_id=? ORDER BY day,start_minute,id")
         .all(anchor.series_id) as unknown as EventRow[];
       const index=group.findIndex(row=>row.id===anchor.id);
-      if(index<0||group.length<2||group.length>16)
+      if(index<0||group.length<2||group.length>MAX_FIXED_TERM_WEEKS)
         throw Error("Recurring course group cannot be edited");
       let selected:EventRow[];
       let dateAnchor=anchor;

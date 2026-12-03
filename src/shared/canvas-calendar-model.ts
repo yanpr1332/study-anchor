@@ -16,7 +16,7 @@ export interface CanvasCalendarSyncResult {
   missing:number;
   skipped:number;
 }
-export interface CanvasCalendarFixedEvent extends Omit<FixedEvent,"source"> {
+export interface CanvasCalendarFixedEvent extends Omit<FixedEvent,"source"|"details"> {
   source:"canvas";
   visible:boolean;
   missing:boolean;
