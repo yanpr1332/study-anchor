@@ -10,12 +10,13 @@ import type {AIStatus} from "../../shared/ai-model";
 import {formatDueDate,localDateKey} from "./calendar";
 import {minuteString} from "../../shared/planning-model";
 import {
-  WORKBENCH_STORAGE_KEY,WORKBENCH_WIDGETS,
+  WORKBENCH_STORAGE_KEY,WORKBENCH_LEGACY_KEY,WORKBENCH_WIDGETS,
   loadWorkbenchLayout,presetLayout,saveWorkbenchLayout,
-  moveWorkbenchWidget,setWidgetVisible,visibleWorkbenchWidgets,
-  type WorkbenchWidget,type WorkbenchPreset,
+  moveWorkbenchWidget,reorderWorkbenchWidget,setWidgetSize,setWidgetVisible,visibleWorkbenchWidgets,widgetSize,
+  type WorkbenchWidget,type WorkbenchPreset,type WorkbenchLayout,type WidgetSize, type DropSide,
 } from "./workbench-layout";
 import {workbenchTaskSummary,workbenchDaySchedule} from "./workbench-data";
+import {useWorkbenchDrag} from "./workbench-drag";
 import "./workbench.css";
 
 type Source<T>={state:"loading"}|{state:"ready";value:T}|{state:"error"};
@@ -82,11 +83,24 @@ export default function Workbench({
   busy,onNavigate,onEditTask,onCompleteTask,
 }:Props){
   const [layout,setLayout]=useState(()=>{
-    try{return loadWorkbenchLayout(window.localStorage.getItem(WORKBENCH_STORAGE_KEY));}
+    try{
+      const raw=window.localStorage.getItem(WORKBENCH_STORAGE_KEY);
+      return loadWorkbenchLayout(raw,raw===null?window.localStorage.getItem(WORKBENCH_LEGACY_KEY):null);
+    }
     catch{return presetLayout();}
   });
   const [layoutOpen,setLayoutOpen]=useState(false);
   const [storageWarning,setStorageWarning]=useState("");
+  const [layoutNotice,setLayoutNotice]=useState("");
+  function applyLayout(next:WorkbenchLayout,message:string){
+    if(next===layout)return;
+    setLayout(next);setLayoutNotice(message);
+  }
+  function reorder(key:WorkbenchWidget,target:WorkbenchWidget,side:DropSide){
+    applyLayout(reorderWorkbenchWidget(layout,key,target,side),
+      labels[key].title+"已移到"+labels[target].title+(side==="before"?"之前。":"之后。"));
+  }
+  const drag=useWorkbenchDrag(layoutOpen,reorder);
   const [sources,setSources]=useState<Sources>(initial);
   const [retried,setRetried]=useState(0);
   const [updatedAt,setUpdatedAt]=useState<Date|null>(null);
@@ -96,7 +110,7 @@ export default function Workbench({
       window.localStorage.setItem(WORKBENCH_STORAGE_KEY,saveWorkbenchLayout(layout));
       setStorageWarning("");
     }catch{
-      setStorageWarning("当前系统拒绝保存工作台布局，重新启动后将恢复默认显示。");
+      setStorageWarning("当前系统拒绝保存工作台布局，重新启动后可能恢复上次保存的布局。");
     }
   },[layout]);
   // Refresh the local civil day without converting deadlines to UTC.
@@ -277,45 +291,59 @@ export default function Workbench({
       </button>
     </div>
     {layoutOpen&&<section id="wb-settings" className="wb-settings" aria-label="工作台组件布局">
-      <p>选择预设、隐藏不常用的组件或按顺序移动。只保存组件配置到本机，
-        不保存任务、邮件正文或团队内容。</p>
+      <p>拖动卡片或列表的「⋮⋮」重新排序，也可用上移、下移按钮。尺寸可选双列中的一列或全宽；
+        窄窗口内自动排成一列，不修改保存的宽度。布局只保存在本机，不包含任务、邮件或团队内容。</p>
       <div className="wb-presets" role="group" aria-label="工作台布局预设">
         {(["balanced","study","collaboration"] as const).map(p=><button
           key={p} type="button"
           className={layout.preset===p?"chip selected":"chip"}
           aria-pressed={layout.preset===p}
-          onClick={()=>setLayout(presetLayout(p))}>{presets[p]}</button>)}
+          onClick={()=>{drag.clear();applyLayout(presetLayout(p),"已应用"+presets[p]+"布局。");}}>{presets[p]}</button>)}
       </div>
       <ul className="wb-layout-list" aria-label="工作台组件顺序">
-        {layout.order.map((key,index)=><li key={key}>
-          <label><input type="checkbox"
+        {layout.order.map((key,index)=><li key={key} {...drag.target(key,"settings")}>
+          <span className="wb-drag-handle" aria-hidden="true" title={"拖动"+labels[key].title} {...drag.handle(key)}>⋮⋮</span>
+          <label className="wb-visibility"><input type="checkbox"
             checked={!layout.hidden.includes(key)}
-            onChange={e=>setLayout(current=>setWidgetVisible(current,key,e.target.checked))}/>
+            onChange={e=>applyLayout(setWidgetVisible(layout,key,e.target.checked),
+              (e.target.checked?"已显示":"已隐藏")+labels[key].title+"。")}/>
             {" "}{labels[key].title}</label>
           <div className="wb-order-actions">
+            <select aria-label={"设置"+labels[key].title+"的宽度"} value={widgetSize(layout,key)}
+              onChange={event=>{
+                const size=event.target.value as WidgetSize;
+                applyLayout(setWidgetSize(layout,key,size),labels[key].title+"已调整为"+(size==="wide"?"全宽。":"标准宽度。"));
+              }}>
+              <option value="normal">标准</option>
+              <option value="wide">全宽</option>
+            </select>
             <button type="button" disabled={index===0}
-              onClick={()=>setLayout(current=>moveWorkbenchWidget(current,key,-1))}
+              onClick={()=>applyLayout(moveWorkbenchWidget(layout,key,-1),labels[key].title+"已上移。")}
               aria-label={"上移"+labels[key].title}>↑</button>
             <button type="button" disabled={index===layout.order.length-1}
-              onClick={()=>setLayout(current=>moveWorkbenchWidget(current,key,1))}
+              onClick={()=>applyLayout(moveWorkbenchWidget(layout,key,1),labels[key].title+"已下移。")}
               aria-label={"下移"+labels[key].title}>↓</button>
           </div>
         </li>)}
       </ul>
       <button type="button" className="text-button"
-        onClick={()=>setLayout(presetLayout())}>重置默认布局</button>
+        onClick={()=>{drag.clear();applyLayout(presetLayout(),"已重置默认布局。");}}>重置默认布局</button>
       {storageWarning&&<p role="status" className="wb-warning">{storageWarning}</p>}
     </section>}
+    <p className="wb-sr-only" role="status" aria-live="polite">{layoutNotice}</p>
     {visible.length===0&&<div className="panel wb-empty-all">
       <h3>所有模块都已隐藏</h3>
       <p>打开布局设置可逐个恢复，或者直接恢复默认八模块工作台。</p>
       <button className="primary-button" type="button"
-        onClick={()=>setLayout(presetLayout())}>显示全部模块</button>
+        onClick={()=>applyLayout(presetLayout(),"已恢复八个默认模块。")}>显示全部模块</button>
     </div>}
     <div className="wb-grid" aria-label="八模块状态">
       {visible.map(key=><section className="panel wb-card" key={key}
-        aria-label={labels[key].title}>
+        data-wb-size={widgetSize(layout,key)} aria-label={labels[key].title}
+        {...drag.target(key,"card")}>
         <div className="wb-card-header">
+          {layoutOpen&&<span className="wb-drag-handle" aria-hidden="true" {...drag.handle(key)}
+            title={"拖动"+labels[key].title}>⋮⋮</span>}
           <div><div className="eyebrow">{labels[key].hint}</div>
             <h3>{labels[key].title}</h3></div>
           <button type="button" className="text-button"

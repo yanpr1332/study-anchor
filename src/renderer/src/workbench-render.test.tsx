@@ -2,8 +2,8 @@ import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
 import {renderToStaticMarkup} from "react-dom/server";
 import {createElement} from "react";
 import Workbench from "./Workbench";
-import {presetLayout,saveWorkbenchLayout,WORKBENCH_STORAGE_KEY,
-  setWidgetVisible} from "./workbench-layout";
+import {presetLayout,saveWorkbenchLayout,WORKBENCH_STORAGE_KEY,WORKBENCH_LEGACY_KEY,WORKBENCH_WIDGETS,
+  setWidgetSize,setWidgetVisible} from "./workbench-layout";
 import type {LocalTask,FocusSummary} from "../../shared/local-model";
 
 const summary:FocusSummary={sessions:3,completedSessions:2,totalMinutes:65,points:50};
@@ -13,11 +13,12 @@ function task(id:string,completed=false):LocalTask{
     hiddenAt:null,retentionExpiresAt:null,source:null,
     createdAt:"2026-11-24T00:00:00Z",updatedAt:"2026-11-24T00:00:00Z"};
 }
-function render(raw:string|null){
+function render(raw:string|null,legacy:string|null=null){
   vi.stubGlobal("window",{
     localStorage:{getItem:(key:string)=>{
-      expect(key).toBe(WORKBENCH_STORAGE_KEY);
-      return raw;
+      if(key===WORKBENCH_STORAGE_KEY)return raw;
+      expect(key).toBe(WORKBENCH_LEGACY_KEY);
+      return legacy;
     },setItem:vi.fn()},
     clearInterval:vi.fn(),setInterval:vi.fn(),
   });
@@ -52,6 +53,19 @@ describe("workbench static semantic rendering",()=>{
     expect(html).toContain("所有模块都已隐藏");
     expect(html).toContain("显示全部模块");
     expect(html).not.toContain('aria-label="邮箱管理"');
+  });
+  it("renders one saved wide card without changing the standard width of other cards",()=>{
+    const html=render(saveWorkbenchLayout(setWidgetSize(presetLayout(),"knowledge","wide")));
+    expect(html.match(/data-wb-size="wide"/g)).toHaveLength(1);
+    expect(html.match(/data-wb-size="normal"/g)).toHaveLength(7);
+    expect(html).toContain('data-wb-size="wide" aria-label="知识库与复习"');
+  });
+  it("shows the legacy order and visibility when the new storage key is not present",()=>{
+    const order=["mail",...WORKBENCH_WIDGETS.filter(key=>key!=="mail")];
+    const html=render(null,JSON.stringify({version:1,preset:"custom",order,hidden:["focus"]}));
+    expect(html.indexOf('aria-label="邮箱管理"')).toBeLessThan(html.indexOf('aria-label="待办任务"'));
+    expect(html).not.toContain('aria-label="专注与奖励"');
+    expect(html).not.toContain('data-wb-size="wide"');
   });
   it("rejects tampered localStorage layout and restores full default dashboard",()=>{
     const html=render('{"version":100,"order":[]}');
