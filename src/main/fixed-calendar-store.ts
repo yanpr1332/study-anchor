@@ -759,7 +759,7 @@ export class FixedCalendarStore {
     this.guardCount(candidates.length);
     this.guardStudyConflicts(candidates);
     const created:FixedEvent[]=[];
-    const seriesId=parsed.weeks>1?"manual:"+randomUUID():null;
+    const seriesId=candidates.length>1?"manual:"+randomUUID():null;
     this.db.exec("BEGIN IMMEDIATE");
     try{
       const put=this.db.prepare(

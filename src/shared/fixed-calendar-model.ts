@@ -12,12 +12,21 @@ export interface FixedEvent {
   createdAt:string;
 }
 export type FixedEventDraft=Pick<FixedEvent,"title"|"day"|"startMinute"|"durationMinutes"> & {sourceUid:string|null;seriesKey?:string|null};
+export const MAX_FIXED_TERM_WEEKS=27;
+export const FIXED_RECURRENCE_PATTERNS=["weekly","odd","even"] as const;
+export type FixedRecurrencePattern=(typeof FIXED_RECURRENCE_PATTERNS)[number];
+export interface FixedRecurrence {
+  firstWeek:number;
+  pattern:FixedRecurrencePattern;
+  skipDates:string[];
+}
 export interface CreateFixedEventInput {
   title:string;
   day:string;
   startMinute:number;
   durationMinutes:number;
   weeks:number;
+  recurrence?:FixedRecurrence;
 }
 export interface EditFixedEventInput {id:string;title:string;day:string;startMinute:number;durationMinutes:number;}
 /** Series updates operate only on manually created recurring courses. */
@@ -48,20 +57,55 @@ export function validateFixedSlot(day:unknown,startMinute:unknown,durationMinute
     throw Error("Calendar event must fit inside one valid local day");
   return {day,startMinute:startMinute as number,durationMinutes:durationMinutes as number};
 }
+/** Expand calendar weeks, not occurrence count; parity is relative to the
+ * explicitly supplied academic week. Use civil-date math across DST and years. */
+export function fixedRecurrenceDates(day:string,weeks:number,firstWeek=1,
+  pattern:FixedRecurrencePattern="weekly"):{day:string;week:number}[]{
+  if(!validCivilDay(day)||!Number.isSafeInteger(weeks)||!Number.isSafeInteger(firstWeek)||
+    weeks<1||firstWeek<1||firstWeek+weeks-1>MAX_FIXED_TERM_WEEKS||
+    !FIXED_RECURRENCE_PATTERNS.some(value=>value===pattern))
+    throw Error("Invalid fixed event week range or pattern");
+  const slots=Array.from({length:weeks},(_,index)=>({day:dayOffset(day,index*7),week:firstWeek+index}));
+  if(slots.some(slot=>!validCivilDay(slot.day)))throw Error("Invalid fixed event date range");
+  return slots.filter(slot=>pattern==="weekly"||slot.week%2===(pattern==="odd"?1:0));
+}
 export function parseCreateFixedEvent(input:unknown):CreateFixedEventInput{
   if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid fixed event");
   const x=input as Record<string,unknown>;
-  if(Object.keys(x).sort().join(",")!=="day,durationMinutes,startMinute,title,weeks"||
-     !Number.isSafeInteger(x.weeks)||(x.weeks as number)<1||(x.weeks as number)>16)
-    throw Error("Invalid fixed event repetition (1–16 weeks)");
+  const fields=Object.keys(x).sort().join(",");
+  const legacy=fields==="day,durationMinutes,startMinute,title,weeks";
+  const rules=fields==="day,durationMinutes,recurrence,startMinute,title,weeks";
+  if((!legacy&&!rules)||typeof x.weeks!=="number"||!Number.isSafeInteger(x.weeks)||
+    x.weeks<1||x.weeks>(legacy?16:MAX_FIXED_TERM_WEEKS))throw Error("Invalid fixed event repetition");
   const slot=validateFixedSlot(x.day,x.startMinute,x.durationMinutes);
-  return {title:validateFixedTitle(x.title),...slot,weeks:x.weeks as number};
+  const parsed={title:validateFixedTitle(x.title),...slot,weeks:x.weeks};
+  if(legacy)return parsed;
+  if(!x.recurrence||typeof x.recurrence!=="object"||Array.isArray(x.recurrence))
+    throw Error("Invalid fixed event recurrence");
+  const r=x.recurrence as Record<string,unknown>;
+  if(Object.keys(r).sort().join(",")!=="firstWeek,pattern,skipDates"||
+    typeof r.firstWeek!=="number"||typeof r.pattern!=="string"||
+    !FIXED_RECURRENCE_PATTERNS.some(pattern=>pattern===r.pattern)||
+    !Array.isArray(r.skipDates)||r.skipDates.length>MAX_FIXED_TERM_WEEKS)
+    throw Error("Invalid fixed event recurrence fields");
+  const pattern=r.pattern as FixedRecurrencePattern;
+  const candidates=fixedRecurrenceDates(slot.day,x.weeks,r.firstWeek,pattern);
+  const skipDates=new Set<unknown>(r.skipDates);
+  if(skipDates.size!==r.skipDates.length||
+    [...skipDates].some(day=>!candidates.some(candidate=>candidate.day===day)))
+    throw Error("Invalid fixed event exception dates");
+  if(candidates.length===skipDates.size)throw Error("Fixed event recurrence has no occurrences");
+  return {...parsed,recurrence:{firstWeek:r.firstWeek,pattern,
+    skipDates:candidates.filter(candidate=>skipDates.has(candidate.day)).map(candidate=>candidate.day)}};
 }
 export function weeklyOccurrences(input:CreateFixedEventInput):FixedEventDraft[]{
-  return Array.from({length:input.weeks},(_,i)=>({
-    title:input.title,day:dayOffset(input.day,i*7),
-    startMinute:input.startMinute,durationMinutes:input.durationMinutes,sourceUid:null,
-  }));
+  const recurrence=input.recurrence;
+  const skips=new Set(recurrence?.skipDates??[]);
+  return fixedRecurrenceDates(input.day,input.weeks,recurrence?.firstWeek,recurrence?.pattern)
+    .filter(slot=>!skips.has(slot.day)).map(slot=>({
+      title:input.title,day:slot.day,startMinute:input.startMinute,
+      durationMinutes:input.durationMinutes,sourceUid:null,
+    }));
 }
 export function parseEditFixedEvent(value:unknown):EditFixedEventInput{
   if(!value||typeof value!=="object"||Array.isArray(value))

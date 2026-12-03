@@ -1,0 +1,10 @@
+/* Manual fixed-calendar recurrence: bounded term controls and a date checklist. */
+.fixed-recurrence{min-width:0;display:grid;gap:8px;margin:0;padding:9px;border:1px solid var(--line);border-radius:8px}
+.fixed-recurrence legend{font-size:12px;font-weight:650;color:var(--ink)}
+.fixed-recurrence p{margin:0;font-size:12px;color:var(--ink)}
+.fixed-recurrence-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.fixed-recurrence select{width:100%;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px}
+.fixed-recurrence summary{cursor:pointer;font-size:12px;color:var(--ink)}
+.fixed-recurrence ul{list-style:none;margin:7px 0 0;padding:0;max-height:200px;overflow:auto}
+.fixed-recurrence ul label{display:flex;align-items:center;gap:6px;margin:0;padding:4px 0;color:var(--ink)}
+.fixed-recurrence ul input[type=checkbox]{width:auto;accent-color:var(--accent)}

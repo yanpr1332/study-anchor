@@ -1,7 +1,11 @@
-import {useEffect,useState,type FormEvent} from "react";
-import {timesOverlap,type BusySlot,type FixedEvent,type ICSPreview} from "../../shared/fixed-calendar-model";
+import {useCallback,useEffect,useState,type FormEvent} from "react";
+import {
+  FIXED_RECURRENCE_PATTERNS,MAX_FIXED_TERM_WEEKS,fixedRecurrenceDates,timesOverlap,
+  type BusySlot,type FixedEvent,type FixedRecurrencePattern,type ICSPreview,
+} from "../../shared/fixed-calendar-model";
 import type {CalendarDisplayEvent,CanvasCalendarFixedEvent} from "../../shared/canvas-calendar-model";
 import {dayOffset,minuteString,parseMinute} from "../../shared/planning-model";
+import "./fixed-calendar-recurrence.css";
 
 function errorText(e:unknown):string{return e instanceof Error?e.message:"日历操作失败";}
 
@@ -13,6 +17,17 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
   const [start,setStart]=useState("09:00");
   const [end,setEnd]=useState("10:00");
   const [weeks,setWeeks]=useState(1);
+  const [firstWeek,setFirstWeek]=useState(1);
+  const [pattern,setPattern]=useState<FixedRecurrencePattern>("weekly");
+  const [skipDates,setSkipDates]=useState<string[]>([]);
+  const candidateDates=(()=>{
+    try{return fixedRecurrenceDates(day,weeks,firstWeek,pattern);}
+    catch{return [];}
+  })();
+  const includedDates=candidateDates.filter(slot=>!skipDates.includes(slot.day));
+  const resetRecurrence=useCallback(()=>{
+    setWeeks(1);setFirstWeek(1);setPattern("weekly");setSkipDates([]);
+  },[]);
   const [editing,setEditing]=useState<string|null>(null);
   const [editScope,setEditScope]=useState<"single"|"future"|"all"|"range">("single");
   const [rangeStartId,setRangeStartId]=useState("");
@@ -23,7 +38,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
-  useEffect(()=>{setPreview(null);setEditing(null);setEditDay(day);},[day]);
+  useEffect(()=>{setPreview(null);setEditing(null);setEditDay(day);resetRecurrence();},[day,resetRecurrence]);
   async function run(callback:()=>Promise<void>):Promise<void>{
     if(busy)return;
     setBusy(true);setError("");setNotice("");
@@ -33,7 +48,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
   function cancelEdit():void{
     setEditing(null);setEditScope("single");setRangeStartId("");setRangeEndId("");
     setTitle("");
-    setEditDay(day);setStart("09:00");setEnd("10:00");
+    setEditDay(day);setStart("09:00");setEnd("10:00");resetRecurrence();
   }
   function beginEdit(item:FixedEvent):void{
     setEditing(item.id);setEditScope("single");
@@ -41,7 +56,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
     setEditDay(item.day);setTitle(item.title);
     setStart(minuteString(item.startMinute));
     setEnd(minuteString(item.startMinute+item.durationMinutes));
-    setWeeks(1);
+    resetRecurrence();
   }
   async function create(event:FormEvent<HTMLFormElement>):Promise<void>{
     event.preventDefault();
@@ -76,10 +91,12 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
           setNotice("已完整修改 "+updated.length+" 次课程，未调整其他课程或学习计划。");
         }
       }else{
+        if(includedDates.length===0)throw Error("当前范围没有要保存的日期");
         const result=await window.desktop.calendar.create({
           title,day,startMinute:from,durationMinutes:to-from,weeks,
+          recurrence:{firstWeek,pattern,skipDates},
         });
-        await onChanged();setTitle("");
+        await onChanged();setTitle("");resetRecurrence();
         setNotice("已保存 "+result.length+" 个本机固定事件，学习规划将自动避开这些时间。");
       }
     });
@@ -174,7 +191,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
           startMinute:from,durationMinutes:to-from,
         }))
       : editing?[{day:editDay,startMinute:from,durationMinutes:to-from}]
-      : Array.from({length:weeks},(_,i)=>({day:dayOffset(day,i*7),startMinute:from,durationMinutes:to-from}));
+      : includedDates.map(slot=>({day:slot.day,startMinute:from,durationMinutes:to-from}));
     const editedIds=new Set(editing&&editScope!=="single"&&manualSeries
       ? affectedSeriesEvents.map(item=>item.id):[editing]);
     return batch.flatMap(slot=>[
@@ -191,7 +208,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
     <div className="eyebrow">LOCAL FIXED EVENTS</div>
     <h2>固定课程与 ICS 日历</h2>
     <p className="help-text">手动重复课程可选择「仅本次 / 从本次起 / 整个系列」，修改日期、名称和时间。批量修改仅适用于本机手动创建的系列，不更改 Canvas 或 ICS 来源。</p>
-    <p className="privacy-note">课程、ICS 和 Canvas 日历事件缓存在本机，与任务截止日期分离。Canvas 自动同步仅更新所选账号和课程的有效日程，不替你修改已确认的学习计划。学习规划、AI 候选及最终应用均避开这些时间。手动按周重复最多 16 周；日历数据不自动同步至 Canvas 或其他服务。</p>
+    <p className="privacy-note">课程、ICS 和 Canvas 日历事件缓存在本机，与任务截止日期分离。Canvas 自动同步仅更新所选账号和课程的有效日程，不替你修改已确认的学习计划。学习规划、AI 候选及最终应用均避开这些时间。可按每周、单周或双周添加本机课程；日历数据不自动同步至 Canvas 或其他服务。</p>
     {error&&<div className="error-banner" role="alert">{error}
       <button onClick={()=>setError("")}>关闭</button></div>}
     {notice&&<div className="connector-notice" role="status">{notice}</div>}
@@ -279,15 +296,38 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
         <label>结束<input type="time" step={900} required value={end} disabled={busy}
           onChange={e=>setEnd(e.target.value)}/></label>
       </div>
-      {!editing&&<label>重复周数（同一星期几）
-        <select value={weeks} disabled={busy} onChange={e=>setWeeks(Number(e.target.value))}>
-          {[1,2,4,8,12,16].map(n=><option key={n} value={n}>{n} 周</option>)}
-        </select>
-      </label>}
+      {!editing&&<fieldset className="fixed-recurrence" disabled={busy}>
+        <legend>重复与停课日期</legend>
+        <p className="privacy-note">从选中日期 {day} 所在周开始，同一星期几。请按你的校历填写学期周次；单双周不按自然年计算。</p>
+        <div className="fixed-recurrence-fields">
+          <label>选中日期是第几周<select value={firstWeek} onChange={e=>{
+            const first=Number(e.target.value);
+            setFirstWeek(first);setWeeks(current=>Math.min(current,MAX_FIXED_TERM_WEEKS-first+1));setSkipDates([]);
+          }}>{Array.from({length:MAX_FIXED_TERM_WEEKS},(_,i)=><option key={i} value={i+1}>第 {i+1} 周</option>)}</select></label>
+          <label>覆盖周数<select value={weeks} onChange={e=>{setWeeks(Number(e.target.value));setSkipDates([]);}}>
+            {Array.from({length:MAX_FIXED_TERM_WEEKS-firstWeek+1},(_,i)=><option key={i} value={i+1}>{i+1} 周</option>)}
+          </select></label>
+          <label>上课周<select value={pattern} onChange={e=>{
+            const next=FIXED_RECURRENCE_PATTERNS.find(value=>value===e.target.value);
+            if(next){setPattern(next);setSkipDates([]);}
+          }}><option value="weekly">每周</option><option value="odd">仅单周</option><option value="even">仅双周</option></select></label>
+        </div>
+        <p role="status">将创建 {includedDates.length} 次；已跳过 {skipDates.length} 次。</p>
+        {candidateDates.length>0&&<details>
+          <summary>核对日期 / 勾选停课日期</summary>
+          <ul>{candidateDates.map(slot=><li key={slot.day}>
+            <label><input type="checkbox" checked={skipDates.includes(slot.day)} onChange={e=>{
+              const checked=e.target.checked;
+              setSkipDates(previous=>checked?[...previous,slot.day]:previous.filter(day=>day!==slot.day));
+            }}/>跳过 {slot.day}（第 {slot.week} 周）</label>
+          </li>)}</ul>
+        </details>}
+        {includedDates.length===0&&<p className="retention-warning">没有要保存的日期，请调整上课周或取消部分跳过选项。</p>}
+      </fieldset>}
       {manualConflicts.length>0&&<div className="retention-warning" role="status">
         <strong>时间冲突提示（显示前 12 条）</strong><ul>{manualConflicts.map((msg,i)=><li key={i}>{msg}</li>)}</ul>
       </div>}
-      <button className="primary-button" disabled={busy} type="submit">{editing?(editScope==="single"?"保存本次修改":"批量修改 "+affectedSeriesEvents.length+" 次课程"):"在选中日期创建固定事件"}</button>
+      <button className="primary-button" disabled={busy||(!editing&&includedDates.length===0)} type="submit">{editing?(editScope==="single"?"保存本次修改":"批量修改 "+affectedSeriesEvents.length+" 次课程"):"创建固定事件"}</button>
       {editing&&<button className="secondary-button" type="button" disabled={busy} onClick={cancelEdit}>取消编辑</button>}
     </form>
     <div className="button-row">
