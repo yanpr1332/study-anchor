@@ -1,0 +1,23 @@
+.notice-bell { white-space: nowrap; }
+.notice-count,.notice-muted { margin-inline-start: .35rem; font-size: .8em; }
+.notice-count { border-radius: 1rem; background: var(--tint); padding: .1rem .45rem; color: var(--ink); }
+.notice-dialog {
+  width: min(42rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto;
+  padding: 1.25rem; border: 1px solid var(--line); border-radius: 1rem;
+  background: var(--surface); color: var(--ink);
+}
+.notice-dialog::backdrop { background: rgb(12 20 36 / 58%); }
+.notice-dialog header,.notice-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: .65rem; flex-wrap: wrap;
+}
+.notice-dialog h2,.notice-dialog h3 { margin: 0; }
+.notice-dialog section { margin-top: 1rem; }
+.notice-dialog ul { list-style: none; margin: .4rem 0; padding: 0; }
+.notice-dialog li {
+  border-bottom: 1px solid var(--line); padding: .6rem 0; display: flex;
+  justify-content: space-between; align-items: start; gap: .75rem; overflow-wrap: anywhere;
+}
+.notice-dialog li > div:first-child { min-width: 0; display: grid; gap: .2rem; }
+.notice-dialog li .button-row { flex-shrink: 0; }
+.notice-dialog li small { font-size: .8em; }
+.notice-unread { color: var(--accent); }

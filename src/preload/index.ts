@@ -70,7 +70,10 @@ import type {ContextPrepareInput,ContextAccepted,ContextSource,ContextTaskCreate
 import type {GlobalSearchResult} from "../shared/global-search-model";
 import type {QuickCaptureInput,QuickCaptureResult} from "../shared/quick-capture-model";
 
+import type {NoticeFeed} from "../shared/notification-center-model";
+
 const desktopApi = Object.freeze({
+  notifications: () => ipcRenderer.invoke(IPC_CHANNELS.appNotifications) as Promise<NoticeFeed>,
   quickCapture: (input:QuickCaptureInput) => ipcRenderer.invoke(IPC_CHANNELS.appQuickCapture,input) as Promise<QuickCaptureResult>,
   searchLocal: (query:string) => ipcRenderer.invoke(IPC_CHANNELS.appSearch,query) as Promise<GlobalSearchResult>,
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.appPing) as Promise<{ ok: true }>,
