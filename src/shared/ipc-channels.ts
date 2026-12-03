@@ -1,6 +1,7 @@
 /** Exact allowlist for renderer-to-main requests. */
 export const IPC_CHANNELS = {
   appPing: "app:ping",
+  appQuickCapture: "app:quick-capture",
   appSearch: "app:search",
   appGetVersion: "app:get-version",
   knowledgeGraph: "knowledge:graph",

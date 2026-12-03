@@ -1,3 +1,4 @@
+import {isOwnedNoteSource} from "../shared/quick-capture-model";
 import {createHash} from "node:crypto";
 import {basename} from "node:path";
 import {readSelectedKnowledgeFile,type SelectedKnowledgeText} from "./knowledge-import";
@@ -90,6 +91,10 @@ export async function auditKnowledgeSources(
     const entry:KnowledgeSourceAuditEntry={
       documentId:doc.id,title:doc.title,revision:doc.revision,status:"unreadable",
     };
+    if(isOwnedNoteSource(doc.sourcePath)){
+      results.push({...entry,status:"local-note"});
+      continue;
+    }
     try{
       const source=await reader(doc.sourcePath);
       validateExistingSource(source,doc);
@@ -144,6 +149,10 @@ export async function refreshAuditedKnowledgeSources(
     try{
       const doc=store.getDocument(request.documentId);
       title=doc.title;
+      if(isOwnedNoteSource(doc.sourcePath)){
+        items.push({documentId:doc.id,title,status:"failed",reason:"本机笔记没有外部源文件"});
+        continue;
+      }
       if(doc.revision!==request.expectedRevision)
         throw Error("Document changed after audit");
       const source=await reader(doc.sourcePath);

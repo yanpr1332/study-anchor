@@ -3,6 +3,8 @@ export interface KnowledgeDocument {
   id: string;
   title: string;
   format: KnowledgeFormat;
+  /** Only present for notes authored inside the application, without a disk original. */
+  sourceKind?: "local-note";
   contentHash: string;
   byteLength: number;
   chunkCount: number;
@@ -27,7 +29,7 @@ export interface KnowledgeSourceAuditEntry {
   documentId:string;
   title:string;
   revision:number;
-  status:"changed"|"unchanged"|"missing"|"unreadable"|"stale";
+  status:"changed"|"unchanged"|"missing"|"unreadable"|"stale"|"local-note";
   /** SHA-256 of the exact disk material checked, used only to prevent racey refresh. */
   observedHash?:string;
 }

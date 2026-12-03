@@ -1,0 +1,25 @@
+.quick-capture-dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--surface);
+  color: var(--ink);
+}
+.quick-capture-dialog::backdrop { background: rgb(12 20 36 / 58%); }
+.quick-capture-dialog > header { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
+.quick-capture-dialog h2 { margin: 0; }
+.quick-capture-dialog fieldset { display: grid; gap: .75rem; border: 0; padding: 0; margin: 0; min-width: 0; }
+.quick-capture-dialog label { display: grid; gap: .3rem; }
+.quick-capture-dialog :is(input,textarea,select) {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--surface);
+  color: var(--ink);
+  padding: .55rem;
+}
+.quick-capture-fields { display: grid; gap: .65rem; grid-template-columns: repeat(auto-fit,minmax(8rem,1fr)); }
+.quick-capture-dialog button[type="submit"] { justify-self: start; }
