@@ -69,6 +69,12 @@ declare global {
   interface Window {
     desktop: {
       ping: () => Promise<{ ok: true }>;
+      tray:{
+        status:()=>Promise<import("../../shared/desktop-tray-model").DesktopTrayStatus>;
+        setEnabled:(enabled:boolean)=>Promise<import("../../shared/desktop-tray-model").DesktopTrayStatus>;
+        takeIntent:()=>Promise<import("../../shared/desktop-tray-model").DesktopTrayCommand|null>;
+        onIntentAvailable:(listener:()=>void)=>()=>void;
+      };
       notifications: () => Promise<import("../../shared/notification-center-model").NoticeFeed>;
       quickCapture: (input:import("../../shared/quick-capture-model").QuickCaptureInput) =>
         Promise<import("../../shared/quick-capture-model").QuickCaptureResult>;

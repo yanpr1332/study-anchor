@@ -1,0 +1,12 @@
+.desktop-quick-panel {
+  width: min(36rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto;
+  padding: 1.25rem; border: 1px solid var(--line); border-radius: 1rem;
+  background: var(--surface); color: var(--ink);
+}
+.desktop-quick-panel::backdrop { background: rgb(12 20 36 / 58%); }
+.desktop-quick-panel header { display: flex; justify-content: space-between; align-items: center; gap: .7rem; }
+.desktop-quick-panel h2,.desktop-quick-panel h3 { margin: 0; }
+.desktop-quick-panel section { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .9rem; }
+.desktop-quick-panel section label { display: flex; align-items: flex-start; gap: .5rem; margin-block: .6rem; }
+.desktop-quick-actions { justify-content: flex-start; }
+.desktop-panel-entry { width: 100%; margin-block: .5rem; }

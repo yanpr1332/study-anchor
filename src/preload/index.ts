@@ -72,7 +72,19 @@ import type {QuickCaptureInput,QuickCaptureResult} from "../shared/quick-capture
 
 import type {NoticeFeed} from "../shared/notification-center-model";
 
+import type {DesktopTrayCommand,DesktopTrayStatus} from "../shared/desktop-tray-model";
+
 const desktopApi = Object.freeze({
+  tray:Object.freeze({
+    status:()=>ipcRenderer.invoke(IPC_CHANNELS.appTrayStatus) as Promise<DesktopTrayStatus>,
+    setEnabled:(enabled:boolean)=>ipcRenderer.invoke(IPC_CHANNELS.appTraySetEnabled,enabled) as Promise<DesktopTrayStatus>,
+    takeIntent:()=>ipcRenderer.invoke(IPC_CHANNELS.appTrayTakeIntent) as Promise<DesktopTrayCommand|null>,
+    onIntentAvailable:(listener:()=>void)=>{
+      const handler=()=>listener();
+      ipcRenderer.on(IPC_CHANNELS.appTrayIntentAvailable,handler);
+      return ()=>ipcRenderer.removeListener(IPC_CHANNELS.appTrayIntentAvailable,handler);
+    },
+  }),
   notifications: () => ipcRenderer.invoke(IPC_CHANNELS.appNotifications) as Promise<NoticeFeed>,
   quickCapture: (input:QuickCaptureInput) => ipcRenderer.invoke(IPC_CHANNELS.appQuickCapture,input) as Promise<QuickCaptureResult>,
   searchLocal: (query:string) => ipcRenderer.invoke(IPC_CHANNELS.appSearch,query) as Promise<GlobalSearchResult>,

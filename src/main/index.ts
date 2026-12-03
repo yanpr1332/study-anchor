@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, globalShortcut, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, globalShortcut, Menu, Tray, nativeImage, type IpcMainInvokeEvent } from "electron";
 import { join,basename,extname } from "node:path";
 import { configureUserDataOverride } from "./user-data-override";
 import {migrateStudyAnchorProfile} from "./profile-migration";
@@ -58,6 +58,8 @@ import {AIProjectContextCoordinator,contextSnapshots} from "./ai/ai-project-cont
 import {globalSearch} from "./global-search";
 import {quickCapture} from "./quick-capture";
 import {NotificationCenter} from "./notification-center";
+import {DesktopTrayController} from "./desktop-tray-controller";
+import {TRAY_WINDOWS_1X,TRAY_WINDOWS_2X,TRAY_MAC_1X,TRAY_MAC_2X} from "./desktop-tray-icon";
 import {parseAIProjectSourceGrant} from "../shared/ai-project-model";
 import { MailAIReviewCoordinator } from "./ai/mail-ai-coordinator";
 
@@ -114,6 +116,42 @@ function report(code:DiagnosticCode,operation:"app"|"storage"|"canvas"|"mail"|"a
   diagnostics?.record(code,operation);
 }
 let mainWindow: BrowserWindow | null = null;
+let quitting=false;
+const desktopTray=new DesktopTrayController(process.platform==="win32"||process.platform==="darwin",{
+  createTray:(choose,quit)=>{
+    const mac=process.platform==="darwin";
+    const image=nativeImage.createFromBuffer(Buffer.from(mac?TRAY_MAC_1X:TRAY_WINDOWS_1X,"base64"));
+    image.addRepresentation({scaleFactor:2,buffer:Buffer.from(mac?TRAY_MAC_2X:TRAY_WINDOWS_2X,"base64")});
+    if(image.isEmpty())throw Error("Tray image not available");
+    if(mac)image.setTemplateImage(true);
+    const tray=new Tray(image);
+    try{
+      tray.setToolTip("Study Anchor");
+      tray.setContextMenu(Menu.buildFromTemplate([
+        {label:"打开快捷面板",click:()=>choose("panel")},
+        {label:"打开工作台",click:()=>choose("overview")},
+        {label:"快速新建",click:()=>choose("capture")},
+        {label:"全局搜索",click:()=>choose("search")},
+        {label:"通知中心",click:()=>choose("notifications")},
+        {type:"separator"},
+        {label:"退出 Study Anchor",click:quit},
+      ]));
+      if(!mac)tray.on("click",()=>choose("panel"));
+      return tray;
+    }catch(error){tray.destroy();throw error;}
+  },
+  register:(key,open)=>globalShortcut.register(key,open),
+  unregister:key=>globalShortcut.unregister(key),
+  quit:()=>app.quit(),
+  revealAndSignal:()=>{
+    if(quitting)return;
+    if(!mainWindow||mainWindow.isDestroyed()){createWindow();return;}
+    if(mainWindow.isMinimized())mainWindow.restore();
+    mainWindow.show();mainWindow.focus();
+    if(isTrustedSender(mainWindow.webContents.getURL()))
+      mainWindow.webContents.send(IPC_CHANNELS.appTrayIntentAvailable);
+  },
+});
 const focusGuard=new FocusGuardController({
   registerEmergencyShortcut:handler=>
     globalShortcut.register("CommandOrControl+Shift+F12",handler),
@@ -298,6 +336,19 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.appGetVersion, (event) => {
     requireTrustedSender(event);
     return app.getVersion();
+  });
+  handle(IPC_CHANNELS.appTrayStatus,(event)=>{
+    requireTrustedSender(event);
+    return desktopTray.status();
+  });
+  handle(IPC_CHANNELS.appTraySetEnabled,(event,enabled:unknown)=>{
+    requireTrustedSender(event);
+    if(quitting)throw Error("Application is quitting");
+    return desktopTray.setEnabled(enabled);
+  });
+  handle(IPC_CHANNELS.appTrayTakeIntent,(event)=>{
+    requireTrustedSender(event);
+    return desktopTray.take();
   });
   handle(IPC_CHANNELS.appNotifications,(event)=>{
     requireTrustedSender(event);
@@ -1652,6 +1703,8 @@ app.whenReady().then(async () => {
 
 let waitingForPersonalSyncShutdown=false;
 app.on("before-quit", (event) => {
+  quitting=true;
+  desktopTray.close();
   // Always relinquish focus-window elevation even if sync shutdown waits.
   focusGuard.close();
   const activePersonalSync=personalSync;
@@ -1706,6 +1759,6 @@ app.on("before-quit", (event) => {
 });
 
 app.on("window-all-closed", () => {
-  // Configurable tray/background modes are a separate W5 system task.
+  // The opt-in tray does not change the operating system’s normal close behavior.
   if (process.platform !== "darwin") app.quit();
 });
