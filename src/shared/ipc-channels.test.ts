@@ -44,6 +44,9 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "calendar:fixed-create",
       "calendar:fixed-delete",
       "calendar:fixed-delete-series",
+      "calendar:fixed-deleted-list",
+      "calendar:fixed-deleted-restore",
+      "calendar:fixed-deleted-discard",
       "calendar:fixed-edit",
       "calendar:fixed-edit-series",
       "calendar:fixed-list",
@@ -185,10 +188,11 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
     ].sort());
   });
 
-  it("limits local calendar access to eleven explicitly reviewed methods",()=>{
+  it("limits local calendar access to fourteen explicitly reviewed methods",()=>{
     expect(Object.values(IPC_CHANNELS).filter(x=>x.startsWith("calendar:")).sort()).toEqual([
       "calendar:canvas-visibility","calendar:fixed-create","calendar:fixed-delete",
-      "calendar:fixed-delete-series","calendar:fixed-edit","calendar:fixed-edit-series",
+      "calendar:fixed-delete-series","calendar:fixed-deleted-list","calendar:fixed-deleted-restore",
+      "calendar:fixed-deleted-discard","calendar:fixed-edit","calendar:fixed-edit-series",
       "calendar:fixed-list","calendar:ics-cancel","calendar:ics-confirm",
       "calendar:ics-export","calendar:ics-preview",
     ].sort());

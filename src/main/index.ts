@@ -449,6 +449,18 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return fixedCalendar().deleteSeries(id);
   });
+  handle(IPC_CHANNELS.fixedCalendarDeletedList,event=>{
+    requireTrustedSender(event);
+    return fixedCalendar().listDeletedManualEvents();
+  });
+  handle(IPC_CHANNELS.fixedCalendarDeletedRestore,(event,id:unknown)=>{
+    requireTrustedSender(event);
+    return fixedCalendar().restoreDeletedManualEvents(id);
+  });
+  handle(IPC_CHANNELS.fixedCalendarDeletedDiscard,(event,id:unknown)=>{
+    requireTrustedSender(event);
+    return fixedCalendar().discardDeletedManualEvents(id);
+  });
   handle(IPC_CHANNELS.fixedCalendarPreviewICS,async event=>{
     requireTrustedSender(event);
     const owner=BrowserWindow.fromWebContents(event.sender);

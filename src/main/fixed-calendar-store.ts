@@ -15,7 +15,8 @@ import type { CalendarDisplayEvent } from "../shared/canvas-calendar-model";
 import {
   parseCreateFixedEvent,parseEditFixedEvent,parseEditFixedSeries,
   validateFixedSlot,validateFixedTitle,weeklyOccurrences,timesOverlap,
-  CALENDAR_DB_SCHEMA_VERSION,MAX_FIXED_TERM_WEEKS,type BusySlot,type FixedEvent,type FixedEventDraft,type ICSImportResult,
+  CALENDAR_DB_SCHEMA_VERSION,MAX_FIXED_TERM_WEEKS,MAX_FIXED_DELETE_BATCHES,
+  type BusySlot,type DeletedFixedEventBatch,type FixedEvent,type FixedEventDraft,type ICSImportResult,
 } from "../shared/fixed-calendar-model";
 
 interface EventRow {
@@ -147,6 +148,28 @@ export class FixedCalendarStore {
         this.db.exec(`
           ALTER TABLE fixed_events ADD COLUMN local_location TEXT;
           ALTER TABLE fixed_events ADD COLUMN local_notes TEXT;
+          PRAGMA user_version=6;
+        `);
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
+    }
+    if(version<=6){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        this.db.exec(`
+          CREATE TABLE fixed_delete_batches(
+            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+            id TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            deleted_at TEXT NOT NULL
+          );
+          CREATE TABLE fixed_deleted_events(
+            batch_id TEXT NOT NULL REFERENCES fixed_delete_batches(id) ON DELETE CASCADE,
+            id TEXT NOT NULL, series_id TEXT, title TEXT NOT NULL, day TEXT NOT NULL,
+            start_minute INTEGER NOT NULL, duration_minutes INTEGER NOT NULL,
+            created_at TEXT NOT NULL, local_location TEXT, local_notes TEXT,
+            PRIMARY KEY(batch_id,id)
+          );
           PRAGMA user_version=${CALENDAR_DB_SCHEMA_VERSION};
         `);
         this.db.exec("COMMIT");
@@ -789,11 +812,81 @@ export class FixedCalendarStore {
     }catch(e){this.db.exec("ROLLBACK");throw e;}
     return created;
   }
+  /** Snapshot only explicit manual deletes, in the same transaction as the delete. */
+  private archiveManualDelete(id:string,seriesId:string|null):void{
+    const selected=this.db.prepare("SELECT title FROM fixed_events WHERE id=? AND source='manual' AND source_uid IS NULL")
+      .get(id) as {title:string}|undefined;
+    if(!selected)return;
+    const batchId=randomUUID();
+    this.db.prepare("INSERT INTO fixed_delete_batches(id,title,deleted_at) VALUES(?,?,?)")
+      .run(batchId,selected.title,new Date().toISOString());
+    this.db.prepare(`
+      INSERT INTO fixed_deleted_events(batch_id,id,series_id,title,day,start_minute,duration_minutes,
+        created_at,local_location,local_notes)
+      SELECT ?,id,series_id,title,day,start_minute,duration_minutes,created_at,local_location,local_notes
+      FROM fixed_events WHERE source='manual' AND source_uid IS NULL AND ${seriesId?"series_id":"id"}=?
+    `).run(batchId,seriesId??id);
+    this.db.prepare(`
+      DELETE FROM fixed_delete_batches WHERE sequence IN (
+        SELECT sequence FROM fixed_delete_batches ORDER BY sequence DESC LIMIT -1 OFFSET ?
+      )
+    `).run(MAX_FIXED_DELETE_BATCHES);
+  }
+
+  listDeletedManualEvents():DeletedFixedEventBatch[]{
+    return this.db.prepare(`
+      SELECT b.id,b.title,b.deleted_at AS deletedAt,COUNT(e.id) AS count,
+        MIN(e.day) AS firstDay,MAX(e.day) AS lastDay
+      FROM fixed_delete_batches b JOIN fixed_deleted_events e ON e.batch_id=b.id
+      GROUP BY b.sequence ORDER BY b.sequence DESC
+    `).all() as unknown as DeletedFixedEventBatch[];
+  }
+
+  discardDeletedManualEvents(input:unknown):boolean{
+    return Number(this.db.prepare("DELETE FROM fixed_delete_batches WHERE id=?")
+      .run(requireUuid(input)).changes)===1;
+  }
+
+  /** Restore a local copy, never resurrecting a deleted sync identity or consent. */
+  restoreDeletedManualEvents(input:unknown):number{
+    const batchId=requireUuid(input);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const rows=this.db.prepare(`
+        SELECT * FROM fixed_deleted_events WHERE batch_id=? ORDER BY day,start_minute,id
+      `).all(batchId) as unknown as EventRow[];
+      if(!rows.length)throw Error("该记录已恢复、已移除或不在最近删除中");
+      this.guardCount(rows.length);
+      const slots=rows.map(row=>validateFixedSlot(row.day,row.start_minute,row.duration_minutes));
+      this.guardStudyConflicts(slots);
+      const duplicate=this.db.prepare(`
+        SELECT 1 FROM fixed_events WHERE id=? OR (source='manual' AND day=? AND start_minute=?
+          AND duration_minutes=? AND (title=? OR series_id=?)) LIMIT 1
+      `);
+      for(const row of rows){
+        if(duplicate.get(row.id,row.day,row.start_minute,row.duration_minutes,row.title,row.series_id))
+          throw Error("日历中已有匹配事项。此次未恢复任何记录");
+      }
+      const put=this.db.prepare(`
+        INSERT INTO fixed_events(id,source_uid,series_id,title,day,start_minute,duration_minutes,source,
+          created_at,local_location,local_notes) VALUES(?,NULL,?,?,?,?,?,'manual',?,?,?)
+      `);
+      for(const row of rows){
+        put.run(randomUUID(),row.series_id,validateFixedTitle(row.title),row.day,row.start_minute,
+          row.duration_minutes,row.created_at,row.local_location,row.local_notes);
+      }
+      this.discardDeletedManualEvents(batchId);
+      this.db.exec("COMMIT");
+      return rows.length;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+
   delete(input:unknown):boolean{
     if(typeof input!=="string"||!/^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(input))
       throw Error("Invalid calendar event identifier");
     this.db.exec("BEGIN IMMEDIATE");
     try{
+      this.archiveManualDelete(input,null);
       const enrollments=this.db.prepare(
         "SELECT owner_id,server_version FROM manual_calendar_sync_enrollment WHERE event_id=? ORDER BY owner_id"
       ).all(input) as {owner_id:string;server_version:number|null}[];
@@ -907,6 +1000,7 @@ export class FixedCalendarStore {
     if(!row?.series_id)throw Error("This event is not part of an editable series");
     this.db.exec("BEGIN IMMEDIATE");
     try{
+      this.archiveManualDelete(id,row.series_id);
       const enrolled=this.db.prepare(`
         SELECT e.owner_id,e.event_id,e.server_version FROM manual_calendar_sync_enrollment e
         JOIN fixed_events f ON f.id=e.event_id WHERE f.series_id=?

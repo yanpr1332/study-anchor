@@ -47,7 +47,7 @@ import type {
 } from "../shared/knowledge-graph-model";
 
 import type {CalendarDisplayEvent} from "../shared/canvas-calendar-model";
-import type { FixedEvent,CreateFixedEventInput,EditFixedEventInput,EditFixedSeriesInput,ICSPreview,ICSImportResult,ICSExportResult } from "../shared/fixed-calendar-model";
+import type { DeletedFixedEventBatch,FixedEvent,CreateFixedEventInput,EditFixedEventInput,EditFixedSeriesInput,ICSPreview,ICSImportResult,ICSExportResult } from "../shared/fixed-calendar-model";
 import type {
   PlanningSettings, PlanProposal, PlanBlock, AppliedPlanBatch, ApplyPlanRequest,
   ManualBlockInput, CommittedBlockEditInput,
@@ -309,6 +309,9 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarDeleteSeries,id) as Promise<number>,
     editSeries:(input:EditFixedSeriesInput)=>
       ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarEditSeries,input) as Promise<FixedEvent[]>,
+    listDeleted:()=>ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarDeletedList) as Promise<DeletedFixedEventBatch[]>,
+    restoreDeleted:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarDeletedRestore,id) as Promise<number>,
+    discardDeleted:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarDeletedDiscard,id) as Promise<boolean>,
     previewICS:()=>ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarPreviewICS) as Promise<ICSPreview|null>,
     confirmICS:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarConfirmICS,id) as Promise<ICSImportResult>,
     cancelICS:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarCancelICS,id) as Promise<{canceled:true}>,

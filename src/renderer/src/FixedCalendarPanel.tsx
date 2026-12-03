@@ -1,7 +1,8 @@
 import {useCallback,useEffect,useState,type FormEvent} from "react";
 import {
-  FIXED_LOCATION_LIMIT,FIXED_NOTES_LIMIT,FIXED_RECURRENCE_PATTERNS,MAX_FIXED_TERM_WEEKS,fixedRecurrenceDates,timesOverlap,
-  type BusySlot,type FixedEvent,type FixedRecurrencePattern,type ICSPreview,
+  FIXED_LOCATION_LIMIT,FIXED_NOTES_LIMIT,FIXED_RECURRENCE_PATTERNS,MAX_FIXED_TERM_WEEKS,MAX_FIXED_DELETE_BATCHES,
+  fixedRecurrenceDates,timesOverlap,type BusySlot,type DeletedFixedEventBatch,type FixedEvent,
+  type FixedRecurrencePattern,type ICSPreview,
 } from "../../shared/fixed-calendar-model";
 import type {CalendarDisplayEvent,CanvasCalendarFixedEvent} from "../../shared/canvas-calendar-model";
 import {dayOffset,minuteString,parseMinute} from "../../shared/planning-model";
@@ -40,6 +41,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
+  const [deleted,setDeleted]=useState<DeletedFixedEventBatch[]|null>(null);
   useEffect(()=>{setPreview(null);setEditing(null);setEditDay(day);setLocation("");setNotes("");resetRecurrence();},[day,resetRecurrence]);
   async function run(callback:()=>Promise<void>):Promise<void>{
     if(busy)return;
@@ -106,21 +108,43 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
     });
   }
   async function remove(item:FixedEvent):Promise<void>{
-    if(!window.confirm("删除「"+item.title+"」这一次事件？不会删除任务或修改其他周课程。"))return;
+    const recovery=item.source==="manual"?"可在本机「最近删除」恢复。":"ICS 事项不进入最近删除，需从原文件重新导入。";
+    if(!window.confirm("删除「"+item.title+"」这一次事件？不会删除任务或修改其他周课程。"+recovery))return;
     await run(async()=>{
-      await window.desktop.calendar.remove(item.id);
+      if(!await window.desktop.calendar.remove(item.id))throw Error("这条事项已不存在，请刷新日历");
+      if(editing===item.id)cancelEdit();
+      if(item.source==="manual")setDeleted(await window.desktop.calendar.listDeleted());
       await onChanged();
-      setNotice("已删除这一条固定事件。");
+      setNotice("已删除这一条固定事件。"+recovery);
     });
   }
   async function removeSeries(item:FixedEvent):Promise<void>{
     if(!item.seriesId)return;
     const count=events.filter(e=>e.seriesId===item.seriesId).length;
-    if(!window.confirm("确认删除同一系列的 "+count+" 个固定事件？这不会删除任务或学习计划。"))return;
+    const recovery=item.source==="manual"?"可在本机「最近删除」整组恢复。":"ICS 事项不进入最近删除，需从原文件重新导入。";
+    if(!window.confirm("确认删除同一系列的 "+count+" 个固定事件？这不会删除任务或学习计划。"+recovery))return;
     await run(async()=>{
       const removed=await window.desktop.calendar.removeSeries(item.id);
-      await onChanged();cancelEdit();
-      setNotice("已删除系列中的 "+removed+" 个事件。");
+      cancelEdit();
+      if(item.source==="manual")setDeleted(await window.desktop.calendar.listDeleted());
+      await onChanged();
+      setNotice("已删除系列中的 "+removed+" 个事件。"+recovery);
+    });
+  }
+  async function restoreDeleted(batch:DeletedFixedEventBatch):Promise<void>{
+    await run(async()=>{
+      const restored=await window.desktop.calendar.restoreDeleted(batch.id);
+      setDeleted(await window.desktop.calendar.listDeleted());
+      await onChanged();
+      setNotice("已恢复 "+restored+" 条本机事项。未重新开启同步。");
+    });
+  }
+  async function discardDeleted(batch:DeletedFixedEventBatch):Promise<void>{
+    if(!window.confirm("从最近删除中永久移除「"+batch.title+"」的 "+batch.count+" 条记录？此后不能从这里恢复。"))return;
+    await run(async()=>{
+      if(!await window.desktop.calendar.discardDeleted(batch.id))throw Error("该记录已不在最近删除中");
+      setDeleted(await window.desktop.calendar.listDeleted());
+      setNotice("已从最近删除中移除。");
     });
   }
   async function setCanvasVisible(item:CanvasCalendarFixedEvent):Promise<void>{
@@ -216,6 +240,26 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
     {error&&<div className="error-banner" role="alert">{error}
       <button onClick={()=>setError("")}>关闭</button></div>}
     {notice&&<div className="connector-notice" role="status">{notice}</div>}
+    <section aria-label="最近删除">
+      <button type="button" className="text-button" disabled={busy} aria-expanded={deleted!==null}
+        aria-controls="fixed-calendar-recently-deleted"
+        onClick={()=>{if(deleted!==null)setDeleted(null);
+          else void run(async()=>setDeleted(await window.desktop.calendar.listDeleted()));}}>
+        {deleted===null?"查看最近删除":"收起最近删除"}
+      </button>
+      <div id="fixed-calendar-recently-deleted" hidden={deleted===null}>
+        <p className="privacy-note">本机保留最近 {MAX_FIXED_DELETE_BATCHES} 次手动事项删除操作。恢复为本机事项，
+          不重新开启个人同步；若与已确认学习时间冲突，整批不会恢复。此处不包含 ICS 或 Canvas 事项。</p>
+        {deleted?.length?<ul className="planned-day-list">{deleted.map(batch=><li key={batch.id}>
+          <strong>{batch.title}</strong>
+          <small>{batch.firstDay}{batch.lastDay!==batch.firstDay?" 至 "+batch.lastDay:""} · {batch.count} 条
+            · 删除于 {new Date(batch.deletedAt).toLocaleDateString()}</small>
+          <button type="button" className="text-button" disabled={busy} onClick={()=>void restoreDeleted(batch)}>
+            {batch.count===1?"恢复本机事项":"整组恢复到本机"}</button>
+          <button type="button" className="text-button" disabled={busy} onClick={()=>void discardDeleted(batch)}>永久移除记录</button>
+        </li>)}</ul>:<p className="empty-state">没有可恢复的手动事项。</p>}
+      </div>
+    </section>
     <h3>{day} · 固定事项 ({current.length})</h3>
     <label className="course-switch"><input type="checkbox" checked={showHiddenCanvas}
       onChange={e=>setShowHiddenCanvas(e.target.checked)}/>显示隐藏的 Canvas 日历事项</label>
