@@ -11,7 +11,7 @@ import {
 import type {SharedCloudClient} from "./cloud/supabase-client";
 
 type FileCloud=Pick<SharedCloudClient,
-  "currentUserId"|"listPersonalFiles"|"readPersonalFile"|"applyPersonalFile"|"deletePersonalFile">;
+  "currentUserId"|"currentProjectUrl"|"listPersonalFiles"|"readPersonalFile"|"applyPersonalFile"|"deletePersonalFile">;
 type PendingRow={
   owner_id:string;file_id:string;filename:string;sha256:string;
   byte_length:number;base_version:number;
@@ -65,11 +65,12 @@ export class PersonalFileSyncService {
       }));
   }
   async overview():Promise<PersonalFilesOverview>{
-    const owner=this.owner();
+    const owner=this.owner(),projectUrl=this.cloud.currentProjectUrl();
     let remote:PersonalFilesOverview["remote"]=[],cloudAvailable=true;
     try{remote=await this.cloud.listPersonalFiles();}
     catch{cloudAvailable=false;} // Never use a cached remote list after access may have been revoked.
-    if(this.owner()!==owner)throw Error("File sync owner changed");
+    if(this.owner()!==owner||this.cloud.currentProjectUrl()!==projectUrl)
+      throw Error("File sync owner or project changed");
     return {pending:this.pending(),remote,cloudAvailable};
   }
   /** file path is supplied ONLY by Main after native OpenFileDialog; NEVER by IPC. */
@@ -78,7 +79,7 @@ export class PersonalFileSyncService {
     if(this.inFlight)throw Error("Another file transfer is in progress");
     this.inFlight=true;
     try{
-      const owner=this.owner();
+      const owner=this.owner(),projectUrl=this.cloud.currentProjectUrl();
       if(typeof sourcePath!=="string")throw Error("Invalid selected file");
       const filename=requirePersonalFileName(basename(sourcePath));
       const info=lstatSync(sourcePath);
@@ -90,7 +91,8 @@ export class PersonalFileSyncService {
       // final server quota/CAS checks remain mandatory at explicit upload.
       let remote:PersonalFilesOverview["remote"]|null=null;
       try{remote=await this.cloud.listPersonalFiles();}catch{/* local staging remains allowed */}
-      if(this.owner()!==owner)throw Error("Account changed while staging file");
+      if(this.owner()!==owner||this.cloud.currentProjectUrl()!==projectUrl)
+        throw Error("Account changed or project changed while staging file");
       let fileId:string,baseVersion:number;
       if(replace){
         fileId=requireUuid(replace.fileId);
@@ -126,18 +128,74 @@ export class PersonalFileSyncService {
     this.discard(owner,fileId);
     return {stopped:true};
   }
+  /**
+   * Recovers an existing local snapshot without selecting a new file or writing to
+   * the cloud. Rebasing requires the exact remote version reviewed by the user;
+   * it does not bypass the separate native confirmation and upload-time CAS.
+   */
+  async recoverLocal(rawId:unknown, mode:unknown, reviewedVersion:unknown):Promise<void>{
+    if(this.inFlight)throw Error("Another file transfer is in progress");
+    this.inFlight=true;
+    try{
+      const owner=this.owner(),fileId=requireUuid(rawId);
+      const item=this.pending().find(row=>row.fileId===fileId);
+      if(!item)throw Error("No staged local file");
+      const content=readFileSync(this.stagePath(owner,fileId));
+      if(content.byteLength!==item.byteLength||sha(content)!==item.sha256)
+        throw Error("Staged file checksum changed; recovery has been blocked");
+
+      if(mode==="copy"&&reviewedVersion===undefined){
+        if(item.baseVersion>0 && this.pending().filter(row=>row.baseVersion===0).length>=MAX_SYNC_FILE_COUNT)
+          throw Error("Too many independent local files awaiting upload");
+        // Allocate a new logical file, retaining the same local bytes and name.
+        // As with normal offline staging, the cloud will enforce quota at upload.
+        const freshId=randomUUID();
+        const freshPath=this.stagePath(owner,freshId);
+        writeFileSync(freshPath,content,{flag:"wx",mode:0o600});
+        try{
+          this.db.prepare("UPDATE file_pending SET file_id=?,base_version=0 "+
+            "WHERE owner_id=? AND file_id=?").run(freshId,owner,fileId);
+        }catch(error){rmSync(freshPath,{force:true});throw error;}
+        try{rmSync(this.stagePath(owner,fileId),{force:true});}
+        catch{/* The replacement row is already committed and points at the verified copy. */}
+        return;
+      }
+
+      if(mode!=="rebase"&&mode!=="finish")throw Error("Invalid staged file recovery action");
+      const version=requireFileVersion(reviewedVersion);
+      if(mode==="rebase"&&version<=item.baseVersion)
+        throw Error("Choose the newer cloud version before changing the local baseline");
+      const projectUrl=this.cloud.currentProjectUrl();
+      const remote=await this.cloud.listPersonalFiles();
+      if(this.owner()!==owner||this.cloud.currentProjectUrl()!==projectUrl)
+        throw Error("Account or cloud project changed while reviewing the file");
+      const current=remote.find(row=>row.fileId===fileId);
+      if(!current||current.version!==version)
+        throw Error("Remote file changed again; refresh and review before retrying");
+      if(mode==="finish"){
+        if(current.sha256!==item.sha256||current.filename!==item.filename||current.byteLength!==item.byteLength)
+          throw Error("Cloud file does not match local staging; local copy retained");
+        this.discard(owner,fileId);
+        return;
+      }
+      this.db.prepare("UPDATE file_pending SET base_version=? WHERE owner_id=? AND file_id=?")
+        .run(version,owner,fileId);
+    }finally{this.inFlight=false;}
+  }
   async upload(rawId:unknown):Promise<{status:"uploaded"|"conflict";version:number|null}>{
     if(this.inFlight)throw Error("Another file transfer is in progress");
     this.inFlight=true;
     try{
       const owner=this.owner(),fileId=requireUuid(rawId);
+      const projectUrl=this.cloud.currentProjectUrl();
       const staged=this.row(owner,fileId);
       if(!staged)throw Error("Staged file no longer exists");
       const content=readFileSync(this.stagePath(owner,fileId));
       if(content.byteLength!==staged.byte_length||sha(content)!==staged.sha256)
         throw Error("Staged file checksum changed; upload has been blocked");
       const remote=await this.cloud.listPersonalFiles();
-      if(this.owner()!==owner)throw Error("Account changed during upload");
+      if(this.owner()!==owner||this.cloud.currentProjectUrl()!==projectUrl)
+        throw Error("Account or project changed during upload");
       const existing=remote.find(row=>row.fileId===fileId);
       if(staged.base_version===0 && existing &&
         (existing.sha256!==staged.sha256||existing.filename!==staged.filename))
@@ -151,7 +209,8 @@ export class PersonalFileSyncService {
         filename:staged.filename,sha256:staged.sha256,
         byteLength:staged.byte_length,base64:content.toString("base64"),
       });
-      if(this.owner()!==owner)throw Error("Account changed during upload");
+      if(this.owner()!==owner||this.cloud.currentProjectUrl()!==projectUrl)
+        throw Error("Account or project changed during upload");
       if(result.status==="conflict")return {status:"conflict",version:result.version};
       this.discard(owner,fileId);
       return {status:"uploaded",version:result.version};
@@ -162,12 +221,16 @@ export class PersonalFileSyncService {
     this.inFlight=true;
     try{
       const owner=this.owner(),fileId=requireUuid(rawId),version=requireFileVersion(rawVersion);
+      const projectUrl=this.cloud.currentProjectUrl();
       const list=await this.cloud.listPersonalFiles();
+      if(this.owner()!==owner||this.cloud.currentProjectUrl()!==projectUrl)
+        throw Error("Account or project changed during download");
       const current=list.find(row=>row.fileId===fileId);
       if(!current||current.version!==version)
         throw Error("Remote file version changed; refresh before downloading");
       const payload=await this.cloud.readPersonalFile(fileId);
-      if(this.owner()!==owner)throw Error("Account changed during download");
+      if(this.owner()!==owner||this.cloud.currentProjectUrl()!==projectUrl)
+        throw Error("Account or project changed during download");
       if(payload.version!==current.version||payload.sha256!==current.sha256||
          payload.filename!==current.filename||payload.byteLength!==current.byteLength)
         throw Error("Remote file metadata changed during download");
@@ -191,10 +254,12 @@ export class PersonalFileSyncService {
     this.inFlight=true;
     try{
       const owner=this.owner(),fileId=requireUuid(rawId),version=requireFileVersion(rawVersion);
+      const projectUrl=this.cloud.currentProjectUrl();
       const result=await this.cloud.deletePersonalFile(fileId,version);
-      if(this.owner()!==owner)throw Error("Account changed during file deletion");
+      if(this.owner()!==owner||this.cloud.currentProjectUrl()!==projectUrl)
+        throw Error("Account or project changed during file deletion");
       if(result.status==="conflict")return {status:"conflict",version:result.version};
-      if(this.row(owner,fileId))this.discard(owner,fileId);
+      // Remote deletion never discards a local pending replacement.
       return {status:"deleted",version:result.version};
     }finally{this.inFlight=false;}
   }

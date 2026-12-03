@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {KnowledgeStore} from "./knowledge-store";
 import {KnowledgeOfflineModels} from "./knowledge-offline-models";
 import {readStaticWordVectors,staticWordVectorProvider} from "./knowledge-word-vectors";
-import type {LocalEmbeddingModel,LocalEmbeddingProvider} from "./knowledge-embeddings";
+import {NoOfflineVocabularyError,type LocalEmbeddingModel,type LocalEmbeddingProvider} from "./knowledge-embeddings";
 
 const modelText=`6 3
 mitochondria 1 0 0
@@ -64,6 +64,8 @@ describe("ALPHA-KB-005B opt-in offline model workflow",()=>{
     await finish(manager);
     expect(manager.status()).toMatchObject({installed:true,indexed:2,total:2,
       running:false,error:null});
+    expect(await manager.searchReport("zzyxx","auto")).toMatchObject({
+      mode:"lexical",fallback:"query-unencodable"});
     const hits=await manager.search("energy");
     expect(hits[0]).toMatchObject({documentId:english.id,matchType:"exact"});
     expect(hits.some(h=>h.documentId===chinese.id&&h.matchType==="semantic"))
@@ -77,6 +79,43 @@ describe("ALPHA-KB-005B opt-in offline model workflow",()=>{
     expect(revived.status()).toMatchObject({installed:true,indexed:2});
     expect((await revived.search("energy")).some(h=>h.documentId===chinese.id&&
       h.matchType==="semantic")).toBe(true);
+  });
+
+  it("reports the local search route, skips inference when unneeded, and keeps fallback results",async()=>{
+    const dir=mkdtempSync(join(tmpdir(),"study-anchor-search-report-"));dirs.push(dir);
+    const store=new KnowledgeStore(join(dir,"knowledge.sqlite"));dbs.push(store);
+    store.importText({sourcePath:"/science.md",title:"Science",format:"markdown",
+      text:"Mitochondria produce ATP energy."});
+    const source=join(dir,"example.vec");
+    writeFileSync(source,modelText);
+    const embed=vi.fn<LocalEmbeddingProvider["embed"]>(async()=>[[1,0,0]]);
+    const manager=new KnowledgeOfflineModels(dir,store,async(_path,model)=>({model,embed,close(){}}));
+    services.push(manager);
+    const lexical=store.search("energy");
+    expect(await manager.searchReport("energy","auto")).toEqual({
+      hits:lexical,mode:"lexical",fallback:"model-unavailable"});
+    await manager.importFile(source);
+    embed.mockClear(); // The model import may verify the provider.
+    expect(await manager.searchReport("energy","auto")).toEqual({
+      hits:lexical,mode:"lexical",fallback:"no-index"});
+    expect(embed).not.toHaveBeenCalled();
+
+    manager.startIndex();
+    await finish(manager);
+    embed.mockClear();
+    expect(await manager.searchReport("energy","lexical")).toEqual({
+      hits:lexical,mode:"lexical",fallback:"requested"});
+    expect(embed).not.toHaveBeenCalled();
+    expect(await manager.searchReport("energy","auto")).toMatchObject({mode:"hybrid",hits:lexical});
+    expect(embed).toHaveBeenCalledWith(["energy"],"query");
+
+    embed.mockRejectedValueOnce(new NoOfflineVocabularyError());
+    expect(await manager.searchReport("energy","auto")).toEqual({
+      hits:lexical,mode:"lexical",fallback:"query-unencodable"});
+    embed.mockRejectedValueOnce(new Error("Private runtime diagnostic"));
+    expect(await manager.searchReport("energy","auto")).toEqual({
+      hits:lexical,mode:"lexical",fallback:"inference-failed"});
+    await expect(manager.searchReport(" ","auto")).rejects.toThrow();
   });
 
   it("only deletes the managed model copy and derived index, preserving original user file",async()=>{

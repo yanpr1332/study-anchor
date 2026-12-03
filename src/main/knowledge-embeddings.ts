@@ -24,6 +24,9 @@ export interface LocalEmbeddingProvider {
   embedPassages?(texts:readonly string[]):
     Promise<readonly (readonly number[]|null)[]>;
 }
+export class NoOfflineVocabularyError extends Error {
+  constructor(){super("No known words in this offline embedding passage");}
+}
 export const MAX_LOCAL_EMBEDDINGS=6000;
 export const MAX_EMBED_BATCH=16;
 export const MAX_SEMANTIC_CANDIDATES=6000;

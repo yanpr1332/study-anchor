@@ -59,6 +59,13 @@ export interface KnowledgeSearchHit {
   pageNumber: number | null;
   matchType?: "exact" | "fuzzy" | "semantic";
 }
+/** Report the search that actually ran, independently of installed model status. */
+export type KnowledgeSearchMode = "auto" | "lexical";
+export type KnowledgeSearchReport = { hits: KnowledgeSearchHit[] } & (
+  | { mode: "hybrid"; fallback?: never }
+  | { mode: "lexical"; fallback: "requested" | "model-unavailable" | "no-index" |
+      "query-unencodable" | "inference-failed" | "model-changed" }
+);
 /** Read-only status from the exact Python executable Main will use for ONNX.
  * Checks dependencies/CPU provider, NOT model accuracy or installed weights. */
 export interface KnowledgeNeuralRuntimeStatus {

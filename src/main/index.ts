@@ -475,6 +475,22 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.aiProjectContextConfirm,(event,id:unknown)=>{
     requireTrustedSender(event);return projectContext().confirm(id);
   });
+  handle(IPC_CHANNELS.aiProjectContextCreateTask,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner)throw Error("Task confirmation requires the active Study Anchor window");
+    return projectContext().createTask(input,async draft=>{
+      const priority={low:"低",normal:"普通",high:"高"}[draft.priority];
+      const result=await dialog.showMessageBox(owner,{
+        type:"question",title:"创建本机个人任务",message:"创建以下个人任务？",
+        detail:`标题：${draft.title}\n截止日期：${draft.dueDate??"无"}\n优先级：${priority}\n\n只在本机新建任务，不会同步或发送给 AI。`,
+        buttons:["取消","创建任务"],cancelId:0,defaultId:0,noLink:true,
+      });
+      if(owner.isDestroyed()||event.sender.isDestroyed())return false;
+      requireTrustedSender(event);
+      return result.response===1;
+    });
+  });
   handle(IPC_CHANNELS.aiProjectContextCancel,event=>{
     requireTrustedSender(event);projectContext().cancel();
     assistant().cancelScope("project-context");return {cancelled:true as const};
@@ -769,9 +785,10 @@ function registerIpcHandlers(): void {
     return {path:target.filePath,exported:data.items.length,
       total:data.total,truncated:data.total>data.items.length};
   });
-  handle(IPC_CHANNELS.knowledgeSearch, (event,query:unknown) => {
+  handle(IPC_CHANNELS.knowledgeSearch, (event,query:unknown,mode:unknown="auto") => {
     requireTrustedSender(event);
-    return localModels().search(query);
+    if(mode!=="auto"&&mode!=="lexical")throw Error("Invalid knowledge search mode");
+    return localModels().searchReport(query,mode);
   });
   handle(IPC_CHANNELS.knowledgeCards, event => {
     requireTrustedSender(event);
@@ -1213,6 +1230,7 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.cloudFileStage, async(event,replaceInput:unknown)=>{
     requireTrustedSender(event);
+    const ownerId=sharedCloud.currentUserId(),projectUrl=sharedCloud.currentProjectUrl();
     let replacement:{fileId:string;version:number}|undefined;
     if(replaceInput!==null){
       if(!replaceInput||typeof replaceInput!=="object"||Array.isArray(replaceInput))
@@ -1232,11 +1250,18 @@ function registerIpcHandlers(): void {
       ]}],
     });
     if(result.canceled||result.filePaths.length!==1)return null;
+    if(sharedCloud.currentUserId()!==ownerId||sharedCloud.currentProjectUrl()!==projectUrl)
+      throw Error("Cloud account or project changed; choose the file again");
     return personalFileService().stagePickedFile(result.filePaths[0],replacement);
+  });
+  handle(IPC_CHANNELS.cloudFileRecoverLocal,(event,id:unknown,mode:unknown,reviewedVersion:unknown)=>{
+    requireTrustedSender(event);
+    return personalFileService().recoverLocal(id,mode,reviewedVersion);
   });
   handle(IPC_CHANNELS.cloudFileUpload,async(event,id:unknown)=>{
     requireTrustedSender(event);
     const fileId=typeof id==="string"?id:"";
+    const ownerId=sharedCloud.currentUserId(),projectUrl=sharedCloud.currentProjectUrl();
     const item=personalFileService().pending().find(row=>row.fileId===fileId);
     if(!item)throw Error("No staged personal file for the current account");
     // A forged Renderer IPC cannot bypass this native OS confirmation.
@@ -1245,11 +1270,19 @@ function registerIpcHandlers(): void {
       defaultId:1,cancelId:1,noLink:true,
       title:"确认上传个人文件",
       message:"是否上传「"+item.filename+"」？",
-      detail:"文件大小："+item.byteLength+" 字节。将发送完整原文到当前 Supabase 项目。"+
+      detail:"文件大小："+item.byteLength+" 字节。"+
+        (item.baseVersion ? "将尝试替换云端 v"+item.baseVersion+"。" : "将作为新的个人云端文件上传。")+
+        "将发送完整原文到当前 Supabase 项目。"+
         "此 Beta 不提供端到端加密，项目管理员可能访问内容。"+
         "只有明确确认才会进行网络写入。",
     });
     if(answer.response!==0)return {status:"cancelled" as const,version:null};
+    if(sharedCloud.currentUserId()!==ownerId||sharedCloud.currentProjectUrl()!==projectUrl)
+      throw Error("Cloud account or project changed; review the upload again");
+    const current=personalFileService().pending().find(row=>row.fileId===fileId);
+    if(!current||current.baseVersion!==item.baseVersion||current.sha256!==item.sha256||
+      current.filename!==item.filename||current.byteLength!==item.byteLength)
+      throw Error("Staged file changed; review the upload again");
     return personalFileService().upload(fileId);
   });
   handle(IPC_CHANNELS.cloudFileStopLocal,(event,id:unknown)=>{
@@ -1262,6 +1295,7 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.cloudFileDelete,async(event,id:unknown,version:unknown)=>{
     requireTrustedSender(event);
+    const ownerId=sharedCloud.currentUserId(),projectUrl=sharedCloud.currentProjectUrl();
     const fileId=typeof id==="string"?id:"";
     const item=(await personalFileService().overview()).remote
       .find(row=>row.fileId===fileId&&row.version===version);
@@ -1272,9 +1306,11 @@ function registerIpcHandlers(): void {
       title:"确认删除当前云端文件内容",
       message:"从 Supabase 删除「"+item.filename+"」v"+item.version+" 的原文？",
       detail:"这会按版本核对并清空当前云端记录的文件内容。"+
-        "其他电脑已经下载的副本和云服务历史备份不会自动清除。",
+        "本机暂存、其他电脑已下载的副本和云服务历史备份不会自动清除。",
     });
     if(answer.response!==0)return {status:"cancelled" as const,version:null};
+    if(sharedCloud.currentUserId()!==ownerId||sharedCloud.currentProjectUrl()!==projectUrl)
+      throw Error("Cloud account or project changed; review the deletion again");
     return personalFileService().deleteRemote(fileId,version);
   });
   handle(IPC_CHANNELS.cloudPersonalSyncNow, async (event) => {
@@ -1490,6 +1526,7 @@ app.whenReady().then(async () => {
       );
       aiContext=new AIProjectContextCoordinator(aiService,aiProjectStore,contextSources,()=>new Date(),{
         readMailBody:record=>campusMail().readApprovedBody(record),
+        createLocalTask:draft=>localStore().createTask(draft),
         knowledge:knowledge(),
         search:(query,documentIds)=>localModels().search(query,documentIds),
       });

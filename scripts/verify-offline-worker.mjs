@@ -40,7 +40,13 @@ try{
   assert.ok(sample.values[0][0]>0.8);
   assert.ok(sample.values[1][0]>0.8);
   const invalid=await request({type:"embed",kind:"query",texts:["unknownunknown"]});
-  assert.equal(invalid.ok,false,"Unknown words must not receive fabricated vectors");
+  assert.equal(invalid.ok,false,"Unknown queries must not receive fabricated vectors");
+  assert.equal(invalid.error,"LOCAL_EMBEDDING_NO_VOCABULARY",
+    "The built Worker must report a sanitized reason for a baseline search fallback");
+  assert.equal(invalid.values,undefined);
+  const skipped=await request({type:"embed",kind:"passage",texts:["unknownunknown"]});
+  assert.equal(skipped.ok,true);
+  assert.deepEqual(skipped.values,[null],"Unknown passages remain explicit indexing skips");
   process.stdout.write("Bundled offline Worker smoke passed\n");
 }finally{
   await worker.terminate();

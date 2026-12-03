@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
 import {readFileSync,lstatSync} from "node:fs";
-import type {LocalEmbeddingModel,LocalEmbeddingProvider} from "./knowledge-embeddings";
+import {NoOfflineVocabularyError,type LocalEmbeddingModel,type LocalEmbeddingProvider} from "./knowledge-embeddings";
 
 export const MAX_LOCAL_VECTOR_FILE=32*1024*1024;
 export const MAX_LOCAL_VOCAB=15000;
@@ -91,7 +91,7 @@ export function staticWordVector(text:string,model:StaticWordVectors):number[]{
       if(!matched)i++;
     }
   }
-  if(!tokens)throw Error("No known words in this offline embedding passage");
+  if(!tokens)throw new NoOfflineVocabularyError();
   return Array.from(total,v=>v/tokens);
 }
 /** Useful for isolated tests and offline benchmarking; production inference
@@ -111,7 +111,7 @@ export function staticWordVectorProvider(data:StaticWordVectors):LocalEmbeddingP
       return texts.map(text=>{
         try{return staticWordVector(text,data);}
         catch(error){
-          if(error instanceof Error&&error.message==="No known words in this offline embedding passage")
+          if(error instanceof NoOfflineVocabularyError)
             return null;
           throw error;
         }

@@ -35,7 +35,7 @@ import type {
 
 import type {
   KnowledgeNeuralRuntimeStatus,
-  KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchHit,
+  KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchMode, KnowledgeSearchReport,
   KnowledgeBatchImportResult, KnowledgeSourceAuditEntry,
   KnowledgeSourceRefreshRequest, KnowledgeSourceRefreshResult,
   KnowledgeReviewCard, ReviewCardInput, ReviewCardEditInput, ReviewCardRebindInput,
@@ -65,7 +65,7 @@ import type {
   AIProjectActionGrant,AIProjectActionGrantInput,AIProjectAuditEvent,
 } from "../shared/ai-project-model";
 
-import type {ContextPrepareInput,ContextAccepted,ContextSource} from "../shared/ai-project-context-model";
+import type {ContextPrepareInput,ContextAccepted,ContextSource,ContextTaskCreateInput} from "../shared/ai-project-context-model";
 
 const desktopApi = Object.freeze({
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.appPing) as Promise<{ ok: true }>,
@@ -166,6 +166,8 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.cloudFileOverview) as Promise<PersonalFilesOverview>,
     stageFile:(replace:{fileId:string;version:number}|null=null) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudFileStage,replace) as Promise<StagedPersonalFile|null>,
+    recoverLocalFile:(fileId:string,mode:"copy"|"rebase"|"finish",reviewedVersion?:number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudFileRecoverLocal,fileId,mode,reviewedVersion) as Promise<void>,
     uploadFile:(fileId:string) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudFileUpload,fileId) as Promise<{status:"uploaded"|"conflict"|"cancelled";version:number|null}>,
     stopLocalFile:(fileId:string) =>
@@ -248,6 +250,7 @@ const desktopApi = Object.freeze({
       catalog:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextCatalog) as Promise<ContextSource[]>,
       prepare:(input:ContextPrepareInput)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextPrepare,input) as Promise<AIPreview>,
       confirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextConfirm,id) as Promise<ContextAccepted>,
+      createTask:(input:ContextTaskCreateInput)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextCreateTask,input) as Promise<LocalTask|null>,
       cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextCancel) as Promise<{cancelled:true}>,
     }),
     projects:Object.freeze({
@@ -332,7 +335,8 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeRefreshSources,consent,items) as
         Promise<KnowledgeSourceRefreshResult>,
     delete: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeDelete,id) as Promise<boolean>,
-    search: (query: string) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeSearch,query) as Promise<KnowledgeSearchHit[]>,
+    search: (query:string, mode:KnowledgeSearchMode="auto") =>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeSearch,query,mode) as Promise<KnowledgeSearchReport>,
     checkNeuralRuntime:()=>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeNeuralRuntimeCheck) as Promise<KnowledgeNeuralRuntimeStatus>,
     embeddingStatus: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeEmbeddingStatus) as Promise<KnowledgeEmbeddingStatus>,

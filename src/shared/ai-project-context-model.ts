@@ -1,24 +1,35 @@
+import {parseAIApprovalId} from "./ai-model";
+import {parseAIProjectKnowledgeResponse} from "./ai-project-knowledge-model";
+import {parseCreateTask,type CreateTaskInput,type TaskPriority} from "./local-model";
 import type {AIProjectSourceType} from "./ai-project-model";
 export type ContextSourceType=AIProjectSourceType;
 export interface ContextSourceKey{sourceType:ContextSourceType;sourceId:string;}
 export interface ContextSource extends ContextSourceKey{
   title:string;date:string|null;priority:"low"|"normal"|"high"|null;
 }
-export interface ContextPrepareInput{projectId:string;sources:ContextSourceKey[];question:string;}
+export interface ContextPrepareInput{projectId:string;sources:ContextSourceKey[];question:string;includeTaskCandidates?:boolean;}
 export interface ContextCitation extends ContextSource{
   evidenceId:string;excerpt?:string;pageNumber?:number|null;documentRevision?:number;ordinal?:number;
 }
+export interface ContextTaskCandidate{candidateId:string;title:string;citationIds:string[];}
+export interface ContextTaskCreateInput{
+  projectId:string;candidateId:string;title:string;dueDate:string|null;priority:TaskPriority;
+}
 export interface ContextAccepted{
   status:"answered"|"insufficient_evidence";answer:string;citations:ContextCitation[];
+  taskCandidates:ContextTaskCandidate[];
   providerModel:string;usage:{inputTokens:number|null;outputTokens:number|null};
 }
+const UNSAFE_TITLE=/[\x00-\x1f\x7f\u2028-\u202e\u2066-\u2069]/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SOURCE_TYPES:readonly ContextSourceType[]=["task","canvas-assignment","mail-header","mail-body","knowledge-document"];
 export function contextKey(source:ContextSourceKey):string{return source.sourceType+":"+source.sourceId;}
 export function parseContextPrepare(input:unknown):ContextPrepareInput{
   if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid project context request");
   const x=input as Record<string,unknown>;
-  if(Object.keys(x).sort().join(",")!=="projectId,question,sources"||
+  const keys=Object.keys(x).sort().join(",");
+  if((keys!=="projectId,question,sources"&&keys!=="includeTaskCandidates,projectId,question,sources")||
+    (Object.hasOwn(x,"includeTaskCandidates")&&typeof x.includeTaskCandidates!=="boolean")||
     typeof x.projectId!=="string"||!UUID.test(x.projectId)||
     typeof x.question!=="string"||!x.question.trim()||x.question.length>1500||
     /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(x.question)||
@@ -40,5 +51,55 @@ export function parseContextPrepare(input:unknown):ContextPrepareInput{
   const mailHeaderIds=new Set(sources.filter(x=>x.sourceType==="mail-header").map(x=>x.sourceId));
   if(sources.some(x=>x.sourceType==="mail-body"&&mailHeaderIds.has(x.sourceId)))
     throw Error("Choose either a mail header or its body, not both");
-  return {projectId:x.projectId.toLowerCase(),question:x.question.trim(),sources};
+  return {projectId:x.projectId.toLowerCase(),question:x.question.trim(),sources,includeTaskCandidates:x.includeTaskCandidates===true};
+}
+
+export function parseContextTaskCreate(input:unknown):
+  {projectId:string;candidateId:string;draft:Required<CreateTaskInput>}{
+  if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid project task confirmation");
+  const x=input as Record<string,unknown>;
+  if(Object.keys(x).sort().join(",")!=="candidateId,dueDate,priority,projectId,title"||
+    typeof x.projectId!=="string"||!UUID.test(x.projectId)||
+    typeof x.title!=="string"||UNSAFE_TITLE.test(x.title)||
+    (x.dueDate!==null&&typeof x.dueDate!=="string")||
+    (x.priority!=="low"&&x.priority!=="normal"&&x.priority!=="high"))
+    throw Error("Invalid project task confirmation or task fields");
+  return {projectId:x.projectId.toLowerCase(),candidateId:parseAIApprovalId(x.candidateId),
+    draft:parseCreateTask({title:x.title,dueDate:x.dueDate,priority:x.priority})};
+}
+
+export function parseContextResponse(raw:unknown,evidenceIds:readonly string[],includeTaskCandidates:boolean):
+  ReturnType<typeof parseAIProjectKnowledgeResponse>&{taskCandidates:Omit<ContextTaskCandidate,"candidateId">[]}{
+  if(!includeTaskCandidates)
+    return {...parseAIProjectKnowledgeResponse(raw,evidenceIds),taskCandidates:[]};
+  if(typeof raw!=="string"||raw.length>9000)throw Error("Invalid project context result");
+  const x=JSON.parse(raw) as unknown;
+  if(!x||typeof x!=="object"||Array.isArray(x))throw Error("Invalid project context result");
+  const response=x as Record<string,unknown>;
+  if(Object.keys(response).sort().join(",")!=="answer,citations,status,taskCandidates")
+    throw Error("Expected project context with structured task candidates");
+  const parsed=parseAIProjectKnowledgeResponse(JSON.stringify({
+    status:response.status,answer:response.answer,citations:response.citations,
+  }),evidenceIds);
+  if(!Array.isArray(response.taskCandidates)||response.taskCandidates.length>3||
+    (parsed.status!=="answered"&&response.taskCandidates.length))
+    throw Error("Invalid task candidate list");
+  const seen=new Set<string>();
+  const taskCandidates=response.taskCandidates.map((item:unknown)=>{
+    if(!item||typeof item!=="object"||Array.isArray(item))throw Error("Invalid task candidate");
+    const row=item as Record<string,unknown>;
+    if(Object.keys(row).sort().join(",")!=="citations,title"||
+      typeof row.title!=="string"||row.title.length>100||UNSAFE_TITLE.test(row.title)||
+      !Array.isArray(row.citations)||row.citations.length<1||row.citations.length>3)
+      throw Error("Invalid task candidate fields");
+    const citations=row.citations as unknown[];
+    const valid=citations.every((id):id is string=>typeof id==="string"&&parsed.citationIds.includes(id));
+    if(!valid||new Set(citations).size!==citations.length)throw Error("Invalid task candidate citation");
+    const title=parseCreateTask({title:row.title}).title;
+    const key=title.normalize("NFKC").toLowerCase().replace(/\s+/g," ");
+    if(seen.has(key))throw Error("Duplicate task candidate");
+    seen.add(key);
+    return {title,citationIds:citations as string[]};
+  });
+  return {...parsed,taskCandidates};
 }
