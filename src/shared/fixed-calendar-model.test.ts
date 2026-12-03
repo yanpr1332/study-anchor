@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {fixedRecurrenceDates,parseCreateFixedEvent,weeklyOccurrences} from "./fixed-calendar-model";
+import {fixedRecurrenceDates,parseCreateFixedEvent,parseEditFixedEvent,weeklyOccurrences} from "./fixed-calendar-model";
 
 const base={title:"课",day:"2026-12-23",startMinute:540,durationMinutes:60,weeks:6};
 const recurrence={firstWeek:4,pattern:"odd",skipDates:["2027-01-13"]} as const;
@@ -37,4 +37,20 @@ describe("fixed term recurrence",()=>{
     expect(()=>parseCreateFixedEvent({...base,weeks:1,recurrence:{...recurrence,skipDates:[]}}))
       .toThrow("no occurrences");
   });
+});
+
+it("trims local metadata, normalizes newlines, and rejects excess length or controls",()=>{
+  const details={location:"  Library  ",notes:"Reading\r\nnotes"};
+  expect(parseCreateFixedEvent({...base,recurrence,details}).details).toEqual({location:"Library",notes:"Reading\nnotes"});
+  const input={id:"f716a20e-0425-4aad-954d-c12a5d2c8c55",title:base.title,day:base.day,
+    startMinute:base.startMinute,durationMinutes:base.durationMinutes};
+  expect(parseEditFixedEvent({...input,details:{location:"",notes:""}}).details).toEqual({location:"",notes:""});
+  for(const bad of [
+    {location:"x".repeat(161),notes:""}, {location:"A\nB",notes:""},
+    {location:"A",notes:"x".repeat(2001)}, {location:"",notes:"A\u0000B"},
+    {location:"Only location"}, {location:"",notes:"",send:true}, null,
+  ]){
+    expect(()=>parseCreateFixedEvent({...base,details:bad})).toThrow();
+    expect(()=>parseEditFixedEvent({...input,details:bad})).toThrow();
+  }
 });

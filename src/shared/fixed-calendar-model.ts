@@ -1,5 +1,9 @@
 import { dayOffset,validCivilDay } from "./planning-model";
 
+export const CALENDAR_DB_SCHEMA_VERSION=6;
+export const FIXED_LOCATION_LIMIT=160;
+export const FIXED_NOTES_LIMIT=2000;
+export interface FixedEventDetails {location:string;notes:string}
 export interface FixedEvent {
   id:string;
   sourceUid:string|null;
@@ -10,6 +14,7 @@ export interface FixedEvent {
   durationMinutes:number;
   source:"manual"|"ics";
   createdAt:string;
+  details?:FixedEventDetails;
 }
 export type FixedEventDraft=Pick<FixedEvent,"title"|"day"|"startMinute"|"durationMinutes"> & {sourceUid:string|null;seriesKey?:string|null};
 export const MAX_FIXED_TERM_WEEKS=27;
@@ -27,12 +32,13 @@ export interface CreateFixedEventInput {
   durationMinutes:number;
   weeks:number;
   recurrence?:FixedRecurrence;
+  details?:FixedEventDetails;
 }
-export interface EditFixedEventInput {id:string;title:string;day:string;startMinute:number;durationMinutes:number;}
+export interface EditFixedEventInput {id:string;title:string;day:string;startMinute:number;durationMinutes:number;details?:FixedEventDetails;}
 /** Series updates operate only on manually created recurring courses. */
 export type EditFixedSeriesInput =
-  | (EditFixedEventInput & {scope:"future"|"all"})
-  | (EditFixedEventInput & {scope:"range";rangeStartId:string;rangeEndId:string});
+  | (Omit<EditFixedEventInput,"details"> & {scope:"future"|"all"})
+  | (Omit<EditFixedEventInput,"details"> & {scope:"range";rangeStartId:string;rangeEndId:string});
 export interface BusySlot {day:string;startMinute:number;durationMinutes:number}
 export interface ICSPreview {
   approvalId:string;
@@ -69,16 +75,28 @@ export function fixedRecurrenceDates(day:string,weeks:number,firstWeek=1,
   if(slots.some(slot=>!validCivilDay(slot.day)))throw Error("Invalid fixed event date range");
   return slots.filter(slot=>pattern==="weekly"||slot.week%2===(pattern==="odd"?1:0));
 }
+function parseFixedDetails(raw:unknown):FixedEventDetails{
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid calendar details");
+  const input=raw as Record<string,unknown>;
+  if(Object.keys(input).sort().join(",")!=="location,notes"||
+    typeof input.location!=="string"||typeof input.notes!=="string"||
+    input.location.length>FIXED_LOCATION_LIMIT||input.notes.length>FIXED_NOTES_LIMIT||
+    /[\x00-\x1f\x7f]/u.test(input.location)||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(input.notes))
+    throw Error("Invalid calendar location or notes");
+  return {location:input.location.trim(),notes:input.notes.replace(/\r\n?/g,"\n").trim()};
+}
+
 export function parseCreateFixedEvent(input:unknown):CreateFixedEventInput{
   if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid fixed event");
   const x=input as Record<string,unknown>;
-  const fields=Object.keys(x).sort().join(",");
+  const fields=Object.keys(x).filter(key=>key!=="details").sort().join(",");
   const legacy=fields==="day,durationMinutes,startMinute,title,weeks";
   const rules=fields==="day,durationMinutes,recurrence,startMinute,title,weeks";
   if((!legacy&&!rules)||typeof x.weeks!=="number"||!Number.isSafeInteger(x.weeks)||
     x.weeks<1||x.weeks>(legacy?16:MAX_FIXED_TERM_WEEKS))throw Error("Invalid fixed event repetition");
   const slot=validateFixedSlot(x.day,x.startMinute,x.durationMinutes);
-  const parsed={title:validateFixedTitle(x.title),...slot,weeks:x.weeks};
+  const parsed={title:validateFixedTitle(x.title),...slot,weeks:x.weeks,
+    ...(Object.hasOwn(x,"details")?{details:parseFixedDetails(x.details)}:{})};
   if(legacy)return parsed;
   if(!x.recurrence||typeof x.recurrence!=="object"||Array.isArray(x.recurrence))
     throw Error("Invalid fixed event recurrence");
@@ -111,11 +129,12 @@ export function parseEditFixedEvent(value:unknown):EditFixedEventInput{
   if(!value||typeof value!=="object"||Array.isArray(value))
     throw Error("Invalid calendar event edit");
   const x=value as Record<string,unknown>;
-  if(Object.keys(x).sort().join(",")!=="day,durationMinutes,id,startMinute,title"||
+  if(Object.keys(x).filter(key=>key!=="details").sort().join(",")!=="day,durationMinutes,id,startMinute,title"||
     typeof x.id!=="string"||!/^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(x.id))
     throw Error("Invalid calendar event edit");
   return {id:x.id,title:validateFixedTitle(x.title),
-    ...validateFixedSlot(x.day,x.startMinute,x.durationMinutes)};
+    ...validateFixedSlot(x.day,x.startMinute,x.durationMinutes),
+    ...(Object.hasOwn(x,"details")?{details:parseFixedDetails(x.details)}:{})};
 }
 export function parseEditFixedSeries(value:unknown):EditFixedSeriesInput {
   if(!value||typeof value!=="object"||Array.isArray(value))

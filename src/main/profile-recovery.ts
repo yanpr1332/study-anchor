@@ -7,6 +7,7 @@ import {
 import {copyFile,readFile} from "node:fs/promises";
 import {basename,dirname,isAbsolute,join,relative,resolve,sep} from "node:path";
 import {DatabaseSync} from "node:sqlite";
+import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
 import type {RecoveryDatabase,RecoveryResult} from "../shared/recovery-model";
 
 /** Only these five SQLite files are in existing user-initiated snapshots.
@@ -16,7 +17,7 @@ export const RESTORABLE_DATABASES={
   mail:{source:"mail.sqlite",destination:"study-anchor-mail.sqlite",maxVersion:0},
   knowledge:{source:"knowledge.sqlite",destination:"study-anchor-knowledge.sqlite",maxVersion:6},
   planning:{source:"planning.sqlite",destination:"study-anchor-planning.sqlite",maxVersion:2},
-  calendar:{source:"calendar.sqlite",destination:"study-anchor-calendar.sqlite",maxVersion:5},
+  calendar:{source:"calendar.sqlite",destination:"study-anchor-calendar.sqlite",maxVersion:CALENDAR_DB_SCHEMA_VERSION},
 } as const;
 type Kind=keyof typeof RESTORABLE_DATABASES;
 const kinds=Object.keys(RESTORABLE_DATABASES) as Kind[];

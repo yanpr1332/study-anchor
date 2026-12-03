@@ -1,3 +1,4 @@
+import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, globalShortcut, Menu, Tray, nativeImage, type IpcMainInvokeEvent } from "electron";
 import { join,basename,extname } from "node:path";
 import { configureUserDataOverride } from "./user-data-override";
@@ -1581,7 +1582,7 @@ app.whenReady().then(async () => {
     // Back up older local schemas BEFORE the constructor runs migrations.
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-tasks.sqlite",11);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-knowledge.sqlite",6);
-    await backupBeforeMigration(app.getPath("userData"),"study-anchor-calendar.sqlite",5);
+    await backupBeforeMigration(app.getPath("userData"),"study-anchor-calendar.sqlite",CALENDAR_DB_SCHEMA_VERSION);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-planning.sqlite",2);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-ai-projects.sqlite",5);
     store = new LocalStore(join(app.getPath("userData"), "study-anchor-tasks.sqlite"));

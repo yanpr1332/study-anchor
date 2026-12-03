@@ -5,7 +5,7 @@ import type {KnowledgeDocument} from "./knowledge-model";
 export type QuickCaptureKind="task"|"event"|"note";
 export type QuickCaptureInput=
   | ({kind:"task"}&CreateTaskInput)
-  | ({kind:"event"}&Omit<CreateFixedEventInput,"weeks"|"recurrence">)
+  | ({kind:"event"}&Omit<CreateFixedEventInput,"weeks"|"recurrence"|"details">)
   | {kind:"note";title:string;text:string};
 export type QuickCaptureResult=
   | {kind:"task";item:LocalTask}
@@ -25,7 +25,7 @@ export function parseQuickCapture(input:unknown):QuickCaptureInput{
   if(kind==="event"){
     if(Object.keys(data).sort().join(",")!=="day,durationMinutes,startMinute,title")
       throw Error("Invalid quick capture event fields");
-    const {weeks:_weeks,recurrence:_recurrence,...event}=parseCreateFixedEvent({...data,weeks:1});
+    const {weeks:_weeks,recurrence:_recurrence,details:_details,...event}=parseCreateFixedEvent({...data,weeks:1});
     return {kind,...event};
   }
   if(kind!=="note"||Object.keys(data).sort().join(",")!=="text,title"||

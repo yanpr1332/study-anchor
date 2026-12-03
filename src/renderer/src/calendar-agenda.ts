@@ -15,6 +15,7 @@ export interface AgendaEntry {
   focusCompleted?:boolean;
   day:string;
   title:string;
+  location?:string;
   startMinute:number;
   durationMinutes:number;
   conflict:boolean;
@@ -94,6 +95,7 @@ export function buildCalendarAgenda(
     const list=indexed.get(event.day)??[];
     list.push({id:event.id,kind:event.source==="canvas"?"canvas":"fixed",
       day:event.day,title:event.title,startMinute:event.startMinute,
+      ...(event.source==="manual"&&event.details?.location?{location:event.details.location}:{}),
       durationMinutes:event.durationMinutes,conflict:false});
     indexed.set(event.day,list);
   }
