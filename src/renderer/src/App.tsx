@@ -17,6 +17,8 @@ import FixedCalendarPanel from "./FixedCalendarPanel";
 import TaskSchedulePanel from "./TaskSchedulePanel";
 import type { CalendarDisplayEvent } from "../../shared/canvas-calendar-model";
 import Workbench from "./Workbench";
+import GlobalSearch,{focusSearchTarget} from "./GlobalSearch";
+import type {GlobalSearchHit} from "../../shared/global-search-model";
 import AIWorkspace from "./AIWorkspace";
 import { minuteString, type PlanBlock } from "../../shared/planning-model";
 
@@ -284,7 +286,7 @@ function FocusTimer({ onSaved }: { onSaved: () => Promise<void> }) {
 }
 
 function TaskRow({
-  task, onToggle, onEdit, onRemove, onRestore, busy,
+  task, onToggle, onEdit, onRemove, onRestore, busy, searched,
 }: {
   task: LocalTask;
   onToggle: (task: LocalTask) => void;
@@ -292,9 +294,12 @@ function TaskRow({
   onRemove: (task: LocalTask) => void;
   onRestore: (task: LocalTask) => void;
   busy: boolean;
+  searched?:boolean;
 }) {
   return (
-    <li className={task.completed ? "task-item completed" : "task-item"}>
+    <li className={task.completed ? "task-item completed" : "task-item"}
+      data-global-search-target={searched||undefined} tabIndex={searched?-1:undefined}
+      ref={searched?focusSearchTarget:undefined}>
       <label className="task-complete-toggle">
         <input type="checkbox" aria-label={`${task.completed ? "取消完成" : "标记完成"}：${task.title}`}
           checked={task.completed} disabled={busy || !task.visible}
@@ -324,6 +329,8 @@ function TaskRow({
 export default function App() {
   const today = localDateKey(new Date());
   const [page, setPage] = useState<Page>("overview");
+  const [searchOpen,setSearchOpen]=useState(false);
+  const [searchHit,setSearchHit]=useState<GlobalSearchHit|null>(null);
   const [runtime, setRuntime] = useState<RuntimeStatus>("checking");
   const [workbenchRefreshSignal,setWorkbenchRefreshSignal]=useState(0);
   const [version, setVersion] = useState("—");
@@ -554,6 +561,7 @@ export default function App() {
   const prevLabel=calendarView==="month"?"上个月":calendarView==="week"?"上一周":"前一天";
   const nextLabel=calendarView==="month"?"下个月":calendarView==="week"?"下一周":"后一天";
   function selectCalendarDate(date:string):void{
+    setSearchHit(null);
     setSelectedDate(date);setFilter("day");setShowHidden(false);
     if(!editingId)setDueDate(date);
   }
@@ -561,6 +569,28 @@ export default function App() {
     selectCalendarDate(shiftCalendarView(selectedDate,calendarView,direction));
   }
   const selectedModule = menu.find((item) => item.page === page)!;
+  useEffect(()=>{
+    function shortcut(event:KeyboardEvent){
+      if(event.repeat||event.isComposing||event.altKey||event.shiftKey||
+        !(event.ctrlKey||event.metaKey)||event.key.toLowerCase()!=="k")return;
+      event.preventDefault();setSearchOpen(true);
+    }
+    window.addEventListener("keydown",shortcut);
+    return ()=>window.removeEventListener("keydown",shortcut);
+  },[]);
+  function navigate(target:Page){
+    setSearchHit(null);setPage(target);
+  }
+  function openSearchHit(hit:GlobalSearchHit){
+    setSearchHit(hit);
+    if(hit.kind==="knowledge"){setPage("knowledge");return;}
+    if(hit.kind==="mail"){setPage("mail");return;}
+    setPage("calendar");
+    setShowHidden(false);
+    if(hit.day)setSelectedDate(hit.day);
+    setFilter(hit.day?"day":"undated");
+    if(hit.kind==="calendar")setCalendarView("day");
+  }
 
   return (
     <div className="app-shell">
@@ -573,7 +603,7 @@ export default function App() {
             <button
               key={item.page}
               className={page === item.page ? "nav-item active" : "nav-item"}
-              onClick={() => setPage(item.page)}
+              onClick={() => navigate(item.page)}
               aria-current={page === item.page ? "page" : undefined}
             ><span className="nav-icon">{item.icon}</span><span>{item.label}</span>{!item.ready && <span className="nav-pending">·</span>}</button>
           ))}
@@ -590,10 +620,15 @@ export default function App() {
         </div>
       </aside>
 
+      {searchOpen&&<GlobalSearch onClose={()=>setSearchOpen(false)} onOpen={openSearchHit}/>}
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb">个人工作空间 <span>/</span> {selectedModule.label}</div>
-          <div className="top-actions"><span className="local-label">◈ 本地优先</span><div className="avatar small">U</div></div>
+          <div className="top-actions">
+            <button type="button" className="small-button" onClick={()=>setSearchOpen(true)}
+              aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="快捷键：Ctrl / ⌘ + K">全局搜索</button>
+            <span className="local-label">◈ 本地优先</span><div className="avatar small">U</div>
+          </div>
         </header>
         <div className="content">
           {error && <div className="error-banner" role="alert"><strong>操作未完成：</strong> {error}<button onClick={() => setError("")}>关闭</button></div>}
@@ -602,7 +637,7 @@ export default function App() {
             tasks={tasks} summary={summary} plannedBlocks={plannedBlocks}
             fixedEvents={fixedEvents} runtime={runtime} version={version}
             refreshSignal={workbenchRefreshSignal} busy={busy}
-            onNavigate={setPage}
+            onNavigate={navigate}
             onEditTask={editTask}
             onCompleteTask={task=>{void toggleTask(task);}}
           />}
@@ -658,7 +693,8 @@ export default function App() {
                       })}</div>
                     </>:<CalendarAgenda view={calendarView} selectedDay={selectedDate}
                       today={today} tasks={tasks} blocks={plannedBlocks} events={fixedEvents} sessions={sessions}
-                      onSelectDate={selectCalendarDate} onEditTask={editTask}/>}
+                      onSelectDate={selectCalendarDate} onEditTask={editTask}
+                      searchHit={searchHit?.kind==="calendar"?searchHit:undefined}/>}
                   </section>
                   <section className="panel planned-day-panel">
                     <div className="eyebrow">CONFIRMED STUDY SCHEDULE</div>
@@ -687,7 +723,8 @@ export default function App() {
                     {retentionNotice && <p className="retention-banner" role="status">{retentionNotice}</p>}
                     {expiringSoon > 0 && <p className="retention-warning" role="status">有 {expiringSoon} 条隐藏的 Canvas 任务将在 30 天内到期清理。可在「隐藏任务」中恢复。</p>}
                     {showHidden && <p className="privacy-note">隐藏的 Canvas 任务在本机数据库保留六个月，到期后自动清理。显示每条任务的预计清理日期；隐藏不会删除 Canvas 原始作业。</p>}
-                    {visibleTasks.length ? <ul className="task-list">{visibleTasks.map((task) => <TaskRow key={task.id} task={task} busy={busy} onToggle={(t) => void toggleTask(t)} onEdit={editTask} onRemove={(t) => void removeTask(t)} onRestore={(t) => void restoreCanvasTask(t)} />)}</ul> : <p className="empty-state">{showHidden ? "没有隐藏的 Canvas 任务。" : "这里还没有任务。点击上方「+ 新建任务」创建一条。"}</p>}
+                    {visibleTasks.length ? <ul className="task-list">{visibleTasks.map((task) => <TaskRow key={task.id} task={task} busy={busy} onToggle={(t) => void toggleTask(t)} onEdit={editTask} onRemove={(t) => void removeTask(t)} onRestore={(t) => void restoreCanvasTask(t)}
+                      searched={searchHit?.kind==="tasks"&&searchHit.id===task.id} />)}</ul> : <p className="empty-state">{showHidden ? "没有隐藏的 Canvas 任务。" : "这里还没有任务。点击上方「+ 新建任务」创建一条。"}</p>}
                   </section>
                 </div>
                 {editorOpen && <section className="panel task-editor"><div className="task-editor-heading"><div><div className="eyebrow">TASK EDITOR</div><h2>{editingId ? "编辑任务" : "新建任务"}</h2></div>
@@ -745,7 +782,7 @@ export default function App() {
             </div>
           </div>
 
-          {page === "knowledge" && <KnowledgeBase />}
+          {page === "knowledge" && <KnowledgeBase searchHit={searchHit?.kind==="knowledge"?searchHit:undefined} />}
           {page === "ai" && <StudyPlanner onChanged={refreshPlanning} />}
           {page === "assistant" && <AIWorkspace onTaskCreated={task=>{
             setTasks(items=>[...items.filter(item=>item.id!==task.id),task]);
@@ -753,7 +790,7 @@ export default function App() {
           }}/>}
           {page === "connectors" && <CanvasConnector onTasksChanged={refresh} />}
           {page === "team" && <CloudWorkspace />}
-          {page === "mail" && <CampusMail />}
+          {page === "mail" && <CampusMail searchHit={searchHit?.kind==="mail"?searchHit:undefined} />}
 
           {!selectedModule.ready && (
             <div className="placeholder-panel"><span className="placeholder-icon">{selectedModule.icon}</span><div className="eyebrow">NEXT DEVELOPMENT SLICE</div><h1>{selectedModule.label}</h1><p>该模块属于 V0.1 开发范围，但本次工程切片尚未实现真实功能。这里不会使用模拟数据冒充已接入。</p><div className="placeholder-actions"><button className="primary-button" onClick={() => setPage("overview")}>返回工作台</button><button className="secondary-button" onClick={() => setPage("calendar")}>使用任务管理</button></div></div>

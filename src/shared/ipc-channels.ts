@@ -1,6 +1,7 @@
 /** Exact allowlist for renderer-to-main requests. */
 export const IPC_CHANNELS = {
   appPing: "app:ping",
+  appSearch: "app:search",
   appGetVersion: "app:get-version",
   knowledgeGraph: "knowledge:graph",
   knowledgeGraphCreateNode: "knowledge:graph-create-node",

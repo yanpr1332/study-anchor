@@ -66,7 +66,7 @@
 | AI-001 ~ AI-004 | 已完成（自带 Key、两阶段确认、用量上限、结构化规划审核） | 无真实 Key 验收 |
 | TEAM-001 ~ TEAM-007 | 代码完成（Supabase Auth/Workspace/任务/消息/RLS） | 未在真实项目部署验收 |
 | DASH-001 | 已具备本机任务/专注与八模块摘要状态；工作台布局另见 [53](../w5/53_ALPHA_CLOSE_02_EIGHT_MODULE_WORKBENCH.md) | 双平台代码 CI 和 GUI 验收独立执行 |
-| DASH-002 ~ DASH-008 | ALPHA-CLOSE-02 增加组件显隐、上下排序、三套布局预设与本机持久化；全局搜索、通知与系统托盘等高级功能**未完成** | 布局真机验收待做；未实现项持续纳入后续 P0 |
+| DASH-002 ~ DASH-008 | ALPHA-CLOSE-02 增加组件显隐、上下排序、三套布局预设与本机持久化；DASH-06 已实现本机跨模块全局搜索（见 [68](../w5/68_P0_GLOBAL_SEARCH.md)），通知、托盘与其余工作台 P0 补项仍待做 | 布局真机验收待做；未实现项持续纳入后续 P0 |
 | QA-001 ~ QA-007、REL-001 ~ REL-003 | ALPHA-CLOSE-03 增加手动 Windows NSIS/macOS DMG+ZIP 构建、SHA-256 产物凭证、五库 SQLite v2 备份检查和独立新配置恢复（[54](../w5/54_ALPHA_CLOSE_03_INSTALLER_AND_RECOVERY.md)）；五人联机/实际安装及签名尚未完成 | 代码 CI 及真实安装、RLS、恢复需分别验收 |
 
 

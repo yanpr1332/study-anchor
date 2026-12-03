@@ -69,6 +69,7 @@ declare global {
   interface Window {
     desktop: {
       ping: () => Promise<{ ok: true }>;
+      searchLocal: (query:string) => Promise<import("../../shared/global-search-model").GlobalSearchResult>;
       getVersion: () => Promise<string>;
       tasks: {
         list: () => Promise<LocalTask[]>;

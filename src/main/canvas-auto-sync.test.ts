@@ -47,6 +47,27 @@ describe("automatic Canvas import and six-month hidden records", () => {
     expect(db.listTasks()).toHaveLength(2);
   });
 
+  it("fences global search scope during verification, after course removal, and on disconnect",async()=>{
+    const db=memory();
+    let courses:CanvasCourse[]=[{id:4,name:"Calculus",courseCode:"MATH"}];
+    const engine=new CanvasSyncService(db,async()=>client(courses));
+    expect(engine.searchScope()).toBeNull();
+    const initial=engine.sync();
+    expect(engine.searchScope()).toBeNull();
+    await initial;
+    expect(engine.searchScope()).toEqual({origin,accountId:12,courseIds:new Set([4])});
+    (engine.searchScope()?.courseIds as Set<number>).add(998);
+    expect(engine.searchScope()?.courseIds.has(998)).toBe(false);
+    courses=[];
+    const afterRemoval=engine.sync();
+    expect(engine.searchScope()).toBeNull();
+    await afterRemoval;
+    expect(db.listTasks()).toHaveLength(1); // storage is not deleted by a scope change
+    expect(engine.searchScope()?.courseIds.has(4)).toBe(false);
+    engine.cancel();
+    expect(engine.searchScope()).toBeNull();
+  });
+
   it("course exclusions stop future automatic imports but preserve existing work", async () => {
     const db = memory();
     db.setCanvasCourseEnabled(origin,12,4,false);
