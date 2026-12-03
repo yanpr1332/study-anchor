@@ -48,6 +48,36 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
       durationMinutes:60,weeks:17})).toThrow();
   });
 
+  it("commits only matching dates, excluding a skipped conflict, and keeps the existing edit scopes",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"ate-recurrence-"));folders.push(dir);
+    const file=join(dir,"calendar.sqlite");
+    const blocks:BusySlot[]=[{day:"2027-01-13",startMinute:540,durationMinutes:60}];
+    const initial=new FixedCalendarStore(file,()=>blocks);opened.push(initial);
+    const input={title:"Term class",day:"2026-12-23",startMinute:540,durationMinutes:60,weeks:6,
+      recurrence:{firstWeek:4,pattern:"odd",skipDates:[] as string[]}};
+    expect(()=>initial.create(input,now)).toThrow("overlaps");
+    expect(initial.list()).toEqual([]);
+    const created=initial.create({...input,recurrence:{...input.recurrence,skipDates:["2027-01-13"]}},now);
+    expect(created.map(x=>x.day)).toEqual(["2026-12-30","2027-01-27"]);
+    expect(new Set(created.map(x=>x.seriesId)).size).toBe(1);
+    expect(created[0].seriesId).toMatch(/^manual:/);
+    opened.pop()!.close();
+    const reopened=new FixedCalendarStore(file);opened.push(reopened);
+    expect(reopened.list()).toEqual(created);
+    const moved=reopened.editSeries({id:created[0].id,scope:"all",day:"2026-12-31",
+      title:"Moved term class",startMinute:540,durationMinutes:60});
+    expect(moved.map(x=>x.day)).toEqual(["2026-12-31","2027-01-28"]);
+    expect(reopened.deleteSeries(moved[0].id)).toBe(2);
+  });
+
+  it("keeps a filtered single occurrence out of series actions",()=>{
+    const db=calendar();
+    const [event]=db.create({title:"Even class",day:"2026-12-23",startMinute:540,
+      durationMinutes:60,weeks:2,recurrence:{firstWeek:3,pattern:"even",skipDates:[]}});
+    expect(event).toMatchObject({day:"2026-12-30",seriesId:null});
+    expect(db.list()).toHaveLength(1);
+  });
+
   it("edits only one weekly occurrence while preserving the remaining series",()=>{
     const db=calendar();
     const group=db.create({title:"Calculus",day:"2026-11-11",startMinute:600,
