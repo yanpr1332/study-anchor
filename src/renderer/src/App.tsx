@@ -7,6 +7,8 @@ import { focusCalendarSegments } from "./focus-calendar";
 import FocusInsightsPanel from "./FocusInsightsPanel";
 import FocusRewardsPanel from "./FocusRewardsPanel";
 import CalendarAgenda from "./CalendarAgenda";
+import CalendarSemester from "./CalendarSemester";
+import {adjacentSemester,inSemester,semesterEnd,suggestedSemester,type SemesterRange} from "./calendar-semester";
 import { calendarWeekDays,shiftCalendarView,type CalendarView } from "./calendar-agenda";
 import CanvasConnector from "./CanvasConnector";
 import CloudWorkspace from "./CloudWorkspace";
@@ -364,7 +366,8 @@ export default function App() {
   const [dueDate, setDueDate] = useState(today);
   const [priority, setPriority] = useState<TaskPriority>("normal");
   const [selectedDate, setSelectedDate] = useState(today);
-  const [calendarView, setCalendarView] = useState<CalendarView>("month");
+  const [calendarView, setCalendarView] = useState<CalendarView|"semester">("month");
+  const [semester,setSemester]=useState(()=>suggestedSemester(today));
   const [filter, setFilter] = useState<TaskFilter>("day");
   const [plannedBlocks,setPlannedBlocks]=useState<PlanBlock[]>([]);
   const [fixedEvents,setFixedEvents]=useState<CalendarDisplayEvent[]>([]);
@@ -592,17 +595,33 @@ export default function App() {
   const calendar=monthCells(selectedYear,selectedMonth-1);
   const viewHeading=calendarView==="month" ? `${selectedYear} 年 ${selectedMonth} 月` :
     calendarView==="day" ? formatDueDate(selectedDate) :
+    calendarView==="semester" ? `学期 · ${semester.start} 至 ${semesterEnd(semester)}` :
     (()=>{const week=calendarWeekDays(selectedDate);
       return `${week[0]} — ${week[6]}`;})();
-  const prevLabel=calendarView==="month"?"上个月":calendarView==="week"?"上一周":"前一天";
-  const nextLabel=calendarView==="month"?"下个月":calendarView==="week"?"下一周":"后一天";
+  const prevLabel=calendarView==="month"?"上个月":calendarView==="week"?"上一周":calendarView==="semester"?"上一学期":"前一天";
+  const nextLabel=calendarView==="month"?"下个月":calendarView==="week"?"下一周":calendarView==="semester"?"下一学期":"后一天";
   function selectCalendarDate(date:string):void{
     setSearchHit(null);
     setSelectedDate(date);setFilter("day");setShowHidden(false);
     if(!editingId)setDueDate(date);
   }
   function moveCalendar(direction:-1|1):void{
-    selectCalendarDate(shiftCalendarView(selectedDate,calendarView,direction));
+    if(calendarView==="semester"){
+      const next=adjacentSemester(semester,direction);
+      setSemester(next);selectCalendarDate(next.start);
+    }else selectCalendarDate(shiftCalendarView(selectedDate,calendarView,direction));
+  }
+  function chooseCalendarView(view:CalendarView|"semester"){
+    if(view==="semester"&&!inSemester(semester,selectedDate))setSemester(suggestedSemester(selectedDate));
+    setCalendarView(view);
+  }
+  function goToToday(){
+    if(calendarView==="semester"&&!inSemester(semester,today))setSemester(suggestedSemester(today));
+    selectCalendarDate(today);
+  }
+  function changeSemesterRange(next:SemesterRange){
+    setSemester(next);
+    if(!inSemester(next,selectedDate))selectCalendarDate(next.start);
   }
   const selectedModule = menu.find((item) => item.page === page)!;
   useEffect(()=>{
@@ -771,14 +790,14 @@ export default function App() {
                       </div>
                       <div className="button-row calendar-nav">
                         <button className="icon-button" aria-label={prevLabel} onClick={()=>moveCalendar(-1)}>‹</button>
-                        <button className="small-button" onClick={()=>selectCalendarDate(today)} aria-label="回到今天">回到今天</button>
+                        <button className="small-button" onClick={goToToday} aria-label="回到今天">回到今天</button>
                         <button className="icon-button" aria-label={nextLabel} onClick={()=>moveCalendar(1)}>›</button>
                       </div>
                     </div>
                     <div className="calendar-view-tabs" role="group" aria-label="切换日历视图">
-                      {([["month","月"],["week","周"],["day","日"]] as const).map(([mode,label])=>
+                      {([["month","月"],["week","周"],["day","日"],["semester","学期"]] as const).map(([mode,label])=>
                         <button key={mode} className={calendarView===mode?"chip selected":"chip"}
-                          aria-pressed={calendarView===mode} onClick={()=>setCalendarView(mode)}>
+                          aria-pressed={calendarView===mode} onClick={()=>chooseCalendarView(mode)}>
                           {label}视图
                         </button>)}
                     </div>
@@ -797,7 +816,12 @@ export default function App() {
                           <span>{day.day}</span>{day.key===today&&<small className="calendar-today-tag">今天</small>}{hasTasks&&<i className="day-dot"/>}
                         </button>;
                       })}</div>
-                    </>:<CalendarAgenda view={calendarView} selectedDay={selectedDate}
+                    </>:calendarView==="semester"?<CalendarSemester range={semester} selectedDay={selectedDate}
+                      today={today} tasks={tasks} blocks={plannedBlocks} events={fixedEvents} sessions={sessions}
+                      onChangeRange={changeSemesterRange} onReset={()=>changeSemesterRange(suggestedSemester(selectedDate))}
+                      onOpenWeek={day=>{selectCalendarDate(day);setCalendarView("week");}}
+                      onOpenDay={day=>{selectCalendarDate(day);setCalendarView("day");}}/>:
+                    <CalendarAgenda view={calendarView} selectedDay={selectedDate}
                       today={today} tasks={tasks} blocks={plannedBlocks} events={fixedEvents} sessions={sessions}
                       onSelectDate={selectCalendarDate} onEditTask={editTask}
                       searchHit={searchHit?.kind==="calendar"?searchHit:undefined}/>}
