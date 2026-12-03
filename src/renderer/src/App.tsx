@@ -19,6 +19,8 @@ import type { CalendarDisplayEvent } from "../../shared/canvas-calendar-model";
 import Workbench from "./Workbench";
 import GlobalSearch,{focusSearchTarget} from "./GlobalSearch";
 import QuickCapture from "./QuickCapture";
+import DesktopQuickPanel from "./DesktopQuickPanel";
+import {isDesktopTrayCommand,type DesktopTrayCommand} from "../../shared/desktop-tray-model";
 import NotificationCenter from "./NotificationCenter";
 import type {NoticeTarget} from "../../shared/notification-center-model";
 import type {QuickCaptureResult} from "../../shared/quick-capture-model";
@@ -336,6 +338,8 @@ export default function App() {
   const [searchOpen,setSearchOpen]=useState(false);
   const [captureOpen,setCaptureOpen]=useState(false);
   const [noticesOpen,setNoticesOpen]=useState(false);
+  const [desktopPanelOpen,setDesktopPanelOpen]=useState(false);
+  const [desktopIntent,setDesktopIntent]=useState<DesktopTrayCommand|null>(null);
   const [knowledgeRefreshSignal,setKnowledgeRefreshSignal]=useState(0);
   const [searchHit,setSearchHit]=useState<GlobalSearchHit|null>(null);
   const [runtime, setRuntime] = useState<RuntimeStatus>("checking");
@@ -580,7 +584,7 @@ export default function App() {
     function shortcut(event:KeyboardEvent){
       if(event.repeat||event.isComposing||event.altKey||
         !(event.ctrlKey||event.metaKey)||event.key.toLowerCase()!=="k")return;
-      if(searchOpen||captureOpen||noticesOpen)return;
+      if(searchOpen||captureOpen||noticesOpen||desktopPanelOpen)return;
       if(event.shiftKey){
         if(runtime!=="connected")return;
         event.preventDefault();setCaptureOpen(true);
@@ -588,7 +592,32 @@ export default function App() {
     }
     window.addEventListener("keydown",shortcut);
     return ()=>window.removeEventListener("keydown",shortcut);
-  },[searchOpen,captureOpen,noticesOpen,runtime]);
+  },[searchOpen,captureOpen,noticesOpen,desktopPanelOpen,runtime]);
+  useEffect(()=>{
+    if(runtime!=="connected")return;
+    let active=true;
+    const take=()=>{
+      void window.desktop.tray.takeIntent().then(value=>{
+        if(active&&isDesktopTrayCommand(value))setDesktopIntent(value);
+      }).catch(()=>{});
+    };
+    const stop=window.desktop.tray.onIntentAvailable(take);
+    take(); // Native clicks queued during a newly created renderer are not lost.
+    return ()=>{active=false;stop();};
+  },[runtime]);
+  useEffect(()=>{
+    if(!desktopIntent)return;
+    setDesktopIntent(null);
+    // A tray click may restore the window, but must never discard an open draft
+    // or stack another modal over a current confirmation.
+    if(searchOpen||captureOpen||noticesOpen)return;
+    if(desktopIntent==="panel"){setDesktopPanelOpen(true);return;}
+    setDesktopPanelOpen(false);
+    if(desktopIntent==="capture"&&runtime==="connected")setCaptureOpen(true);
+    else if(desktopIntent==="notifications"&&runtime==="connected")setNoticesOpen(true);
+    else if(desktopIntent==="search")setSearchOpen(true);
+    else if(desktopIntent==="overview"){setSearchHit(null);setPage("overview");}
+  },[desktopIntent,searchOpen,captureOpen,noticesOpen,runtime]);
   function navigate(target:Page){
     setSearchHit(null);setPage(target);
   }
@@ -638,6 +667,8 @@ export default function App() {
           ))}
         </nav>
         <div className="sidebar-bottom"><div className="avatar">U</div><div><strong>本地用户</strong><span>个人数据只保存在本机</span></div></div>
+        <button className="small-button desktop-panel-entry" type="button" aria-haspopup="dialog"
+          onClick={()=>setDesktopPanelOpen(true)}>桌面快捷面板</button>
         <div className="sidebar-theme">
           <label htmlFor="ate-theme-select">外观主题</label>
           <select id="ate-theme-select" value={theme}
@@ -649,6 +680,9 @@ export default function App() {
         </div>
       </aside>
 
+      <DesktopQuickPanel enabled={runtime==="connected"} open={desktopPanelOpen}
+        pendingToday={pendingTasks.filter(task=>task.source===null&&task.dueDate===today).length}
+        onClose={()=>setDesktopPanelOpen(false)} onCommand={setDesktopIntent}/>
       {searchOpen&&<GlobalSearch onClose={()=>setSearchOpen(false)} onOpen={openSearchHit}/>}
       {captureOpen&&<QuickCapture today={today} onClose={()=>setCaptureOpen(false)}
         onSaved={onCaptured} onOpen={openCaptured}/>}
