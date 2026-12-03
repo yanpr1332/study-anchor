@@ -17,6 +17,10 @@ import FixedCalendarPanel from "./FixedCalendarPanel";
 import TaskSchedulePanel from "./TaskSchedulePanel";
 import type { CalendarDisplayEvent } from "../../shared/canvas-calendar-model";
 import Workbench from "./Workbench";
+import WorkbenchAppearance,{WorkbenchBackdrop} from "./WorkbenchAppearance";
+import {
+  APPEARANCE_KEY,loadAppearance,normalizeAppearance,type WorkbenchAppearance as Appearance,
+} from "./workbench-appearance";
 import GlobalSearch,{focusSearchTarget} from "./GlobalSearch";
 import QuickCapture from "./QuickCapture";
 import DesktopQuickPanel from "./DesktopQuickPanel";
@@ -367,9 +371,30 @@ export default function App() {
   const [showHidden, setShowHidden] = useState(false);
   const [retentionNotice, setRetentionNotice] = useState("");
   const [theme, setTheme] = useState<"system" | "light" | "dark">(() => {
-    const stored = window.localStorage.getItem("ate.theme");
-    return stored === "light" || stored === "dark" ? stored : "system";
+    try{
+      const stored=window.localStorage.getItem("ate.theme");
+      return stored==="light"||stored==="dark"?stored:"system";
+    }catch{return "system";}
   });
+
+  const [appearance,setAppearance]=useState(()=>{
+    try{return loadAppearance(window.localStorage.getItem(APPEARANCE_KEY));}
+    catch{return loadAppearance(null);}
+  });
+  const [appearanceOpen,setAppearanceOpen]=useState(false);
+  const [appearanceStorageWarning,setAppearanceStorageWarning]=useState("");
+  const appearanceTrigger=useRef<HTMLButtonElement>(null);
+  const hasWorkbenchBackground=page==="overview"&&appearance.opacity>0&&appearance.kind!=="none";
+  useEffect(()=>{
+    document.documentElement.dataset.palette=appearance.palette;
+    try{
+      window.localStorage.setItem(APPEARANCE_KEY,JSON.stringify(appearance));
+      setAppearanceStorageWarning("");
+    }catch{setAppearanceStorageWarning("无法保存当前配色与背景；重启后将载入上次成功保存的设置。");}
+  },[appearance]);
+  function changeAppearance(patch:Partial<Appearance>){
+    setAppearance(current=>normalizeAppearance({...current,...patch}));
+  }
 
   useEffect(() => {
     const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -378,7 +403,7 @@ export default function App() {
         theme === "system" ? (systemTheme.matches ? "dark" : "light") : theme;
     };
     apply();
-    window.localStorage.setItem("ate.theme", theme);
+    try{window.localStorage.setItem("ate.theme",theme);}catch{/* The active theme still applies. */}
     if (theme === "system") systemTheme.addEventListener("change", apply);
     return () => systemTheme.removeEventListener("change", apply);
   }, [theme]);
@@ -678,6 +703,13 @@ export default function App() {
             <option value="dark">深色主题</option>
           </select>
         </div>
+        <button type="button" className="small-button wb-appearance-entry" ref={appearanceTrigger}
+          aria-expanded={page==="overview"&&appearanceOpen}
+          aria-controls={page==="overview"&&appearanceOpen?"wb-appearance":undefined}
+          onClick={()=>{
+            if(page==="overview"&&appearanceOpen){setAppearanceOpen(false);return;}
+            navigate("overview");setAppearanceOpen(true);
+          }}>工作台外观</button>
       </aside>
 
       <DesktopQuickPanel enabled={runtime==="connected"} open={desktopPanelOpen}
@@ -686,7 +718,8 @@ export default function App() {
       {searchOpen&&<GlobalSearch onClose={()=>setSearchOpen(false)} onOpen={openSearchHit}/>}
       {captureOpen&&<QuickCapture today={today} onClose={()=>setCaptureOpen(false)}
         onSaved={onCaptured} onOpen={openCaptured}/>}
-      <main className="main-area">
+      <main className="main-area" data-wb-background={hasWorkbenchBackground?appearance.kind:undefined}>
+        {hasWorkbenchBackground&&<WorkbenchBackdrop appearance={appearance}/>}
         <header className="topbar">
           <div className="breadcrumb">个人工作空间 <span>/</span> {selectedModule.label}</div>
           <div className="top-actions">
@@ -703,6 +736,9 @@ export default function App() {
         <div className="content">
           {error && <div className="error-banner" role="alert"><strong>操作未完成：</strong> {error}<button onClick={() => setError("")}>关闭</button></div>}
 
+          {page==="overview"&&appearanceOpen&&<WorkbenchAppearance appearance={appearance}
+            onChange={changeAppearance} storageWarning={appearanceStorageWarning}
+            onClose={()=>{setAppearanceOpen(false);appearanceTrigger.current?.focus();}}/>}
           {page === "overview" && <Workbench
             tasks={tasks} summary={summary} plannedBlocks={plannedBlocks}
             fixedEvents={fixedEvents} runtime={runtime} version={version}
