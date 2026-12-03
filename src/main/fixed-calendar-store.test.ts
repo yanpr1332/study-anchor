@@ -86,7 +86,7 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
     const previous=initial.create({title:"V5 record",day:"2026-11-10",startMinute:600,durationMinutes:60,weeks:1},now)[0];
     initial.close();
     const prior=new DatabaseSync(file);
-    prior.exec("ALTER TABLE fixed_events DROP COLUMN local_location; ALTER TABLE fixed_events DROP COLUMN local_notes; PRAGMA user_version=5");
+    prior.exec("DROP TABLE fixed_deleted_events; DROP TABLE fixed_delete_batches; ALTER TABLE fixed_events DROP COLUMN local_location; ALTER TABLE fixed_events DROP COLUMN local_notes; PRAGMA user_version=5");
     prior.close();
     expect(await backupBeforeMigration(folder,"study-anchor-calendar.sqlite",CALENDAR_DB_SCHEMA_VERSION)).toBeTruthy();
     const upgraded=new FixedCalendarStore(file);opened.push(upgraded);
@@ -291,7 +291,7 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
       startMinute:540,durationMinutes:60,weeks:1})[0];
     initial.close();
     const old=new DatabaseSync(path);
-    old.exec("DROP TABLE manual_calendar_sync_outbox; DROP TABLE manual_calendar_sync_enrollment; "+
+    old.exec("DROP TABLE fixed_deleted_events; DROP TABLE fixed_delete_batches; DROP TABLE manual_calendar_sync_outbox; DROP TABLE manual_calendar_sync_enrollment; "+
       "DROP TABLE manual_calendar_sync_legacy_outbox; DROP TABLE manual_calendar_sync_legacy_enrollment; "+
       "DROP TABLE canvas_calendar_events; DROP INDEX fixed_events_series; "+
       "ALTER TABLE fixed_events DROP COLUMN series_id; ALTER TABLE fixed_events DROP COLUMN local_location; ALTER TABLE fixed_events DROP COLUMN local_notes; PRAGMA user_version=1;");
@@ -371,7 +371,7 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
     raw.prepare("INSERT INTO manual_calendar_sync_outbox VALUES(?,?,?,?,?,?)")
       .run("55555555-5555-4555-8555-555555555555","66666666-6666-4666-8666-666666666666",
         "delete",12,null,"2026-11-20T10:02:00.000Z");
-    raw.exec("ALTER TABLE fixed_events DROP COLUMN local_location; ALTER TABLE fixed_events DROP COLUMN local_notes; PRAGMA user_version=4");
+    raw.exec("DROP TABLE fixed_deleted_events; DROP TABLE fixed_delete_batches; ALTER TABLE fixed_events DROP COLUMN local_location; ALTER TABLE fixed_events DROP COLUMN local_notes; PRAGMA user_version=4");
     raw.close();
 
     const upgraded=new FixedCalendarStore(file);

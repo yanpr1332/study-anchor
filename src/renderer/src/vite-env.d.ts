@@ -45,7 +45,7 @@ import type {
 } from "../../shared/knowledge-graph-model";
 
 import type {CalendarDisplayEvent} from "../../shared/canvas-calendar-model";
-import type { FixedEvent,CreateFixedEventInput,EditFixedEventInput,EditFixedSeriesInput,ICSPreview,ICSImportResult,ICSExportResult } from "../../shared/fixed-calendar-model";
+import type { DeletedFixedEventBatch,FixedEvent,CreateFixedEventInput,EditFixedEventInput,EditFixedSeriesInput,ICSPreview,ICSImportResult,ICSExportResult } from "../../shared/fixed-calendar-model";
 import type {
   PlanningSettings, PlanProposal, PlanBlock, AppliedPlanBatch, ApplyPlanRequest,
   ManualBlockInput, CommittedBlockEditInput,
@@ -212,6 +212,9 @@ declare global {
         edit:(input:EditFixedEventInput)=>Promise<FixedEvent>;
         removeSeries:(id:string)=>Promise<number>;
         editSeries:(input:EditFixedSeriesInput)=>Promise<FixedEvent[]>;
+        listDeleted:()=>Promise<DeletedFixedEventBatch[]>;
+        restoreDeleted:(id:string)=>Promise<number>;
+        discardDeleted:(id:string)=>Promise<boolean>;
         previewICS:()=>Promise<ICSPreview|null>;
         confirmICS:(id:string)=>Promise<ICSImportResult>;
         cancelICS:(id:string)=>Promise<{canceled:true}>;

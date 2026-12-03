@@ -95,7 +95,7 @@ describe("Canvas calendar cache is private, durable and user-controlled",()=>{
       startMinute:700,durationMinutes:60,weeks:1})[0];
     first.close();
     const old=new DatabaseSync(path);
-    old.exec("DROP TABLE manual_calendar_sync_outbox; DROP TABLE manual_calendar_sync_enrollment; "+
+    old.exec("DROP TABLE fixed_deleted_events; DROP TABLE fixed_delete_batches; DROP TABLE manual_calendar_sync_outbox; DROP TABLE manual_calendar_sync_enrollment; "+
       "DROP TABLE manual_calendar_sync_legacy_outbox; DROP TABLE manual_calendar_sync_legacy_enrollment; "+
       "DROP INDEX canvas_calendar_scope; DROP TABLE canvas_calendar_events; ALTER TABLE fixed_events DROP COLUMN local_location; ALTER TABLE fixed_events DROP COLUMN local_notes; PRAGMA user_version=2;");
     old.close();
