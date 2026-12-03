@@ -17,6 +17,7 @@ import {
 } from "./workbench-layout";
 import {workbenchTaskSummary,workbenchDaySchedule} from "./workbench-data";
 import {useWorkbenchDrag} from "./workbench-drag";
+import WorkbenchPresets,{WORKBENCH_PRESET_LABELS} from "./WorkbenchPresets";
 import "./workbench.css";
 
 type Source<T>={state:"loading"}|{state:"ready";value:T}|{state:"error"};
@@ -61,9 +62,6 @@ const labels:Record<WorkbenchWidget,{title:string;hint:string;page:WorkbenchDest
   mail:{title:"邮箱管理",hint:"个人授权邮箱",page:"mail"},
   ai:{title:"AI 学习助手",hint:"用户自己的服务商",page:"assistant"},
 };
-const presets:Record<WorkbenchPreset,string>={
-  balanced:"均衡",study:"学习优先",collaboration:"协作优先",
-};
 function stateCopy<T>(source:Source<T>,render:(value:T)=>string):string{
   if(source.state==="loading")return "正在读取…";
   if(source.state==="error")return "暂时无法读取，请进入模块检查";
@@ -90,6 +88,7 @@ export default function Workbench({
     catch{return presetLayout();}
   });
   const [layoutOpen,setLayoutOpen]=useState(false);
+  const [presetPreview,setPresetPreview]=useState<WorkbenchPreset|null>(null);
   const [storageWarning,setStorageWarning]=useState("");
   const [layoutNotice,setLayoutNotice]=useState("");
   function applyLayout(next:WorkbenchLayout,message:string){
@@ -100,7 +99,15 @@ export default function Workbench({
     applyLayout(reorderWorkbenchWidget(layout,key,target,side),
       labels[key].title+"已移到"+labels[target].title+(side==="before"?"之前。":"之后。"));
   }
-  const drag=useWorkbenchDrag(layoutOpen,reorder);
+  const drag=useWorkbenchDrag(layoutOpen&&presetPreview===null,reorder);
+  function previewPreset(preset:WorkbenchPreset){
+    drag.clear();setPresetPreview(preset);
+  }
+  function applyPreset(){
+    if(presetPreview===null)return;
+    applyLayout(presetLayout(presetPreview),"已应用"+WORKBENCH_PRESET_LABELS[presetPreview]+"布局。");
+    setPresetPreview(null);
+  }
   const [sources,setSources]=useState<Sources>(initial);
   const [retried,setRetried]=useState(0);
   const [updatedAt,setUpdatedAt]=useState<Date|null>(null);
@@ -286,20 +293,16 @@ export default function Workbench({
       </div>
       <button type="button" className="secondary-button"
         aria-expanded={layoutOpen} aria-controls="wb-settings"
-        onClick={()=>setLayoutOpen(open=>!open)}>
+        onClick={()=>{drag.clear();setPresetPreview(null);setLayoutOpen(open=>!open);}}>
         {layoutOpen?"收起布局设置":"自定义工作台布局"}
       </button>
     </div>
     {layoutOpen&&<section id="wb-settings" className="wb-settings" aria-label="工作台组件布局">
       <p>拖动卡片或列表的「⋮⋮」重新排序，也可用上移、下移按钮。尺寸可选双列中的一列或全宽；
         窄窗口内自动排成一列，不修改保存的宽度。布局只保存在本机，不包含任务、邮件或团队内容。</p>
-      <div className="wb-presets" role="group" aria-label="工作台布局预设">
-        {(["balanced","study","collaboration"] as const).map(p=><button
-          key={p} type="button"
-          className={layout.preset===p?"chip selected":"chip"}
-          aria-pressed={layout.preset===p}
-          onClick={()=>{drag.clear();applyLayout(presetLayout(p),"已应用"+presets[p]+"布局。");}}>{presets[p]}</button>)}
-      </div>
+      <WorkbenchPresets current={layout.preset} preview={presetPreview} labelFor={key=>labels[key].title}
+        onPreview={previewPreset} onApply={applyPreset} onCancel={()=>setPresetPreview(null)}/>
+      {presetPreview===null&&<>
       <ul className="wb-layout-list" aria-label="工作台组件顺序">
         {layout.order.map((key,index)=><li key={key} {...drag.target(key,"settings")}>
           <span className="wb-drag-handle" aria-hidden="true" title={"拖动"+labels[key].title} {...drag.handle(key)}>⋮⋮</span>
@@ -327,7 +330,8 @@ export default function Workbench({
         </li>)}
       </ul>
       <button type="button" className="text-button"
-        onClick={()=>{drag.clear();applyLayout(presetLayout(),"已重置默认布局。");}}>重置默认布局</button>
+        onClick={()=>previewPreset("balanced")}>重置默认布局</button>
+      </>}
       {storageWarning&&<p role="status" className="wb-warning">{storageWarning}</p>}
     </section>}
     <p className="wb-sr-only" role="status" aria-live="polite">{layoutNotice}</p>
@@ -335,14 +339,14 @@ export default function Workbench({
       <h3>所有模块都已隐藏</h3>
       <p>打开布局设置可逐个恢复，或者直接恢复默认八模块工作台。</p>
       <button className="primary-button" type="button"
-        onClick={()=>applyLayout(presetLayout(),"已恢复八个默认模块。")}>显示全部模块</button>
+        onClick={()=>{setPresetPreview(null);applyLayout(presetLayout(),"已恢复八个默认模块。");}}>显示全部模块</button>
     </div>}
     <div className="wb-grid" aria-label="八模块状态">
       {visible.map(key=><section className="panel wb-card" key={key}
         data-wb-size={widgetSize(layout,key)} aria-label={labels[key].title}
         {...drag.target(key,"card")}>
         <div className="wb-card-header">
-          {layoutOpen&&<span className="wb-drag-handle" aria-hidden="true" {...drag.handle(key)}
+          {layoutOpen&&presetPreview===null&&<span className="wb-drag-handle" aria-hidden="true" {...drag.handle(key)}
             title={"拖动"+labels[key].title}>⋮⋮</span>}
           <div><div className="eyebrow">{labels[key].hint}</div>
             <h3>{labels[key].title}</h3></div>

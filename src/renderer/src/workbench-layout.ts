@@ -5,7 +5,8 @@ export const WORKBENCH_WIDGETS=[
   "tasks","schedule","focus","knowledge","team","canvas","mail","ai",
 ] as const;
 export type WorkbenchWidget=(typeof WORKBENCH_WIDGETS)[number];
-export type WorkbenchPreset="balanced"|"study"|"collaboration";
+export const WORKBENCH_PRESET_IDS=["balanced","study","collaboration","minimal"] as const;
+export type WorkbenchPreset=(typeof WORKBENCH_PRESET_IDS)[number];
 export type WidgetSize="normal"|"wide";
 export type DropSide="before"|"after";
 export type WorkbenchLayout={
@@ -16,6 +17,7 @@ export const WORKBENCH_PRESETS:Record<WorkbenchPreset,readonly WorkbenchWidget[]
   balanced:["tasks","schedule","focus","knowledge","team","canvas","mail","ai"],
   study:["schedule","tasks","knowledge","focus","canvas","ai","mail","team"],
   collaboration:["team","mail","tasks","canvas","schedule","ai","knowledge","focus"],
+  minimal:["schedule","tasks","focus","knowledge","team","canvas","mail","ai"],
 };
 const keys=new Set<string>(WORKBENCH_WIDGETS);
 function widget(value:unknown):value is WorkbenchWidget{
@@ -26,7 +28,8 @@ function widgetList(value:unknown):value is WorkbenchWidget[]{
     value.every(widget)&&new Set(value).size===value.length;
 }
 export function presetLayout(preset:WorkbenchPreset="balanced"):WorkbenchLayout{
-  return {version:2,preset,order:[...WORKBENCH_PRESETS[preset]],hidden:[],wide:[]};
+  const order=[...WORKBENCH_PRESETS[preset]];
+  return {version:2,preset,order,hidden:preset==="minimal"?order.slice(2):[],wide:[]};
 }
 export function parseWorkbenchLayout(value:unknown):WorkbenchLayout{
   if(!value||typeof value!=="object"||Array.isArray(value))throw Error("Invalid workbench layout");
@@ -35,15 +38,19 @@ export function parseWorkbenchLayout(value:unknown):WorkbenchLayout{
   if(o.version===1?schema!=="hidden,order,preset,version":
     o.version!==2||schema!=="hidden,order,preset,version,wide")
     throw Error("Invalid workbench layout schema");
-  if(o.preset!=="balanced"&&o.preset!=="study"&&o.preset!=="collaboration"&&o.preset!=="custom")
+  if(o.preset!=="balanced"&&o.preset!=="study"&&o.preset!=="collaboration"&&o.preset!=="custom"&&
+    !(o.preset==="minimal"&&o.version===2))
     throw Error("Unknown workbench layout preset");
   const wide:unknown=o.version===1?[]:o.wide;
   if(!widgetList(o.order)||o.order.length!==WORKBENCH_WIDGETS.length||
      !widgetList(o.hidden)||!widgetList(wide))
     throw Error("Invalid workbench order, hidden modules or widths");
-  if(o.preset!=="custom"&&
-    (o.hidden.length>0||wide.length>0||o.order.some((w,i)=>w!==WORKBENCH_PRESETS[o.preset as WorkbenchPreset][i])))
-    throw Error("Preset layout has unexpected edits");
+  if(o.preset!=="custom"){
+    const preset=presetLayout(o.preset);
+    if(o.hidden.length!==preset.hidden.length||preset.hidden.some(w=>!(o.hidden as WorkbenchWidget[]).includes(w))||
+       wide.length!==preset.wide.length||o.order.some((w,i)=>w!==preset.order[i]))
+      throw Error("Preset layout has unexpected edits");
+  }
   return {version:2,preset:o.preset,order:[...o.order],hidden:[...o.hidden],wide:[...wide]};
 }
 /** A legacy value is only used when there is no new value. Never delete it on upgrade. */

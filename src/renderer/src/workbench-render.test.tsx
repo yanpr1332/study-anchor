@@ -2,6 +2,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
 import {renderToStaticMarkup} from "react-dom/server";
 import {createElement} from "react";
 import Workbench from "./Workbench";
+import WorkbenchPresets from "./WorkbenchPresets";
 import {presetLayout,saveWorkbenchLayout,WORKBENCH_STORAGE_KEY,WORKBENCH_LEGACY_KEY,WORKBENCH_WIDGETS,
   setWidgetSize,setWidgetVisible} from "./workbench-layout";
 import type {LocalTask,FocusSummary} from "../../shared/local-model";
@@ -72,4 +73,23 @@ describe("workbench static semantic rendering",()=>{
     expect(html).toContain('aria-label="邮箱管理"');
     expect(html).toContain('aria-label="专注与奖励"');
   });
+});
+
+it("restores a saved simple dashboard while keeping the layout editor reachable",()=>{
+  const html=render(saveWorkbenchLayout(presetLayout("minimal")));
+  expect(html).toContain('aria-label="今日学习安排"');
+  expect(html).toContain('aria-label="待办任务"');
+  expect(html).not.toContain('aria-label="知识库与复习"');
+  expect(html).toContain("自定义工作台布局");
+});
+
+it("presents simple preview as distinct from the current workspace and offers apply/cancel",()=>{
+  const html=renderToStaticMarkup(<WorkbenchPresets current="collaboration" preview="minimal"
+    labelFor={key=>key} onPreview={vi.fn()} onApply={vi.fn()} onCancel={vi.fn()}/>);
+  expect(html).toContain('aria-pressed="true">工作</button>');
+  expect(html).toContain('aria-pressed="false">简洁</button>');
+  expect(html).toContain("预览：简洁布局");
+  expect(html).toContain("<li>schedule</li><li>tasks</li>");
+  expect(html).toContain("应用此布局");
+  expect(html).toContain("取消预览");
 });
