@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
+import {MAX_PROFILE_ATTACHMENT_BYTES,MAX_PROFILE_ATTACHMENTS,MAX_TASK_ATTACHMENT_BYTES,MAX_TASK_ATTACHMENTS,
+  TASK_ATTACHMENT_ERRORS,parseTaskAttachmentRef,validateTaskAttachmentName,type TaskAttachment} from "../shared/task-attachment-model";
 import {MAX_TASK_ESTIMATE_MINUTES,TASK_ESTIMATE_STEP,parseTaskEstimateUpdate} from "../shared/task-estimate-model";
 import {MAX_TASK_SUBTASKS,parseSubtaskMutation,type LocalSubtask} from "../shared/subtask-model";
 import {buildFocusInsights,requireFocusTimeZone,type FocusInsightRow}
@@ -366,6 +368,19 @@ export class LocalStore {
             minutes INTEGER NOT NULL CHECK(typeof(minutes)='integer' AND
               minutes BETWEEN ${TASK_ESTIMATE_STEP} AND ${MAX_TASK_ESTIMATE_MINUTES} AND minutes%${TASK_ESTIMATE_STEP}=0)
           );
+        `);
+      }
+      if(version<=14){
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS task_attachments(
+            id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 160),
+            bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND ${MAX_TASK_ATTACHMENT_BYTES}),
+            added_at TEXT NOT NULL,
+            content BLOB NOT NULL CHECK(typeof(content)='blob' AND length(content)=bytes)
+          );
+          CREATE INDEX IF NOT EXISTS idx_task_attachments_parent ON task_attachments(task_id,added_at,id);
         `);
       }
       this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
@@ -1198,6 +1213,64 @@ export class LocalStore {
           patch.dueDate !== undefined ? 1 : 0, patch.id);
     }
     return this.findTask(patch.id)!;
+  }
+
+  private requireAttachmentParent(raw:unknown):string{
+    const taskId=parseTaskId(raw);
+    if(!this.findTask(taskId)?.visible)throw Error(TASK_ATTACHMENT_ERRORS.task);
+    return taskId;
+  }
+
+  listTaskAttachments(raw:unknown):TaskAttachment[]{
+    const taskId=this.requireAttachmentParent(raw);
+    return this.db.prepare(`SELECT id,name,bytes,added_at AS addedAt FROM task_attachments
+      WHERE task_id=? ORDER BY added_at,id`).all(taskId) as unknown as TaskAttachment[];
+  }
+
+  /** Bytes come only from the Main file picker. The task and its sync outbox are untouched. */
+  addTaskAttachment(raw:unknown,file:{name:string;content:Uint8Array},now=new Date()):TaskAttachment[]{
+    validateTaskAttachmentName(file.name);
+    const bytes=file.content.byteLength;
+    if(bytes<1||bytes>MAX_TASK_ATTACHMENT_BYTES)throw Error(TASK_ATTACHMENT_ERRORS.file);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const taskId=this.requireAttachmentParent(raw);
+      const row=this.db.prepare("SELECT COUNT(*) AS total,COALESCE(SUM(bytes),0) AS used FROM task_attachments")
+        .get() as {total:number;used:number};
+      if(this.listTaskAttachments(taskId).length>=MAX_TASK_ATTACHMENTS||
+         row.total>=MAX_PROFILE_ATTACHMENTS||row.used+bytes>MAX_PROFILE_ATTACHMENT_BYTES)
+        throw Error(TASK_ATTACHMENT_ERRORS.full);
+      this.db.prepare("INSERT INTO task_attachments(id,task_id,name,bytes,added_at,content) VALUES(?,?,?,?,?,?)")
+        .run(randomUUID(),taskId,file.name,bytes,now.toISOString(),file.content);
+      const rows=this.listTaskAttachments(taskId);
+      this.db.exec("COMMIT");
+      return rows;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+
+  readTaskAttachment(raw:unknown,includeContent:true):TaskAttachment&{content:Uint8Array};
+  readTaskAttachment(raw:unknown,includeContent?:false):TaskAttachment;
+  readTaskAttachment(raw:unknown,includeContent=false):TaskAttachment&{content?:Uint8Array}{
+    const {taskId,id}=parseTaskAttachmentRef(raw);
+    this.requireAttachmentParent(taskId);
+    const row=this.db.prepare(`SELECT id,name,bytes,added_at AS addedAt${includeContent?",content":""}
+      FROM task_attachments WHERE task_id=? AND id=?`).get(taskId,id) as
+      (TaskAttachment&{content?:Uint8Array})|undefined;
+    if(!row)throw Error(TASK_ATTACHMENT_ERRORS.missing);
+    return row;
+  }
+
+  removeTaskAttachment(raw:unknown):TaskAttachment[]{
+    const {taskId,id}=parseTaskAttachmentRef(raw);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      this.requireAttachmentParent(taskId);
+      const removed=this.db.prepare("DELETE FROM task_attachments WHERE task_id=? AND id=?").run(taskId,id);
+      if(Number(removed.changes)!==1)throw Error(TASK_ATTACHMENT_ERRORS.missing);
+      const rows=this.listTaskAttachments(taskId);
+      this.db.exec("COMMIT");
+      return rows;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
 
   /** Estimate is local workspace metadata. Do not touch the task DTO or its sync outbox. */

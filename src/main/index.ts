@@ -1,3 +1,5 @@
+import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task-attachment-model";
+import {readPickedTaskAttachment,saveTaskAttachmentCopy} from "./task-attachment-files";
 import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
 import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, globalShortcut, Menu, Tray, nativeImage, type IpcMainInvokeEvent } from "electron";
@@ -405,6 +407,43 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.tasksRemove, (event, id: unknown) => {
     requireTrustedSender(event);
     return localStore().removeTask(id);
+  });
+  handle(IPC_CHANNELS.taskAttachmentsList,(event,taskId:unknown)=>{
+    requireTrustedSender(event);
+    return localStore().listTaskAttachments(taskId);
+  });
+  handle(IPC_CHANNELS.taskAttachmentsPick,async(event,taskId:unknown)=>{
+    requireTrustedSender(event);
+    localStore().listTaskAttachments(taskId);
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Attachment picker requires a trusted window");
+    const selected=await dialog.showOpenDialog(owner,{
+      title:"选择要复制到本机任务的附件",properties:["openFile"],
+      filters:[{name:"学习资料",extensions:[...TASK_ATTACHMENT_EXTENSIONS]}],
+    });
+    if(selected.canceled||selected.filePaths.length!==1)return null;
+    const file=await readPickedTaskAttachment(selected.filePaths[0]);
+    requireTrustedSender(event);
+    return localStore().addTaskAttachment(taskId,file);
+  });
+  handle(IPC_CHANNELS.taskAttachmentsExport,async(event,ref:unknown)=>{
+    requireTrustedSender(event);
+    const {name}=localStore().readTaskAttachment(ref);
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Attachment export requires a trusted window");
+    const selected=await dialog.showSaveDialog(owner,{
+      title:"另存附件副本",defaultPath:name,
+      filters:[{name:"原附件格式",extensions:[taskAttachmentExtension(name)]}],
+    });
+    if(selected.canceled||!selected.filePath)return false;
+    requireTrustedSender(event);
+    const {content}=localStore().readTaskAttachment(ref,true);
+    await saveTaskAttachmentCopy(selected.filePath,name,content);
+    return true;
+  });
+  handle(IPC_CHANNELS.taskAttachmentsRemove,(event,ref:unknown)=>{
+    requireTrustedSender(event);
+    return localStore().removeTaskAttachment(ref);
   });
   handle(IPC_CHANNELS.taskEstimateRead,(event,id:unknown)=>{
     requireTrustedSender(event);

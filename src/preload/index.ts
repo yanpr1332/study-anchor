@@ -1,3 +1,4 @@
+import type {TaskAttachment,TaskAttachmentRef} from "../shared/task-attachment-model";
 import type {TaskEstimateUpdate} from "../shared/task-estimate-model";
 import type {LocalSubtask,SubtaskMutation} from "../shared/subtask-model";
 import { contextBridge, ipcRenderer } from "electron";
@@ -93,6 +94,14 @@ const desktopApi = Object.freeze({
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.appPing) as Promise<{ ok: true }>,
   getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.appGetVersion) as Promise<string>,
   tasks: Object.freeze({
+    attachments:(taskId:string)=>
+      ipcRenderer.invoke(IPC_CHANNELS.taskAttachmentsList,taskId) as Promise<TaskAttachment[]>,
+    pickAttachment:(taskId:string)=>
+      ipcRenderer.invoke(IPC_CHANNELS.taskAttachmentsPick,taskId) as Promise<TaskAttachment[]|null>,
+    exportAttachment:(ref:TaskAttachmentRef)=>
+      ipcRenderer.invoke(IPC_CHANNELS.taskAttachmentsExport,ref) as Promise<boolean>,
+    removeAttachment:(ref:TaskAttachmentRef)=>
+      ipcRenderer.invoke(IPC_CHANNELS.taskAttachmentsRemove,ref) as Promise<TaskAttachment[]>,
     estimate:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.taskEstimateRead,id) as Promise<number|null>,
     updateEstimate:(input:TaskEstimateUpdate)=>
       ipcRenderer.invoke(IPC_CHANNELS.taskEstimateUpdate,input) as Promise<number|null>,
