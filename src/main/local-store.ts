@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
+import {MAX_TASK_ESTIMATE_MINUTES,TASK_ESTIMATE_STEP,parseTaskEstimateUpdate} from "../shared/task-estimate-model";
 import {MAX_TASK_SUBTASKS,parseSubtaskMutation,type LocalSubtask} from "../shared/subtask-model";
 import {buildFocusInsights,requireFocusTimeZone,type FocusInsightRow}
   from "./focus-insights";
@@ -356,6 +357,15 @@ export class LocalStore {
             revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0)
           );
           CREATE INDEX IF NOT EXISTS idx_task_subtasks_parent ON task_subtasks(parent_id,sequence);
+        `);
+      }
+      if(version<=13){
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS task_estimates(
+            task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+            minutes INTEGER NOT NULL CHECK(typeof(minutes)='integer' AND
+              minutes BETWEEN ${TASK_ESTIMATE_STEP} AND ${MAX_TASK_ESTIMATE_MINUTES} AND minutes%${TASK_ESTIMATE_STEP}=0)
+          );
         `);
       }
       this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
@@ -1188,6 +1198,29 @@ export class LocalStore {
           patch.dueDate !== undefined ? 1 : 0, patch.id);
     }
     return this.findTask(patch.id)!;
+  }
+
+  /** Estimate is local workspace metadata. Do not touch the task DTO or its sync outbox. */
+  readTaskEstimate(raw:unknown):number|null{
+    const id=parseTaskId(raw);
+    if(!this.findTask(id)?.visible)throw Error("这个任务已隐藏或不存在。");
+    const row=this.db.prepare("SELECT minutes FROM task_estimates WHERE task_id=?")
+      .get(id) as {minutes:number}|undefined;
+    return row?.minutes??null;
+  }
+
+  updateTaskEstimate(raw:unknown):number|null{
+    const {taskId,minutes,expectedMinutes}=parseTaskEstimateUpdate(raw);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      if(this.readTaskEstimate(taskId)!==expectedMinutes)
+        throw Error("预计耗时已改变，请重新载入后再保存。");
+      if(minutes===null)this.db.prepare("DELETE FROM task_estimates WHERE task_id=?").run(taskId);
+      else this.db.prepare(`INSERT INTO task_estimates(task_id,minutes) VALUES(?,?)
+        ON CONFLICT(task_id) DO UPDATE SET minutes=excluded.minutes`).run(taskId,minutes);
+      this.db.exec("COMMIT");
+      return minutes;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
 
   listSubtasks(input:unknown):LocalSubtask[]{

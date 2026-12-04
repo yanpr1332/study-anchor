@@ -406,6 +406,14 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return localStore().removeTask(id);
   });
+  handle(IPC_CHANNELS.taskEstimateRead,(event,id:unknown)=>{
+    requireTrustedSender(event);
+    return localStore().readTaskEstimate(id);
+  });
+  handle(IPC_CHANNELS.taskEstimateUpdate,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return localStore().updateTaskEstimate(input);
+  });
   handle(IPC_CHANNELS.taskSubtasksList,(event,id:unknown)=>{
     requireTrustedSender(event);
     return localStore().listSubtasks(id);
@@ -1651,7 +1659,7 @@ app.whenReady().then(async () => {
       // latest-window refresh; old history pages remain disabled.
     }
     planningStore = new PlanningStore(join(app.getPath("userData"), "study-anchor-planning.sqlite"),
-      ()=>fixedCalendar().busySlots());
+      ()=>fixedCalendar().busySlots(),id=>localStore().readTaskEstimate(id));
     aiLedger = new AIUsageLedger(join(app.getPath("userData"), "study-anchor-ai-usage.sqlite"));
     aiService = new AIService(
       new AIKeyVault(join(app.getPath("userData"), "study-anchor-ai.enc"), safeStorage),

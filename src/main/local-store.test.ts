@@ -1,3 +1,4 @@
+import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalStore } from "./local-store";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -317,7 +318,7 @@ describe("local-first SQLite store", () => {
       expect(upgraded.getPendingPersonalSyncPull(OWNER_A)).toBeNull();
       upgraded.close();
       const check=new DatabaseSync(file,{readOnly:true});
-      expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(13);
+      expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(LOCAL_DB_SCHEMA_VERSION);
       check.close();
     }finally{rmSync(directory,{recursive:true,force:true});}
   });

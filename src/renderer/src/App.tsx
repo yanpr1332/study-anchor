@@ -18,6 +18,7 @@ import StudyPlanner from "./StudyPlanner";
 import FixedCalendarPanel from "./FixedCalendarPanel";
 import TaskSchedulePanel from "./TaskSchedulePanel";
 import TaskSubtasks from "./TaskSubtasks";
+import TaskEstimate from "./TaskEstimate";
 import type { CalendarDisplayEvent } from "../../shared/canvas-calendar-model";
 import Workbench from "./Workbench";
 import WorkbenchAppearance,{WorkbenchBackdrop} from "./WorkbenchAppearance";
@@ -892,7 +893,10 @@ export default function App() {
                     {editingId && <button className="secondary-button full-width" type="button" onClick={resetTaskForm}>取消编辑</button>}
                   </form>
                   {editingId&&runtime==="connected"&&tasks.some(task=>task.id===editingId&&task.visible)&&
-                    <TaskSubtasks key={editingId} taskId={editingId} disabled={busy}/>}
+                    <div key={editingId}>
+                      <TaskEstimate taskId={editingId} disabled={busy}/>
+                      <TaskSubtasks taskId={editingId} disabled={busy}/>
+                    </div>}
                   <p className="privacy-note">截止日期不等于学习执行时段；计划时间可在「学习规划」中安排。任务仅保存在此设备。</p>
                 </section>}
               </div>

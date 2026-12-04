@@ -128,6 +128,8 @@ export const IPC_CHANNELS = {
   canvasSetCourseEnabled: "canvas:set-course-enabled",
   canvasSyncUpdated: "canvas:sync-updated",
   tasksVisibility: "tasks:visibility",
+  taskEstimateRead: "tasks:estimate-read",
+  taskEstimateUpdate: "tasks:estimate-update",
   taskSubtasksList: "tasks:subtasks-list",
   taskSubtasksMutate: "tasks:subtasks-mutate",
   mailStatus: "mail:status",

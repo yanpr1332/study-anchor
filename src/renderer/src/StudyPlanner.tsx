@@ -141,7 +141,7 @@ export default function StudyPlanner({onChanged}:{
             <input type="time" required step={900} value={settings.dailyEnd}
               onChange={event=>setSettings({...settings,dailyEnd:event.target.value})}/>
           </label>
-          <label>每项任务预计学习时间
+          <label>未设置预计耗时的任务默认时长
             <select value={settings.minutesPerTask}
               onChange={event=>setSettings({...settings,minutesPerTask:Number(event.target.value)})}>
               {[15,30,45,60,75,90,105,120].map(n=><option key={n} value={n}>{n} 分钟</option>)}
@@ -151,7 +151,7 @@ export default function StudyPlanner({onChanged}:{
             {busy?"规划中…":"生成候选（不会修改正式日历）"}
           </button>
         </form>
-        <p className="privacy-note">每个未完成任务在一次建议中最多安排一段。时长是估算值，可重新生成不同规划；没有 AI 或考试智能拆分。</p>
+        <p className="privacy-note">每个未完成任务在一次建议中最多安排一段。已设置的本机预计耗时优先；修改后重新生成候选，不会改动已确认的时间块。</p>
       </section>
       <section className="panel planner-proposal">
         <div className="panel-heading">
