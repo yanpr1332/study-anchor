@@ -1079,3 +1079,11 @@ input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disab
 .agenda-date.agenda-drop-target{outline:2px solid var(--accent);outline-offset:-3px;background:var(--tint)}
 .agenda-move-preview{margin:10px 0;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
 .agenda-move-preview select{max-width:260px}
+
+.task-subtasks{margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
+.task-subtasks header{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.task-subtasks ul{padding:0;margin:10px 0;list-style:none;display:grid;gap:8px}
+.task-subtasks li{padding:8px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+.task-subtasks li>.button-row,.task-subtasks li>form{margin-top:6px}
+.task-subtasks form{gap:8px}
+.task-subtasks input[type="checkbox"]{width:auto}

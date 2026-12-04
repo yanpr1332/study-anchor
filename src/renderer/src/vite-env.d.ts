@@ -1,3 +1,4 @@
+import type {LocalSubtask,SubtaskMutation} from "../../shared/subtask-model";
 /// <reference types="vite/client" />
 
 import type {
@@ -81,6 +82,8 @@ declare global {
       searchLocal: (query:string) => Promise<import("../../shared/global-search-model").GlobalSearchResult>;
       getVersion: () => Promise<string>;
       tasks: {
+        subtasks:(id:string)=>Promise<LocalSubtask[]>;
+        mutateSubtask:(input:SubtaskMutation)=>Promise<LocalSubtask[]>;
         list: () => Promise<LocalTask[]>;
         create: (input: CreateTaskInput) => Promise<LocalTask>;
         update: (input: UpdateTaskInput) => Promise<LocalTask>;

@@ -406,6 +406,14 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return localStore().removeTask(id);
   });
+  handle(IPC_CHANNELS.taskSubtasksList,(event,id:unknown)=>{
+    requireTrustedSender(event);
+    return localStore().listSubtasks(id);
+  });
+  handle(IPC_CHANNELS.taskSubtasksMutate,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return localStore().mutateSubtask(input);
+  });
   handle(IPC_CHANNELS.tasksVisibility, (event, input: unknown) => {
     requireTrustedSender(event);
     if (!input || typeof input !== "object" || Array.isArray(input)) {

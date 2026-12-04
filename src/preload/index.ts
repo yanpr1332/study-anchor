@@ -1,3 +1,4 @@
+import type {LocalSubtask,SubtaskMutation} from "../shared/subtask-model";
 import { contextBridge, ipcRenderer } from "electron";
 import { IPC_CHANNELS } from "../shared/ipc-channels";
 import type {
@@ -91,6 +92,9 @@ const desktopApi = Object.freeze({
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.appPing) as Promise<{ ok: true }>,
   getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.appGetVersion) as Promise<string>,
   tasks: Object.freeze({
+    subtasks:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.taskSubtasksList,id) as Promise<LocalSubtask[]>,
+    mutateSubtask:(input:SubtaskMutation)=>
+      ipcRenderer.invoke(IPC_CHANNELS.taskSubtasksMutate,input) as Promise<LocalSubtask[]>,
     list: () => ipcRenderer.invoke(IPC_CHANNELS.tasksList) as Promise<LocalTask[]>,
     create: (input: CreateTaskInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.tasksCreate, input) as Promise<LocalTask>,

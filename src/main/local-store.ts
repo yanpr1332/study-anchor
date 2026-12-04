@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
+import {MAX_TASK_SUBTASKS,parseSubtaskMutation,type LocalSubtask} from "../shared/subtask-model";
 import {buildFocusInsights,requireFocusTimeZone,type FocusInsightRow}
   from "./focus-insights";
 import {parseRewardCreate,parseRewardEdit,parseRewardRedeem,virtualFocusLevel}
@@ -342,6 +343,19 @@ export class LocalStore {
             task_id TEXT,
             early_exit TEXT CHECK(early_exit IN ('manual','protection'))
           );
+        `);
+      }
+      if(version<=12){
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS task_subtasks(
+            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+            id TEXT NOT NULL UNIQUE,
+            parent_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 120),
+            completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1)),
+            revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0)
+          );
+          CREATE INDEX IF NOT EXISTS idx_task_subtasks_parent ON task_subtasks(parent_id,sequence);
         `);
       }
       this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
@@ -1174,6 +1188,43 @@ export class LocalStore {
           patch.dueDate !== undefined ? 1 : 0, patch.id);
     }
     return this.findTask(patch.id)!;
+  }
+
+  listSubtasks(input:unknown):LocalSubtask[]{
+    const taskId=parseTaskId(input);
+    if(!this.findTask(taskId)?.visible)throw Error("这个任务已隐藏或不存在。");
+    const rows=this.db.prepare("SELECT id,title,completed,revision FROM task_subtasks WHERE parent_id=? ORDER BY sequence")
+      .all(taskId) as unknown as Array<{id:string;title:string;completed:number;revision:number}>;
+    return rows.map(({id,title,completed,revision})=>({id,title,completed:completed===1,revision}));
+  }
+
+  /** Independent, local-only checklist. Do not touch the parent or its sync outbox. */
+  mutateSubtask(raw:unknown):LocalSubtask[]{
+    const req=parseSubtaskMutation(raw);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      if(!this.findTask(req.taskId)?.visible)throw Error("这个任务已隐藏或不存在。");
+      if(req.action==="create"){
+        const {n}=this.db.prepare("SELECT COUNT(*) AS n FROM task_subtasks WHERE parent_id=?")
+          .get(req.taskId) as {n:number};
+        if(n>=MAX_TASK_SUBTASKS)throw Error("每个任务最多保存 "+MAX_TASK_SUBTASKS+" 个子任务。");
+        this.db.prepare("INSERT INTO task_subtasks(id,parent_id,title) VALUES(?,?,?)")
+          .run(randomUUID(),req.taskId,req.title);
+      }else{
+        const args=[req.taskId,req.id,req.revision] as const;
+        const filter=" WHERE parent_id=? AND id=? AND revision=?";
+        const changed=req.action==="remove"
+          ?this.db.prepare("DELETE FROM task_subtasks"+filter).run(...args)
+          :req.action==="rename"
+            ?this.db.prepare("UPDATE task_subtasks SET title=?,revision=revision+1"+filter).run(req.title,...args)
+            :this.db.prepare("UPDATE task_subtasks SET completed=?,revision=revision+1"+filter)
+              .run(req.completed?1:0,...args);
+        if(Number(changed.changes)!==1)throw Error("这条子任务已修改或删除，请重新载入后再试。");
+      }
+      const rows=this.listSubtasks(req.taskId);
+      this.db.exec("COMMIT");
+      return rows;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
 
   /** Delete personal tasks; a linked Canvas task is hidden for six months instead. */
