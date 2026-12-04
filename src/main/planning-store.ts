@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import type { LocalTask } from "../shared/local-model";
-import { parseTaskId } from "../shared/local-model";
+import { isActiveTask,parseTaskId } from "../shared/local-model";
 import type { AIPlanSlot } from "../shared/ai-plan-model";
 import {timesOverlap,type BusySlot} from "../shared/fixed-calendar-model";
 import {
@@ -175,7 +175,7 @@ export class PlanningStore {
     const today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,"0"),
       String(now.getDate()).padStart(2,"0")].join("-");
     if(settings.startDate<today)throw Error("Planning window is already in the past");
-    const taskMap=new Map(selectedTasks.filter(t=>t.visible&&!t.completed).map(t=>[t.id,t]));
+    const taskMap=new Map(selectedTasks.filter(isActiveTask).map(t=>[t.id,t]));
     const known=new Set<string>();
     const already=this.listCommitted();
     const fixed=this.fixedBusy();
@@ -265,7 +265,7 @@ export class PlanningStore {
     const taskMap=new Map(tasks.map(t=>[t.id,t]));
     for(const b of chosen){
       const current=taskMap.get(b.taskId);
-      if(!current || !current.visible || current.completed ||
+      if(!current || !isActiveTask(current) ||
         current.updatedAt!==b.taskUpdatedAt || current.dueDate!==b.taskDueDate)
         throw Error("A task changed since preview; regenerate the plan before applying");
       if(existing.some(x=>x.taskId===b.taskId))
@@ -293,7 +293,7 @@ export class PlanningStore {
   createManualBlock(raw:unknown,tasks:LocalTask[],now=new Date()):PlanBlock {
     const input=parseManualBlockInput(raw);
     const task=tasks.find(x=>x.id===input.taskId);
-    if(!task||!task.visible||task.completed)throw Error("Choose a visible, incomplete task");
+    if(!task||!isActiveTask(task))throw Error("Choose a visible, incomplete task");
     if(this.listCommitted().length>=500)throw Error("Too many committed study blocks");
     this.ensureFree(input);
     const id=randomUUID(),proposalId=randomUUID(),batchId=randomUUID();

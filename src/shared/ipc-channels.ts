@@ -100,6 +100,7 @@ export const IPC_CHANNELS = {
   aiProjectAudit: "ai:project-audit",
   tasksList: "tasks:list",
   tasksCreate: "tasks:create",
+  tasksStatus: "tasks:status",
   tasksUpdate: "tasks:update",
   tasksRemove: "tasks:remove",
   focusList: "focus:list",

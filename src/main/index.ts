@@ -400,6 +400,10 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return localStore().createTask(input);
   });
+  handle(IPC_CHANNELS.tasksStatus,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return localStore().setTaskStatus(input);
+  });
   handle(IPC_CHANNELS.tasksUpdate, (event, input: unknown) => {
     requireTrustedSender(event);
     return localStore().updateTask(input);

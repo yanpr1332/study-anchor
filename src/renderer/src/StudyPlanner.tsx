@@ -151,7 +151,7 @@ export default function StudyPlanner({onChanged}:{
             {busy?"规划中…":"生成候选（不会修改正式日历）"}
           </button>
         </form>
-        <p className="privacy-note">每个未完成任务在一次建议中最多安排一段。已设置的本机预计耗时优先；修改后重新生成候选，不会改动已确认的时间块。</p>
+        <p className="privacy-note">只为待办和进行中的任务生成建议，每次最多安排一段。已设置的本机预计耗时优先；修改后重新生成候选，不会改动已确认的时间块。</p>
       </section>
       <section className="panel planner-proposal">
         <div className="panel-heading">

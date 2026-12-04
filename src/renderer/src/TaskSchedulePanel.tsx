@@ -1,3 +1,4 @@
+import {isActiveTask} from "../../shared/local-model";
 import { useEffect, useState, type FormEvent } from "react";
 import type { LocalTask } from "../../shared/local-model";
 import type { PlanBlock } from "../../shared/planning-model";
@@ -16,7 +17,7 @@ export default function TaskSchedulePanel({day,tasks,blocks,onChanged}:{
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
-  const available=tasks.filter(t=>t.visible&&!t.completed);
+  const available=tasks.filter(isActiveTask);
   const dayBlocks=blocks.filter(block=>block.day===day);
 
   useEffect(()=>{
