@@ -846,6 +846,7 @@ export default function App() {
                     <CalendarAgenda view={calendarView} selectedDay={selectedDate}
                       today={today} tasks={tasks} blocks={plannedBlocks} events={fixedEvents} sessions={sessions}
                       onSelectDate={selectCalendarDate} onEditTask={editTask}
+                      onMoveBlock={input=>window.desktop.planning.editBlock(input)} onReloadBlocks={refreshPlanning}
                       searchHit={searchHit?.kind==="calendar"?searchHit:undefined}/>}
                   </section>
                   <section className="panel planned-day-panel">

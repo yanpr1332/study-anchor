@@ -313,17 +313,24 @@ export class PlanningStore {
   /** Update one already-confirmed block; avoid both fixed classes and study plans. */
   updateCommittedBlock(raw:unknown):PlanBlock {
     const edit=parseCommittedBlockEdit(raw);
-    const current=this.db.prepare("SELECT * FROM plan_blocks WHERE id=? AND state='applied'")
-      .get(edit.blockId) as unknown as BlockRow|undefined;
-    if(!current)throw Error("Confirmed study block not found");
-    this.ensureFree(edit,edit.blockId);
-    const changed=this.db.prepare("UPDATE plan_blocks SET day=?,start_minute=?,duration_minutes=? " +
-      "WHERE id=? AND state='applied'")
-      .run(edit.day,edit.startMinute,edit.durationMinutes,edit.blockId);
-    if(Number(changed.changes)!==1)throw Error("Confirmed study block not found");
-    const updated=this.db.prepare("SELECT * FROM plan_blocks WHERE id=?")
-      .get(edit.blockId) as unknown as BlockRow;
-    return toBlock(updated);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const current=this.db.prepare("SELECT * FROM plan_blocks WHERE id=? AND state='applied'")
+        .get(edit.blockId) as unknown as BlockRow|undefined;
+      if(!current)throw Error("Confirmed study block not found");
+      if(edit.expected&&(current.day!==edit.expected.day||
+        current.start_minute!==edit.expected.startMinute||current.duration_minutes!==edit.expected.durationMinutes))
+        throw Error("学习时间块已改变，未覆盖较新的安排。请重新选择。");
+      this.ensureFree(edit,edit.blockId);
+      const changed=this.db.prepare("UPDATE plan_blocks SET day=?,start_minute=?,duration_minutes=? " +
+        "WHERE id=? AND state='applied'")
+        .run(edit.day,edit.startMinute,edit.durationMinutes,edit.blockId);
+      if(Number(changed.changes)!==1)throw Error("Confirmed study block not found");
+      const updated=this.db.prepare("SELECT * FROM plan_blocks WHERE id=?")
+        .get(edit.blockId) as unknown as BlockRow;
+      this.db.exec("COMMIT");
+      return toBlock(updated);
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
 
   /** Delete only the selected calendar block, not its parent task or other batch entries. */

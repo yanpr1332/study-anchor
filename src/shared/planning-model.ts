@@ -51,11 +51,11 @@ export interface ManualBlockInput {
   startMinute: number;
   durationMinutes: number;
 }
-export interface CommittedBlockEditInput {
+export type ScheduleSlot=Pick<PlanBlock,"day"|"startMinute"|"durationMinutes">;
+export interface CommittedBlockEditInput extends ScheduleSlot {
   blockId: string;
-  day: string;
-  startMinute: number;
-  durationMinutes: number;
+  /** Reject stale moves and undo when this block no longer occupies the expected slot. */
+  expected?:ScheduleSlot;
 }
 export function parseManualBlockInput(raw:unknown):ManualBlockInput {
   if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid manual schedule");
@@ -68,10 +68,20 @@ export function parseManualBlockInput(raw:unknown):ManualBlockInput {
 export function parseCommittedBlockEdit(raw:unknown):CommittedBlockEditInput {
   if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid schedule update");
   const x=raw as Record<string,unknown>;
-  if(Object.keys(x).sort().join(",")!=="blockId,day,durationMinutes,startMinute")
+  const fields=Object.keys(x).sort().join(",");
+  if(fields!=="blockId,day,durationMinutes,startMinute"&&
+    fields!=="blockId,day,durationMinutes,expected,startMinute")
     throw Error("Unexpected schedule update field");
+  let expected:ScheduleSlot|undefined;
+  if(fields.includes("expected")){
+    if(!x.expected||typeof x.expected!=="object"||Array.isArray(x.expected)||
+      Object.keys(x.expected).sort().join(",")!=="day,durationMinutes,startMinute")
+      throw Error("Invalid expected study block slot");
+    const before=x.expected as Record<string,unknown>;
+    expected=parseScheduleSlot(before.day,before.startMinute,before.durationMinutes);
+  }
   return {blockId:parseTaskId(x.blockId),
-    ...parseScheduleSlot(x.day,x.startMinute,x.durationMinutes)};
+    ...parseScheduleSlot(x.day,x.startMinute,x.durationMinutes),...(expected?{expected}:{})};
 }
 /** Five-minute precision; manual blocks cannot cross a civil day. */
 function parseScheduleSlot(day:unknown,startMinute:unknown,durationMinutes:unknown):

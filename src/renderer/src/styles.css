@@ -1073,3 +1073,9 @@ input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disab
   .connector-page .connector-list li{flex-wrap:wrap}
   .connector-page .connector-list li>div{flex:1 1 160px}
 }
+
+/* Week view rescheduling: only confirmed study entries can be dragged. */
+.agenda-entry[draggable="true"]{cursor:grab}
+.agenda-date.agenda-drop-target{outline:2px solid var(--accent);outline-offset:-3px;background:var(--tint)}
+.agenda-move-preview{margin:10px 0;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.agenda-move-preview select{max-width:260px}
