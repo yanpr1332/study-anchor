@@ -3,7 +3,7 @@ import {DEFAULT_NOTICE_PREFS,NOTICE_PREF_KEY,NOTIFICATION_FILTERS,markNoticeRead
   type LocalNotice,type NoticeFeed,type NoticeKind,type NoticePrefs,type NoticeTarget} from "../../shared/notification-center-model";
 import "./NotificationCenter.css";
 
-const LABELS:Record<NoticeKind,string>={deadline:"截止提醒",mail:"近期邮件",team:"小组动态",sync:"同步异常"};
+const LABELS:Record<NoticeKind,string>={deadline:"截止提醒",calendar:"日历提醒",mail:"近期邮件",team:"小组动态",sync:"同步异常"};
 function loadPrefs():NoticePrefs{
   try{return parseNoticePrefs(window.localStorage.getItem(NOTICE_PREF_KEY));}
   catch{return DEFAULT_NOTICE_PREFS;}

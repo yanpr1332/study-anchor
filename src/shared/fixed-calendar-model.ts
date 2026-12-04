@@ -1,6 +1,6 @@
 import { dayOffset,validCivilDay } from "./planning-model";
 
-export const CALENDAR_DB_SCHEMA_VERSION=7;
+export const CALENDAR_DB_SCHEMA_VERSION=8;
 export const MAX_FIXED_DELETE_BATCHES=20;
 export interface DeletedFixedEventBatch {
   id:string;title:string;deletedAt:string;count:number;firstDay:string;lastDay:string;
@@ -19,6 +19,8 @@ export interface FixedEvent {
   source:"manual"|"ics";
   createdAt:string;
   details?:FixedEventDetails;
+  /** Only on local display copies; never included in personal sync or ICS. */
+  reminderMinutes?:number[];
 }
 export type FixedEventDraft=Pick<FixedEvent,"title"|"day"|"startMinute"|"durationMinutes"> & {sourceUid:string|null;seriesKey?:string|null};
 export const MAX_FIXED_TERM_WEEKS=27;

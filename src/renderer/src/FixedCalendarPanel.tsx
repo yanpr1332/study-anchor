@@ -6,6 +6,7 @@ import {
 } from "../../shared/fixed-calendar-model";
 import type {CalendarDisplayEvent,CanvasCalendarFixedEvent} from "../../shared/canvas-calendar-model";
 import {dayOffset,minuteString,parseMinute} from "../../shared/planning-model";
+import FixedReminderEditor from "./FixedReminderEditor";
 import "./fixed-calendar-recurrence.css";
 
 function errorText(e:unknown):string{return e instanceof Error?e.message:"日历操作失败";}
@@ -42,7 +43,8 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [deleted,setDeleted]=useState<DeletedFixedEventBatch[]|null>(null);
-  useEffect(()=>{setPreview(null);setEditing(null);setEditDay(day);setLocation("");setNotes("");resetRecurrence();},[day,resetRecurrence]);
+  const [reminding,setReminding]=useState<string|null>(null);
+  useEffect(()=>{setPreview(null);setEditing(null);setReminding(null);setEditDay(day);setLocation("");setNotes("");resetRecurrence();},[day,resetRecurrence]);
   async function run(callback:()=>Promise<void>):Promise<void>{
     if(busy)return;
     setBusy(true);setError("");setNotice("");
@@ -136,7 +138,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
       const restored=await window.desktop.calendar.restoreDeleted(batch.id);
       setDeleted(await window.desktop.calendar.listDeleted());
       await onChanged();
-      setNotice("已恢复 "+restored+" 条本机事项。未重新开启同步。");
+      setNotice("已恢复 "+restored+" 条本机事项。未重新开启同步或旧提醒。");
     });
   }
   async function discardDeleted(batch:DeletedFixedEventBatch):Promise<void>{
@@ -280,6 +282,19 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
         {item.source==="manual"&&item.details?.notes&&<details className="fixed-event-notes">
           <summary>查看本机备注</summary><p>{item.details.notes}</p>
         </details>}
+        {item.source==="manual"&&<>
+          <button className="text-button" disabled={busy} type="button" aria-expanded={reminding===item.id}
+            onClick={()=>setReminding(reminding===item.id?null:item.id)}>
+            {reminding===item.id?"收起提醒":item.reminderMinutes?.length
+              ?"提醒（"+item.reminderMinutes.length+"）":"设置本次提醒"}
+          </button>
+          {reminding===item.id&&<FixedReminderEditor key={item.id} item={item} busy={busy}
+            onSave={minutes=>run(async()=>{
+              await window.desktop.calendar.setReminders({id:item.id,minutes});
+              await onChanged();
+              setNotice(minutes.length?"已保存本次事项的提醒。":"本次事项的提醒已关闭。");
+            })}/>}
+        </>}
         {item.startMinute+item.durationMinutes<1440&&<button className="text-button" disabled={busy}
           onClick={()=>beginEdit(item)}>编辑本次事项</button>}
         {item.seriesId&&<button className="text-button" disabled={busy}

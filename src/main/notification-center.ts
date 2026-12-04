@@ -2,7 +2,8 @@ import {createHash,randomUUID} from "node:crypto";
 import type {LocalTask} from "../shared/local-model";
 import type {MailRecord} from "../shared/mail-model";
 import type {LocalNotice,NoticeFeed,NoticeKind} from "../shared/notification-center-model";
-import {dayOffset,validCivilDay} from "../shared/planning-model";
+import {fixedReminderStart,fixedReminderState,reminderLabel,type FixedReminderCandidate} from "../shared/fixed-reminder-model";
+import {dayOffset,minuteString,validCivilDay} from "../shared/planning-model";
 import {taskVisible,type CanvasSearchScope} from "./global-search";
 
 type MailError={account:string;at:string|null};
@@ -10,6 +11,7 @@ type CanvasError={at:string|null;scope:string|null};
 type Activity={scope:string;stamp:number;id:string;workspace?:string};
 export interface NoticeSources {
   tasks:()=>readonly LocalTask[];
+  reminders?:(firstDay:string,lastDay:string)=>readonly FixedReminderCandidate[];
   canvasScope:CanvasSearchScope|null;
   mailAccount:string|null;
   mail:(account:string)=>readonly MailRecord[];
@@ -64,6 +66,18 @@ export class NotificationCenter {
         return {id:id("task",t.id,day),kind:"deadline",title:text(t.title),detail,
           target:{kind:"record",hit:{kind:"tasks",id:t.id,day,title:text(t.title),detail}}};
       }));
+    add("calendar",()=>Array.from(source.reminders?.(today,dayOffset(today,2))??[])
+      .flatMap(rule=>{
+        const start=fixedReminderStart(rule.day,rule.startMinute);
+        if(start===null||fixedReminderState(start,rule.minutes,timestamp)!=="due")return [];
+        const title=text(rule.title),detail=reminderLabel(rule.minutes)+" · "+rule.day+" "+minuteString(rule.startMinute);
+        return [{due:start-rule.minutes*60_000,notice:{
+          id:id("calendar-reminder",rule.id,rule.day,rule.startMinute,start,rule.minutes),kind:"calendar" as const,
+          title,detail,target:{kind:"record" as const,hit:{
+            kind:"calendar" as const,eventKind:"fixed" as const,id:rule.id,title,detail,day:rule.day,
+          }},
+        }}];
+      }).sort((a,b)=>b.due-a.due).map(row=>row.notice));
     add("mail",()=>source.mailAccount?source.mail(source.mailAccount).filter(m=>m.account===source.mailAccount&&
       recent(timestamp,m.receivedAt,MAIL_MS)).sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt)).map(m=>{
         const title=text(m.subject),detail=text(m.from);

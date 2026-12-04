@@ -8,6 +8,7 @@ import type {
   PersonalSyncChange, PersonalSyncConflict, PersonalSyncCandidate, ManualCalendarSnapshot,
   PersonalSyncConflictRecord, PersonalSyncResolutionRequest,
 } from "../shared/personal-sync-contract";
+import {FIXED_REMINDER_MINUTES,parseFixedReminderSettings,type FixedReminderCandidate} from "../shared/fixed-reminder-model";
 import { dayOffset } from "../shared/planning-model";
 import { toLocalCanvasSlot,type CanvasCalendarEvent,type CanvasCalendarFixedEvent,
   type CanvasCalendarSyncResult } from "../shared/canvas-calendar-model";
@@ -169,6 +170,20 @@ export class FixedCalendarStore {
             start_minute INTEGER NOT NULL, duration_minutes INTEGER NOT NULL,
             created_at TEXT NOT NULL, local_location TEXT, local_notes TEXT,
             PRIMARY KEY(batch_id,id)
+          );
+          PRAGMA user_version=7;
+        `);
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
+    }
+    if(version<=7){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS fixed_event_reminders(
+            event_id TEXT NOT NULL REFERENCES fixed_events(id) ON DELETE CASCADE,
+            minutes INTEGER NOT NULL CHECK(minutes IN (${FIXED_REMINDER_MINUTES.join(",")})),
+            PRIMARY KEY(event_id,minutes)
           );
           PRAGMA user_version=${CALENDAR_DB_SCHEMA_VERSION};
         `);
@@ -654,6 +669,29 @@ export class FixedCalendarStore {
     return (this.db.prepare("SELECT * FROM fixed_events ORDER BY day,start_minute,id")
       .all() as unknown as EventRow[]).map(fromRow);
   }
+  /** An explicit per-occurrence preference; no personal-sync mutation. */
+  setManualReminders(input:unknown):void{
+    const {id,minutes}=parseFixedReminderSettings(input);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      if(!this.db.prepare("SELECT 1 FROM fixed_events WHERE id=? AND source='manual' AND source_uid IS NULL").get(id))
+        throw Error("只有本机手动事项可以设置提醒");
+      this.db.prepare("DELETE FROM fixed_event_reminders WHERE event_id=?").run(id);
+      const put=this.db.prepare("INSERT INTO fixed_event_reminders(event_id,minutes) VALUES(?,?)");
+      for(const offset of minutes)put.run(id,offset);
+      this.db.exec("COMMIT");
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+
+  listReminderCandidates(firstDay:string,lastDay:string):FixedReminderCandidate[]{
+    return this.db.prepare(`
+      SELECT f.id,f.title,f.day,f.start_minute AS startMinute,r.minutes
+      FROM fixed_events f JOIN fixed_event_reminders r ON r.event_id=f.id
+      WHERE f.source='manual' AND f.source_uid IS NULL AND f.day BETWEEN ? AND ?
+      ORDER BY f.day,f.start_minute,f.id,r.minutes
+    `).all(firstDay,lastDay) as unknown as FixedReminderCandidate[];
+  }
+
   busySlots():BusySlot[]{
     const local=this.list();
     const scope=this.activeCanvasScope();
@@ -684,7 +722,18 @@ export class FixedCalendarStore {
   }
   listForDisplay():CalendarDisplayEvent[]{
     const scope=this.activeCanvasScope();
-    return [...this.list(),...(scope?this.listCanvasEvents(scope.origin,scope.accountId):[])];
+    const offsets=new Map<string,number[]>();
+    const reminders=this.db.prepare("SELECT event_id,minutes FROM fixed_event_reminders ORDER BY minutes")
+      .all() as unknown as {event_id:string;minutes:number}[];
+    for(const row of reminders){
+      const list=offsets.get(row.event_id)??[];
+      list.push(row.minutes);offsets.set(row.event_id,list);
+    }
+    const local=this.list().map(item=>{
+      const minutes=item.source==="manual"?offsets.get(item.id):undefined;
+      return minutes?{...item,reminderMinutes:minutes}:item;
+    });
+    return [...local,...(scope?this.listCanvasEvents(scope.origin,scope.accountId):[])];
   }
   setCanvasEventVisibility(id:unknown,visible:unknown,now=new Date()):boolean{
     if(typeof id!=="string"||!/^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(id)||
