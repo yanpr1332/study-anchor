@@ -151,7 +151,7 @@ describe("FOC-006 private virtual reward ledger",()=>{
     expect(migrated.focusRewards()).toMatchObject({earned:25,spent:0,available:25});
     const upgradedDb=new DatabaseSync(path,{readOnly:true});
     expect((upgradedDb.prepare("PRAGMA user_version").get() as {user_version:number}).user_version)
-      .toBe(12);
+      .toBe(13);
     upgradedDb.close();
   });
 

@@ -17,6 +17,7 @@ import KnowledgeBase from "./KnowledgeBase";
 import StudyPlanner from "./StudyPlanner";
 import FixedCalendarPanel from "./FixedCalendarPanel";
 import TaskSchedulePanel from "./TaskSchedulePanel";
+import TaskSubtasks from "./TaskSubtasks";
 import type { CalendarDisplayEvent } from "../../shared/canvas-calendar-model";
 import Workbench from "./Workbench";
 import WorkbenchAppearance,{WorkbenchBackdrop} from "./WorkbenchAppearance";
@@ -569,8 +570,8 @@ export default function App() {
 
   async function removeTask(task: LocalTask): Promise<void> {
     const prompt = task.source
-      ? `隐藏「${task.title}」？该任务将在本机保留六个月后自动清理，期间可从「隐藏任务」中恢复。Canvas 原始作业不会被删除。`
-      : `确定永久删除「${task.title}」？删除后无法撤销。`;
+      ? `隐藏「${task.title}」？该任务及子任务将在本机保留六个月后自动清理，期间可从「隐藏任务」中恢复。Canvas 原始作业不会被删除。`
+      : `确定永久删除「${task.title}」及本机子任务？删除后无法撤销。`;
     if (!window.confirm(prompt)) return;
     setBusy(true);
     setError("");
@@ -890,6 +891,8 @@ export default function App() {
                     <button className="primary-button full-width" disabled={busy || runtime !== "connected"} type="submit">{busy ? "保存中…" : editingId ? "保存修改" : "创建任务"}</button>
                     {editingId && <button className="secondary-button full-width" type="button" onClick={resetTaskForm}>取消编辑</button>}
                   </form>
+                  {editingId&&runtime==="connected"&&tasks.some(task=>task.id===editingId&&task.visible)&&
+                    <TaskSubtasks key={editingId} taskId={editingId} disabled={busy}/>}
                   <p className="privacy-note">截止日期不等于学习执行时段；计划时间可在「学习规划」中安排。任务仅保存在此设备。</p>
                 </section>}
               </div>

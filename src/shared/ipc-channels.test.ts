@@ -184,6 +184,8 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "tasks:create",
       "tasks:list",
       "tasks:remove",
+      "tasks:subtasks-list",
+      "tasks:subtasks-mutate",
       "tasks:update",
       "tasks:visibility"
     ].sort());

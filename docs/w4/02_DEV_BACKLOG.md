@@ -52,6 +52,7 @@
 | APP-005 / APP-006 | 部分（safeStorage 凭据、明暗主题） | 待真机 |
 | CAL-001 / CAL-003 / CAL-004 / CAL-005 | 已完成（任务 CRUD、ICS 导入导出、Canvas 任务映射与去重） | 单测通过，待真机 |
 | CAL-002 | 月/周/日视图及统一日程已实现；新增学期汇总（[75](../w5/75_P0_SEMESTER_CALENDAR.md)）、手动课程规则（[76](../w5/76_P0_FIXED_RECURRENCE.md)）、本机地点与备注（[77](../w5/77_P0_FIXED_EVENT_DETAILS.md)）及手动事项误删恢复（[78](../w5/78_P0_FIXED_EVENT_RECOVERY.md)） | 本轮自动化通过；双平台 CI 和真实 GUI 待验证 |
+| PRD CAL-05 / CAL-03 | 个人及已导入 Canvas 任务可维护本机子任务，Canvas 刷新不覆盖（[82](../w5/82_P0_LOCAL_TASK_SUBTASKS.md)） | 自动化验证；真实窗口和账号另验 |
 | PRD CAL-06 | 已确认的学习时间可在周视图拖动换日、人工确认和撤销；见 [81](../w5/81_P0_WEEKLY_STUDY_BLOCK_MOVES.md) | 自动化验证；双平台窗口及拖拽待验 |
 | PRD CAL-07 | 新增手动固定事项多次提前提醒及本机状态（[80](../w5/80_P0_FIXED_EVENT_REMINDERS.md)）；现有冲突提示保留 | 自动化验证；双平台 GUI、原生通知与权限诊断尚未验收 |
 | CAN-001 / CAN-002 / CAN-004 / CAN-006 / CAN-007 | 已完成（开发者本机 Personal Token 模式） | 无真实 Token 验收 |
