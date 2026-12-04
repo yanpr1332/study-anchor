@@ -54,7 +54,7 @@ describe("recently deleted manual calendar events",()=>{
     const manifest=readFileSync(join(backup.folder,"manifest.json"),"utf8");
     expect(manifest).not.toMatch(/Private memo|Room 8|Lab/);
     const inspection=await inspectRecoveryFolder(backup.folder);
-    expect(inspection.databases).toMatchObject([{userVersion:7,sha256Verified:true}]);
+    expect(inspection.databases).toMatchObject([{userVersion:CALENDAR_DB_SCHEMA_VERSION,sha256Verified:true}]);
     const destination=dir+"-restored";folders.push(destination);
     await recoverToNewProfile({folder:backup.folder,destination,activeUserData:dir,
       expectedFingerprint:inspection.fingerprint});

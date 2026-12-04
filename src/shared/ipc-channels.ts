@@ -54,6 +54,7 @@ export const IPC_CHANNELS = {
   fixedCalendarEdit: "calendar:fixed-edit",
   fixedCalendarEditSeries: "calendar:fixed-edit-series",
   fixedCalendarDeleteSeries: "calendar:fixed-delete-series",
+  fixedCalendarReminders: "calendar:fixed-reminders",
   fixedCalendarDeletedList: "calendar:fixed-deleted-list",
   fixedCalendarDeletedRestore: "calendar:fixed-deleted-restore",
   fixedCalendarDeletedDiscard: "calendar:fixed-deleted-discard",

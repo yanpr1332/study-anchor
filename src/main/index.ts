@@ -357,6 +357,7 @@ function registerIpcHandlers(): void {
     const canvas=canvasSync?.snapshot(),mail=mailService?.snapshot(),canvasIdentity=canvasSync?.scope();
     return notificationCenter.snapshot({
       tasks:()=>localStore().listTasks(),
+      reminders:(first,last)=>fixedCalendar().listReminderCandidates(first,last),
       canvasScope:contextConnectorTransitions?null:canvasSync?.searchScope()??null,
       mailAccount:!contextConnectorTransitions&&mail?.connected&&!mail.lastError?mail.email:null,
       mail:account=>mailStore?.list(account)??[],
@@ -449,6 +450,10 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.fixedCalendarDeleteSeries,(event,id:unknown)=>{
     requireTrustedSender(event);
     return fixedCalendar().deleteSeries(id);
+  });
+  handle(IPC_CHANNELS.fixedCalendarReminders,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    fixedCalendar().setManualReminders(input);
   });
   handle(IPC_CHANNELS.fixedCalendarDeletedList,event=>{
     requireTrustedSender(event);

@@ -479,6 +479,7 @@ export default function App() {
 
   const refreshCalendar=useCallback(async():Promise<void>=>{
     setFixedEvents(await window.desktop.calendar.list());
+    setWorkbenchRefreshSignal(n=>n+1);
   },[]);
   useEffect(()=>{void refreshCalendar().catch(()=>{});},[refreshCalendar,page]);
 

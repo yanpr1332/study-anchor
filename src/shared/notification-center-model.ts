@@ -1,9 +1,9 @@
 import type {GlobalSearchHit} from "./global-search-model";
 
-export const NOTIFICATION_FILTERS=["deadline","mail","team","sync"] as const;
+export const NOTIFICATION_FILTERS=["deadline","calendar","mail","team","sync"] as const;
 export type NoticeKind=typeof NOTIFICATION_FILTERS[number];
 export type NoticeTarget=
-  | {kind:"record";hit:Extract<GlobalSearchHit,{kind:"tasks"|"mail"}>}
+  | {kind:"record";hit:Extract<GlobalSearchHit,{kind:"tasks"|"calendar"|"mail"}>}
   | {kind:"page";page:"connectors"|"mail"|"team"};
 export interface LocalNotice {
   id:string;kind:NoticeKind;title:string;detail:string;target:NoticeTarget;

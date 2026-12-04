@@ -212,6 +212,7 @@ declare global {
         edit:(input:EditFixedEventInput)=>Promise<FixedEvent>;
         removeSeries:(id:string)=>Promise<number>;
         editSeries:(input:EditFixedSeriesInput)=>Promise<FixedEvent[]>;
+        setReminders:(input:{id:string;minutes:number[]})=>Promise<void>;
         listDeleted:()=>Promise<DeletedFixedEventBatch[]>;
         restoreDeleted:(id:string)=>Promise<number>;
         discardDeleted:(id:string)=>Promise<boolean>;
