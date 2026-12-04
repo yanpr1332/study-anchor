@@ -1,13 +1,24 @@
 import {useEffect,useState} from "react";
-import type {FocusInsights} from "../../shared/local-model";
+import type {FocusInsights,FocusOutcome,FocusOutcomeCounts} from "../../shared/local-model";
 
 interface Props {active:boolean;refreshKey:number;}
+const labels:Record<FocusOutcome,string>={
+  completed:"完整完成",manual:"主动提前结束",protection:"保护中断后结束",unknown:"旧记录：结束原因未知",
+};
+const outcomeNames=Object.keys(labels) as FocusOutcome[];
+const PAGE_SIZE=12;
+function total(outcomes:FocusOutcomeCounts):number{
+  return outcomeNames.reduce((sum,name)=>sum+outcomes[name],0);
+}
 /** Deliberately aggregates in Main, not from the truncated last-500 UI list.
  * No session title, private contents or raw local paths leave the machine. */
 export default function FocusInsightsPanel({active,refreshKey}:Props){
   const [report,setReport]=useState<FocusInsights|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const [range,setRange]=useState<7|30>(7);
+  const [query,setQuery]=useState("");
+  const [page,setPage]=useState(0);
   useEffect(()=>{
     if(!active)return;
     let alive=true;
@@ -22,6 +33,12 @@ export default function FocusInsightsPanel({active,refreshKey}:Props){
   },[active,refreshKey]);
   const week=report?.days.slice(-7)??[];
   const max=Math.max(1,...week.map(x=>x.minutes));
+  const breakdown=range===7?report?.breakdown7:report?.breakdown30;
+  const taskLabel=(id:string|null,title:string|null)=>title??(id?"任务已删除或隐藏":"未关联任务");
+  const matched=breakdown?.tasks.filter(task=>
+    taskLabel(task.taskId,task.taskTitle).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))??[];
+  const pages=Math.max(1,Math.ceil(matched.length/PAGE_SIZE));
+  const current=Math.min(page,pages-1);
   return <section className="panel focus-insights" aria-label="本地专注趋势">
     <div className="eyebrow">FOCUS INSIGHTS · ON DEVICE</div>
     <h2>近期专注趋势</h2>
@@ -62,6 +79,36 @@ export default function FocusInsightsPanel({active,refreshKey}:Props){
           </tr>)}</tbody>
         </table>
       </details>
+      {breakdown&&<details>
+        <summary>按任务和结束原因查看</summary>
+        <label>统计时间段
+          <select value={range} onChange={event=>{setRange(event.target.value==="30"?30:7);setPage(0);}}>
+            <option value={7}>最近 7 天</option><option value={30}>最近 30 天</option>
+          </select>
+        </label>
+        <ul className="kb-review-list" aria-label="结束原因汇总">
+          {outcomeNames.map(outcome=><li key={outcome}>{labels[outcome]}：{breakdown.outcomes[outcome]} 场</li>)}
+        </ul>
+        <label>筛选任务
+          <input value={query} maxLength={120} onChange={event=>{setQuery(event.target.value);setPage(0);}}
+            placeholder="输入任务名称"/>
+        </label>
+        {matched.length?<ul className="kb-review-list" aria-label="按任务统计">
+          {matched.slice(current*PAGE_SIZE,(current+1)*PAGE_SIZE).map(task=><li key={task.taskId??"unassigned"}>
+            <strong>{taskLabel(task.taskId,task.taskTitle)}</strong>
+            <div>{task.minutes} 分钟 · {total(task.outcomes)} 场</div>
+            <small>{outcomeNames.filter(outcome=>task.outcomes[outcome]>0)
+              .map(outcome=>labels[outcome]+" "+task.outcomes[outcome]+" 场").join(" · ")}</small>
+          </li>)}
+        </ul>:<p className="empty-state">{query.trim()?"没有匹配的任务记录。":"此时间段没有专注记录。"}</p>}
+        {pages>1&&<div className="button-row">
+          <button type="button" className="small-button" disabled={current===0} onClick={()=>setPage(current-1)}>上一页</button>
+          <span>第 {current+1} / {pages} 页</span>
+          <button type="button" className="small-button" disabled={current+1===pages} onClick={()=>setPage(current+1)}>下一页</button>
+        </div>}
+        <p className="privacy-note">保护中断后若继续计时，再结束时以最后一次停止方式为准。
+          旧记录没有保存具体原因，不会被推测为主动结束。关联任务不更改任务进度。</p>
+      </details>}
       {report.estimatedSessions>0&&
         <p className="privacy-note">其中 {report.estimatedSessions} 条为旧版估算起止时间的记录；
           它们可计入总量，但不能被当作真实测量的专注时段。</p>}

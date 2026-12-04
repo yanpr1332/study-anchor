@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { FocusSession, FocusSummary, LocalTask, TaskPriority,
-  FocusGuardMode,FocusGuardListMode,FocusGuardStatus } from "../../shared/local-model";
+  FocusGuardMode,FocusGuardListMode,FocusGuardStatus,FocusEarlyExit } from "../../shared/local-model";
 import { formatCalendarSelection, formatDueDate, localDateKey, monthCells } from "./calendar";
 import { parseFocusMinutes } from "./focus-duration";
 import { focusCalendarSegments } from "./focus-calendar";
@@ -58,9 +58,12 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "操作失败，请稍后再试";
 }
 
-function FocusTimer({ onSaved }: { onSaved: () => Promise<void> }) {
+function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:readonly LocalTask[] }) {
   const [minuteText, setMinuteText] = useState("25");
   const [focusTitle, setFocusTitle] = useState("专注学习");
+  const [taskId,setTaskId]=useState("");
+  const taskChoices=tasks.filter(task=>task.visible);
+  const protectedPause=useRef(false);
   const configuredMinutes = parseFocusMinutes(minuteText);
   // Locked during a session; saving cannot use a different preset.
   const plannedMinutes = configuredMinutes ?? 25;
@@ -104,6 +107,8 @@ function FocusTimer({ onSaved }: { onSaved: () => Promise<void> }) {
     sessionId.current = null;
     startedAtRef.current = null;
     finishedAtRef.current = null;
+    protectedPause.current=false;
+    setTaskId("");
   }
 
   async function begin(): Promise<void> {
@@ -136,12 +141,14 @@ function FocusTimer({ onSaved }: { onSaved: () => Promise<void> }) {
       }else if(phase==="paused"){
         deadline.current=Date.now()+remaining*1000;
       }
+      protectedPause.current=false;
       setPhase("running");
     }catch(e){setError(errorMessage(e));}
     finally{setStarting(false);}
   }
 
-  function pause(): void {
+  function pause(reason:FocusEarlyExit="manual"): void {
+    protectedPause.current=reason==="protection";
     void window.desktop.focus.guardStop().then(setGuardStatus)
       .catch(()=>setGuardStatus(null));
     setRemaining(Math.max(0, Math.ceil((deadline.current - Date.now()) / 1000)));
@@ -163,6 +170,8 @@ function FocusTimer({ onSaved }: { onSaved: () => Promise<void> }) {
         plannedMinutes,
         elapsedSeconds: plannedMinutes * 60 - left,
         title: focusTitle,
+        ...(taskId?{taskId}:{}),
+        ...(left>0?{earlyExit:protectedPause.current?"protection" as const:"manual" as const}:{}),
         startedAt: startedAtRef.current ?? undefined,
         endedAt: phase === "finished"
           ? (finishedAtRef.current ?? new Date(deadline.current).toISOString())
@@ -189,6 +198,7 @@ function FocusTimer({ onSaved }: { onSaved: () => Promise<void> }) {
           // External emergency shortcut or timeout: never silently claim a
           // still-enforced protected session.
           setRemaining(Math.max(0,Math.ceil((deadline.current-Date.now())/1000)));
+          protectedPause.current=true;
           setPhase("paused");
           setError("专注窗口保护已退出，计时已暂停，可结束并记录。");
         }
@@ -212,6 +222,16 @@ function FocusTimer({ onSaved }: { onSaved: () => Promise<void> }) {
           disabled={phase !== "idle" || saving}
           onChange={(event)=>setFocusTitle(event.target.value)}
           placeholder="例如：复习线性代数" />
+      </label>
+      <label>关联任务（可选）
+        <select value={taskId} disabled={phase!=="idle"||saving||starting}
+          onChange={event=>setTaskId(event.target.value)}>
+          <option value="">不关联任务</option>
+          {taskId&&!taskChoices.some(task=>task.id===taskId)&&
+            <option value={taskId}>任务已删除或隐藏</option>}
+          {taskChoices.map(task=><option key={task.id} value={task.id}>
+            {task.title}{task.completed?"（任务已完成）":""}</option>)}
+        </select>
       </label>
       <div className="timer-display" role="timer" aria-live="off">{mm}:{ss}</div>
       <fieldset disabled={phase!=="idle"||saving||starting}>
@@ -251,10 +271,11 @@ function FocusTimer({ onSaved }: { onSaved: () => Promise<void> }) {
         {guardStatus.warning&&<span>{guardStatus.warning}</span>}
       </div>}
       {guardStatus?.active&&<button type="button" className="secondary-button"
-        onClick={()=>void window.desktop.focus.guardStop().then(status=>{
-          setGuardStatus(status);
-          if(phase==="running")pause();
-        }).catch(e=>setError(errorMessage(e)))}>
+        onClick={()=>{
+          if(phase==="running")pause("protection");
+          else void window.desktop.focus.guardStop().then(setGuardStatus)
+            .catch(e=>setError(errorMessage(e)));
+        }}>
         紧急解除专注保护</button>}
       <div className="timer-presets">
         {[1, 15, 25, 50].map((minutes) => (
@@ -281,7 +302,7 @@ function FocusTimer({ onSaved }: { onSaved: () => Promise<void> }) {
       {configuredMinutes === null && <p className="error-message" role="alert">请输入 1–180 之间的整数分钟数</p>}
       <div className="button-row centered">
         {phase === "idle" && <button className="primary-button" disabled={starting||configuredMinutes === null || focusTitle.trim().length === 0} onClick={()=>void begin()}>开始专注</button>}
-        {phase === "running" && <button className="secondary-button" onClick={pause}>暂停</button>}
+        {phase === "running" && <button className="secondary-button" onClick={()=>pause()}>暂停</button>}
         {phase === "paused" && <button className="primary-button" disabled={starting} onClick={()=>void begin()}>继续计时</button>}
         {phase === "finished" && <span className="success-text">计时完成，可以保存并领取积分</span>}
         {phase !== "idle" && (
@@ -877,7 +898,7 @@ export default function App() {
             <div className="page-heading"><div><div className="eyebrow">FOCUS & REWARD</div><h1>专注与自律</h1><p>按自己的节奏执行计划，完成或提前结束后点击「记录」即可在本机日历查询实际学习时间。</p></div><span className="count-chip">{summary.points} 积分</span></div>
           )}
           {/* Keep the timer mounted while navigating between modules. */}
-          <div className="focus-layout" hidden={page !== "focus"}><FocusTimer onSaved={refresh} />
+          <div className="focus-layout" hidden={page !== "focus"}><FocusTimer onSaved={refresh} tasks={tasks} />
             <div className="focus-side"><section className="panel"><div className="eyebrow">YOUR PROGRESS</div><h2>累计成绩</h2>
               <div className="focus-summary"><div><strong>{summary.completedSessions}</strong><span>完成场次</span></div><div><strong>{summary.totalMinutes}</strong><span>专注分钟</span></div><div><strong>{summary.points}</strong><span>已获积分</span></div></div>
             </section>

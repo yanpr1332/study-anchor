@@ -1,3 +1,4 @@
+import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
 import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, globalShortcut, Menu, Tray, nativeImage, type IpcMainInvokeEvent } from "electron";
 import { join,basename,extname } from "node:path";
@@ -1592,7 +1593,7 @@ app.whenReady().then(async () => {
   if(sandboxDisabled)report("SANDBOX_DISABLED","app");
   try {
     // Back up older local schemas BEFORE the constructor runs migrations.
-    await backupBeforeMigration(app.getPath("userData"),"study-anchor-tasks.sqlite",11);
+    await backupBeforeMigration(app.getPath("userData"),"study-anchor-tasks.sqlite",LOCAL_DB_SCHEMA_VERSION);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-knowledge.sqlite",6);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-calendar.sqlite",CALENDAR_DB_SCHEMA_VERSION);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-planning.sqlite",2);

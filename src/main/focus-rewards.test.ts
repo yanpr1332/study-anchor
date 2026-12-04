@@ -132,7 +132,7 @@ describe("FOC-006 private virtual reward ledger",()=>{
     expect(()=>virtualFocusLevel(-1)).toThrow();
   });
 
-  it("backups existing v10 database before v11 upgrade and retains earned points",async()=>{
+  it("backs up existing v10 database before upgrade and retains earned points",async()=>{
     const {root,path,store}=fixture();
     earn(store,25);
     const total=store.focusSummary();
@@ -149,10 +149,10 @@ describe("FOC-006 private virtual reward ledger",()=>{
     const migrated=new LocalStore(path);opened.push(migrated);
     expect(migrated.focusSummary()).toEqual(total);
     expect(migrated.focusRewards()).toMatchObject({earned:25,spent:0,available:25});
-    const v11=new DatabaseSync(path,{readOnly:true});
-    expect((v11.prepare("PRAGMA user_version").get() as {user_version:number}).user_version)
-      .toBe(11);
-    v11.close();
+    const upgradedDb=new DatabaseSync(path,{readOnly:true});
+    expect((upgradedDb.prepare("PRAGMA user_version").get() as {user_version:number}).user_version)
+      .toBe(12);
+    upgradedDb.close();
   });
 
   it("does not silently drop ledger history while showing only 100 recent receipts",()=>{

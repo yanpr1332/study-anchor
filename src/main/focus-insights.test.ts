@@ -6,6 +6,9 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {buildFocusInsights,requireFocusTimeZone,type FocusInsightRow} from "./focus-insights";
 import {LocalStore} from "./local-store";
+import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
+import {backupBeforeMigration,createLocalBackup} from "./local-backup";
+import {inspectRecoveryFolder} from "./profile-recovery";
 const row=(ended_at:string,elapsed_seconds=60,completed=1,
   time_source="recorded"):FocusInsightRow=>({
   ended_at,elapsed_seconds,completed,points:completed?Math.floor(elapsed_seconds/60):0,
@@ -124,4 +127,71 @@ describe("FOC-005 local calendar date summaries",()=>{
     expect(today.days.reduce((sum,d)=>sum+d.sessions,0)).toBe(520);
     expect(()=>store.focusInsights("/tmp/private")).toThrow("timezone");
   });
+});
+
+describe("FOC-07 task and outcome reporting",()=>{
+  it("counts all outcomes in the right period and does not merge distinct tasks with the same title",()=>{
+    const now=new Date("2026-11-25T12:00:00Z");
+    const recent="2026-11-25T10:00:00Z",earlier="2026-11-16T12:00:00Z";
+    const a=randomUUID(),b=randomUUID();
+    const r=buildFocusInsights([
+      {...row(recent,50,0),task_id:a,task_title:"Same title",early_exit:"manual"},
+      {...row(recent,20,0),task_id:a,task_title:"Same title",early_exit:"protection"},
+      {...row(recent,120),task_id:b,task_title:"Same title"},
+      row(recent,9,0,"estimated"),
+      row(earlier,120),
+    ],"UTC",now);
+    expect(r.breakdown7.outcomes).toEqual({completed:1,manual:1,protection:1,unknown:1});
+    expect(r.breakdown30.outcomes).toEqual({completed:2,manual:1,protection:1,unknown:1});
+    expect(r.breakdown7.tasks.map(x=>[x.taskId,x.minutes])).toEqual([[b,2],[a,1],[null,0]]);
+    expect(r.last7.minutes).toBe(3);
+    expect(()=>buildFocusInsights([{...row(recent),early_exit:"manual"}],"UTC",now)).toThrow("Invalid stored");
+  });
+
+  it("upgrades v11 with a verified backup and persists task/exit context without touching task progress",async()=>{
+    const root=mkdtempSync(join(tmpdir(),"sa-focus-breakdown-"));roots.push(root);
+    const file=join(root,"study-anchor-tasks.sqlite");
+    let db=new LocalStore(file);
+    const done={sessionId:randomUUID(),plannedMinutes:2,elapsedSeconds:120};
+    db.recordFocusSession({sessionId:randomUUID(),plannedMinutes:2,elapsedSeconds:30});
+    const task=db.createTask({title:"Original task"});
+    db.close();
+    const old=new DatabaseSync(file);
+    old.exec("DROP TABLE focus_session_context; PRAGMA user_version=11");old.close();
+    const backupFolder=await backupBeforeMigration(root,"study-anchor-tasks.sqlite",LOCAL_DB_SCHEMA_VERSION);
+    expect(backupFolder).toBeTruthy();
+    db=new LocalStore(file);stores.push(db);
+    const early={sessionId:randomUUID(),plannedMinutes:2,elapsedSeconds:65,earlyExit:"protection",taskId:task.id};
+    const completed=db.recordFocusSession({...done,taskId:task.id});
+    db.recordFocusSession(early);
+    db.recordFocusSession({...early,taskId:randomUUID(),earlyExit:"manual"});
+    expect(()=>db.recordFocusSession({...done,earlyExit:"protection"})).toThrow("exit reason");
+    expect(()=>db.recordFocusSession({...early,taskId:"invalid"})).toThrow();
+    db.updateTask({id:task.id,title:"Renamed task"});
+    expect(db.listTasks()[0].completed).toBe(false);
+    db.close();stores.pop();
+    db=new LocalStore(file);stores.push(db);
+    const recent=db.focusInsights("UTC",new Date(Date.now()+1000)).breakdown7;
+    expect(recent.outcomes).toEqual({completed:1,manual:0,protection:1,unknown:1});
+    expect(recent.tasks[0]).toEqual({taskId:task.id,taskTitle:"Renamed task",minutes:3,
+      outcomes:{completed:1,manual:0,protection:1,unknown:0}});
+    expect(db.focusSummary()).toMatchObject({sessions:3,points:completed.points});
+    db.removeTask(task.id);
+    const report=db.focusInsights("UTC",new Date(Date.now()+1000));
+    expect(report.breakdown7.tasks[0]).toMatchObject({taskId:task.id,taskTitle:null,minutes:3});
+    const saved=await createLocalBackup(root,[{name:"tasks",store:db}]);
+    const inspected=await inspectRecoveryFolder(saved.folder);
+    expect(inspected.databases).toMatchObject([{userVersion:LOCAL_DB_SCHEMA_VERSION,sha256Verified:true}]);
+  },15_000);
+  it("does not display a hidden Canvas task's title in reports",()=>{
+    const db=new LocalStore(":memory:");stores.push(db);
+    const origin="https://canvas.example.com";
+    const {taskId}=db.importCanvasAssignment(origin,7,{id:1,courseId:2,name:"Private course title",
+      htmlUrl:origin+"/courses/2/assignments/1",dueAt:null,pointsPossible:null});
+    db.recordFocusSession({sessionId:randomUUID(),plannedMinutes:1,elapsedSeconds:60,taskId});
+    expect(db.focusInsights("UTC").breakdown7.tasks[0].taskTitle).toBe("Private course title");
+    db.setCanvasTaskVisibility(taskId,false);
+    expect(db.focusInsights("UTC").breakdown7.tasks).toMatchObject([{taskId,taskTitle:null,minutes:1}]);
+  });
+
 });
