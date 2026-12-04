@@ -142,6 +142,35 @@ describe("direct task schedule editing",()=>{
     expect(owner.dueDate).toBe("2026-11-28");
   });
 
+  it("can move and undo one block without overwriting a newer slot or newly occupied time",()=>{
+    const fixed:typeof slot[]=[];
+    const p=new PlanningStore(":memory:",()=>fixed);opened.push(p);
+    const a=p.createManualBlock(slot,[owner],now);
+    const other=p.createManualBlock({...slot,startMinute:1200},[owner],now);
+    const {day,startMinute,durationMinutes}=a;
+    const before={day,startMinute,durationMinutes},after={...before,day:"2026-11-22"};
+    const move={blockId:a.id,...after,expected:before};
+    expect(()=>p.updateCommittedBlock({...move,expected:{...before,untrusted:true}})).toThrow("expected");
+    expect(()=>p.updateCommittedBlock({...move,expected:{...before,durationMinutes:60}})).toThrow("已改变");
+    fixed.push({...slot,day:after.day});
+    expect(()=>p.updateCommittedBlock(move)).toThrow("overlap");
+    expect(p.listCommitted()).toEqual([a,other]);
+    fixed.length=0;
+    expect(p.updateCommittedBlock(move)).toMatchObject({id:a.id,...after});
+    const undo={blockId:a.id,...before,expected:after};
+    expect(()=>p.updateCommittedBlock(move)).toThrow("已改变");
+    fixed.push(slot);
+    expect(()=>p.updateCommittedBlock(undo)).toThrow("overlap");
+    fixed.length=0;
+    expect(p.updateCommittedBlock(undo)).toEqual(a);
+    expect(p.listCommitted()).toEqual([a,other]);
+    p.updateCommittedBlock(move);
+    const newer=p.updateCommittedBlock({blockId:a.id,...after,startMinute:1260});
+    expect(()=>p.updateCommittedBlock(undo)).toThrow("已改变");
+    expect(p.listCommitted()).toContainEqual(newer);
+    expect(owner.dueDate).toBe("2026-11-28");
+  });
+
   it("rejects conflicting fixed classes, invalid tasks, and forged input",()=>{
     const blocked=new PlanningStore(":memory:",()=>[{
       day:"2026-11-21",startMinute:1080,durationMinutes:60,
