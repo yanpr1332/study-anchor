@@ -36,7 +36,8 @@ function overlaps(a:{day:string;startMinute:number;durationMinutes:number},
 /** Distinct local SQLite authority for candidate schedule, not task mutation. */
 export class PlanningStore {
   private readonly db:DatabaseSync;
-  constructor(path:string,private readonly fixedBusy:()=>BusySlot[]=()=>[]){
+  constructor(path:string,private readonly fixedBusy:()=>BusySlot[]=()=>[],
+    private readonly offlineEstimate:(taskId:string)=>number|null=()=>null){
     if(path!==":memory:")mkdirSync(dirname(path),{recursive:true});
     this.db=new DatabaseSync(path);
     this.db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000");
@@ -123,12 +124,18 @@ export class PlanningStore {
         skipped.push({taskId:task.id,reason:"该任务已经有确认的时间块"});
         continue;
       }
+      const estimate=this.offlineEstimate(task.id);
+      const durationMinutes=estimate??settings.minutesPerTask;
+      if(durationMinutes>end-start){
+        skipped.push({taskId:task.id,reason:"预计耗时超过每日规划时间窗；扩大时间窗或调短耗时"});
+        continue;
+      }
       let chosen:{day:string;startMinute:number}|null=null;
       for(let i=0;i<settings.days && !chosen;i++){
         const day=dayOffset(settings.startDate,i);
         if(task.dueDate && day>task.dueDate && task.dueDate>=settings.startDate)continue;
-        for(let minute=start;minute+settings.minutesPerTask<=end;minute+=15){
-          const test={day,startMinute:minute,durationMinutes:settings.minutesPerTask};
+        for(let minute=start;minute+durationMinutes<=end;minute+=15){
+          const test={day,startMinute:minute,durationMinutes};
           if([...planned,...committed].some(other=>overlaps(test,other)) ||
             fixed.some(other=>timesOverlap(test,other)))continue;
           chosen={day,startMinute:minute};
@@ -139,13 +146,14 @@ export class PlanningStore {
         skipped.push({taskId:task.id,reason:"规划窗口内没有空闲时间或已超过任务截止日"});
         continue;
       }
-      const rationale=task.dueDate
-        ? `根据个人任务截止日 ${task.dueDate} 排序；时长为用户选择的估计值`
-        : "任务没有截止日期；安排在窗口内的下一段空闲时间";
+      const rationale=(task.dueDate
+        ? `根据个人任务截止日 ${task.dueDate} 排序`
+        : "任务没有截止日期；安排在窗口内的下一段空闲时间")+
+        (estimate===null?"；采用规划默认时长":"；采用本机任务预计耗时");
       planned.push({
         id:randomUUID(),taskId:task.id,taskTitle:task.title,
         taskUpdatedAt:task.updatedAt,taskDueDate:task.dueDate,
-        day:chosen.day,startMinute:chosen.startMinute,durationMinutes:settings.minutesPerTask,
+        day:chosen.day,startMinute:chosen.startMinute,durationMinutes,
         rationale,state:"proposed",batchId:null,
       });
     }
