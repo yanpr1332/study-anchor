@@ -62,7 +62,7 @@
 | FOC-005 | 7/30 天本机专注趋势、IANA 时区日期归属、连续完成天数及历史 >500 条校验，见 [48](../w5/48_ALPHA_FOC_005_FOCUS_INSIGHTS.md) | 代码开发，双平台 CI 与真实 UI 分别验收 |
 | FOC-006 | 自定义虚拟奖励、余额核算、幂等兑换与追溯（SQLite v11） | CI/真机独立验收，非真实自动兑换 |
 | FOC-003 / FOC-004 | 代码新增显式前台黑/白名单提醒、全屏保护与独立紧急退出；未具备强制系统级程序/网站阻断 | 真实 Windows/macOS OS 权限、崩溃恢复与安全验证待做，见 [50](../w5/50_ALPHA_FOCUS_SAFETY_NEURAL_EMBEDDING.md) |
-| FOC-007 | 按任务/退出原因的细粒度专注统计仍未完成；已有 FOC-005 近 7/30 天聚合 | 后续 |
+| FOC-007 | 本机任务关联、近 7/30 天任务与结束原因明细，见 [79](../w5/79_P0_FOCUS_TASK_OUTCOMES.md) | 自动化验证；双平台真实窗口另验 |
 | AI-001 ~ AI-004 | 已完成（自带 Key、两阶段确认、用量上限、结构化规划审核） | 无真实 Key 验收 |
 | TEAM-001 ~ TEAM-007 | 代码完成（Supabase Auth/Workspace/任务/消息/RLS） | 未在真实项目部署验收 |
 | DASH-001 | 已具备本机任务/专注与八模块摘要状态；工作台布局另见 [53](../w5/53_ALPHA_CLOSE_02_EIGHT_MODULE_WORKBENCH.md) | 双平台代码 CI 和 GUI 验收独立执行 |

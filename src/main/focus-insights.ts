@@ -1,9 +1,10 @@
-import type {FocusInsights,FocusInsightsDay,FocusInsightsTotals}
+import type {FocusInsights,FocusInsightsDay,FocusInsightsTotals,FocusOutcome,FocusOutcomeCounts,FocusPeriodBreakdown}
   from "../shared/local-model";
 
 export interface FocusInsightRow {
   ended_at:string;elapsed_seconds:number;completed:number;
   points:number;time_source:string;
+  task_id?:string|null;task_title?:string|null;early_exit?:string|null;
 }
 const DAY_MS=86_400_000;
 const TIME_ZONE=/^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/;
@@ -38,6 +39,31 @@ function totals(days:readonly FocusInsightsDay[],seconds:Map<string,number>):Foc
   t.minutes=Math.floor(sum/60);
   return t;
 }
+function period(){
+  const outcomes:FocusOutcomeCounts={completed:0,manual:0,protection:0,unknown:0};
+  const tasks=new Map<string|null,{title:string|null;seconds:number;outcomes:FocusOutcomeCounts}>();
+  return {
+    add(row:FocusInsightRow,outcome:FocusOutcome){
+      outcomes[outcome]++;
+      const id=row.task_id??null;
+      let task=tasks.get(id);
+      if(!task){
+        task={title:row.task_title??null,seconds:0,outcomes:{completed:0,manual:0,protection:0,unknown:0}};
+        tasks.set(id,task);
+      }
+      task.seconds+=row.elapsed_seconds;
+      task.outcomes[outcome]++;
+    },
+    summary():FocusPeriodBreakdown{
+      return {outcomes,tasks:[...tasks.entries()]
+        .sort(([id,a],[other,b])=>b.seconds-a.seconds||
+          (a.title??"").localeCompare(b.title??"")||(id??"").localeCompare(other??""))
+        .map(([taskId,task])=>({taskId,taskTitle:task.title,
+          minutes:Math.floor(task.seconds/60),outcomes:task.outcomes}))};
+    },
+  };
+}
+
 /** Deterministic reporting from the full 30-day SQLite window rather than the
  * recent-500 UI history. Calendar arithmetic survives DST and leap dates. */
 export function buildFocusInsights(
@@ -55,16 +81,22 @@ export function buildFocusInsights(
   }));
   const byDay=new Map(days.map(day=>[day.day,day]));
   const seconds=new Map<string,number>();
+  const week=period(),month=period();const firstWeekDay=days[days.length-7].day;
   for(const row of rows){
     const instant=Date.parse(row.ended_at);
     if(!Number.isFinite(instant)||instant>now.getTime()||
       !Number.isSafeInteger(row.elapsed_seconds)||row.elapsed_seconds<0||
       !Number.isSafeInteger(row.points)||row.points<0||
       (row.completed!==0&&row.completed!==1)||
-      (row.time_source!=="recorded"&&row.time_source!=="estimated"))
+      (row.time_source!=="recorded"&&row.time_source!=="estimated")||
+      (row.early_exit!=null&&(row.completed!==0||
+        (row.early_exit!=="manual"&&row.early_exit!=="protection"))))
       throw Error("Invalid stored focus statistics row");
     const key=dateKey(new Date(instant),fmt),day=byDay.get(key);
     if(!day)continue;
+    const outcome=row.completed?"completed":row.early_exit??"unknown";
+    month.add(row,outcome);
+    if(key>=firstWeekDay)week.add(row,outcome);
     day.sessions++;
     day.completedSessions+=row.completed;
     day.points+=row.points;
@@ -87,6 +119,7 @@ export function buildFocusInsights(
     bestStreakDays=Math.max(bestStreakDays,consecutive);
   }
   return {timeZone,asOf:now.toISOString(),days,
-    last7,previous7,last30,currentStreakDays,bestStreakDays,
+    last7,previous7,last30,breakdown7:week.summary(),breakdown30:month.summary(),
+    currentStreakDays,bestStreakDays,
     estimatedSessions:days.reduce((sum,day)=>sum+day.estimatedSessions,0)};
 }

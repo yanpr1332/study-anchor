@@ -46,10 +46,15 @@ export interface UpdateTaskInput {
   completed?: boolean;
 }
 
+export const LOCAL_DB_SCHEMA_VERSION=12;
+export type FocusEarlyExit="manual"|"protection";
+export type FocusOutcome="completed"|FocusEarlyExit|"unknown";
 export interface FocusCompletionInput {
   sessionId: string;
   plannedMinutes: number;
   elapsedSeconds: number;
+  taskId?:string;
+  earlyExit?:FocusEarlyExit;
   /** Optional for compatibility with clients from before ALPHA-TIME-002. */
   title?: string;
   /** The actual wall-clock bounds, distinct from effective focus duration. */
@@ -64,6 +69,8 @@ export interface ParsedFocusCompletion {
   title: string;
   startedAt: string | null;
   endedAt: string | null;
+  taskId:string|null;
+  earlyExit:FocusEarlyExit|null;
 }
 
 export interface FocusTitleUpdate {
@@ -153,6 +160,17 @@ export interface FocusInsightsTotals {
 export interface FocusInsightsDay extends FocusInsightsTotals {
   day:string;recordedSessions:number;estimatedSessions:number;
 }
+export type FocusOutcomeCounts=Record<FocusOutcome,number>;
+export interface FocusTaskBreakdown {
+  taskId:string|null;
+  taskTitle:string|null;
+  minutes:number;
+  outcomes:FocusOutcomeCounts;
+}
+export interface FocusPeriodBreakdown {
+  outcomes:FocusOutcomeCounts;
+  tasks:FocusTaskBreakdown[];
+}
 export interface FocusInsights {
   timeZone:string;
   asOf:string;
@@ -160,6 +178,8 @@ export interface FocusInsights {
   last7:FocusInsightsTotals;
   previous7:FocusInsightsTotals;
   last30:FocusInsightsTotals;
+  breakdown7:FocusPeriodBreakdown;
+  breakdown30:FocusPeriodBreakdown;
   currentStreakDays:number;
   bestStreakDays:number;
   estimatedSessions:number;
@@ -274,7 +294,7 @@ export function parseFocusTitleUpdate(input: unknown): FocusTitleUpdate {
 
 export function parseFocusCompletion(input: unknown): ParsedFocusCompletion {
   const record = asRecord(input);
-  onlyKeys(record, ["sessionId", "plannedMinutes", "elapsedSeconds", "title", "startedAt", "endedAt"]);
+  onlyKeys(record, ["sessionId", "plannedMinutes", "elapsedSeconds", "title", "startedAt", "endedAt", "taskId", "earlyExit"]);
   const sessionId = parseTaskId(record.sessionId);
   const { plannedMinutes, elapsedSeconds } = record;
   if (typeof plannedMinutes !== "number" || !Number.isInteger(plannedMinutes) || plannedMinutes < 1 || plannedMinutes > 180) {
@@ -283,6 +303,10 @@ export function parseFocusCompletion(input: unknown): ParsedFocusCompletion {
   if (typeof elapsedSeconds !== "number" || !Number.isInteger(elapsedSeconds) || elapsedSeconds < 0 || elapsedSeconds > plannedMinutes * 60) {
     throw new Error("Invalid focus duration");
   }
+  const taskId=record.taskId===undefined?null:parseTaskId(record.taskId);
+  const earlyExit=record.earlyExit;
+  if(earlyExit!==undefined&&(elapsedSeconds===plannedMinutes*60||
+    (earlyExit!=="manual"&&earlyExit!=="protection")))throw Error("Invalid focus exit reason");
   // Both bounds must be provided together; old clients may omit both.
   if ((record.startedAt === undefined) !== (record.endedAt === undefined)) {
     throw new Error("Focus timestamps must be paired");
@@ -299,6 +323,6 @@ export function parseFocusCompletion(input: unknown): ParsedFocusCompletion {
   return {
     sessionId, plannedMinutes, elapsedSeconds,
     title: record.title === undefined ? "专注学习" : parseFocusTitle(record.title),
-    startedAt, endedAt,
+    startedAt, endedAt, taskId, earlyExit:earlyExit??null,
   };
 }

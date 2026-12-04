@@ -17,7 +17,7 @@ import type {
   PersonalTaskSnapshot, PersonalSyncResolutionRequest, PersonalSyncPullPage,
 } from "../shared/personal-sync-contract";
 import {
-  parseCreateTask, parseFocusCompletion, parseFocusTitleUpdate, parseTaskId, parseUpdateTask,
+  LOCAL_DB_SCHEMA_VERSION, parseCreateTask, parseFocusCompletion, parseFocusTitleUpdate, parseTaskId, parseUpdateTask,
   type FocusSession, type FocusSummary, type FocusInsights,
   type FocusReward, type FocusRewardOverview,type FocusRewardRedemption,
   type LocalTask, type TaskPriority,
@@ -116,8 +116,8 @@ export class LocalStore {
 
   private migrate(): void {
     const version = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-    if (version > 11) throw new Error("Database created by a newer application; refusing to downgrade");
-    if (version === 11) return;
+    if (version > LOCAL_DB_SCHEMA_VERSION) throw new Error("Database created by a newer application; refusing to downgrade");
+    if (version === LOCAL_DB_SCHEMA_VERSION) return;
 
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -335,7 +335,16 @@ export class LocalStore {
             ON focus_reward_redemptions(redeemed_at DESC,id DESC);
         `);
       }
-      this.db.exec("PRAGMA user_version = 11");
+      if(version<=11){
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS focus_session_context (
+            session_id TEXT PRIMARY KEY REFERENCES focus_sessions(id) ON DELETE CASCADE,
+            task_id TEXT,
+            early_exit TEXT CHECK(early_exit IN ('manual','protection'))
+          );
+        `);
+      }
+      this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -1521,7 +1530,9 @@ export class LocalStore {
       new Date(now.getTime() - session.elapsedSeconds * 1000).toISOString();
     const ended = session.endedAt ?? now.toISOString();
     // The session ID is an idempotency key. Repeated IPC calls cannot earn points twice.
-    this.db.prepare(`
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const inserted=this.db.prepare(`
       INSERT INTO focus_sessions
       (id, title, planned_minutes, elapsed_seconds, completed, points,
        started_at, ended_at, time_source)
@@ -1531,7 +1542,12 @@ export class LocalStore {
       session.sessionId, session.title, session.plannedMinutes, session.elapsedSeconds,
       completed ? 1 : 0, points, started, ended,
       session.startedAt !== null ? "recorded" : "estimated",
-    );
+      );
+      if(Number(inserted.changes)===1&&(session.taskId||session.earlyExit))
+        this.db.prepare("INSERT INTO focus_session_context(session_id,task_id,early_exit) VALUES(?,?,?)")
+          .run(session.sessionId,session.taskId,session.earlyExit);
+      this.db.exec("COMMIT");
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
     const row = this.db.prepare(
       "SELECT * FROM focus_sessions WHERE id = ?",
     ).get(session.sessionId) as unknown as FocusRow | undefined;
@@ -1558,9 +1574,11 @@ export class LocalStore {
     // UTC window safely covers the last 30 local dates for all IANA zones.
     const from=new Date(now.getTime()-32*86_400_000).toISOString();
     const rows=this.db.prepare(
-      "SELECT ended_at,elapsed_seconds,completed,points,time_source "+
-      "FROM focus_sessions WHERE ended_at >= ? AND ended_at <= ? "+
-      "ORDER BY ended_at ASC LIMIT 20001"
+      "SELECT f.ended_at,f.elapsed_seconds,f.completed,f.points,f.time_source,"+
+      "c.task_id,c.early_exit,t.title AS task_title FROM focus_sessions f "+
+      "LEFT JOIN focus_session_context c ON c.session_id=f.id "+
+      "LEFT JOIN tasks t ON t.id=c.task_id AND NOT EXISTS (SELECT 1 FROM canvas_assignment_links l WHERE l.task_id=t.id AND l.visible=0) "+
+      "WHERE f.ended_at >= ? AND f.ended_at <= ? ORDER BY f.ended_at ASC LIMIT 20001"
     ).all(from,now.toISOString()) as unknown as FocusInsightRow[];
     if(rows.length>20000)
       throw Error("Too many recent focus sessions for bounded statistics");
