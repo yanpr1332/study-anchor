@@ -1,3 +1,4 @@
+import type {MailCalendarAcceptance,MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import type {TaskDependency,TaskDependencyMutation} from "../../shared/task-dependency-model";
 import type {TaskStatusUpdate} from "../../shared/local-model";
 import type {TaskAttachment,TaskAttachmentRef} from "../../shared/task-attachment-model";
@@ -111,6 +112,7 @@ declare global {
         savedDrafts: () => Promise<MailSavedDraft[]>;
         saveDraft: (draft: MailDraftSaveInput) => Promise<MailSavedDraft>;
         deleteDraft: (id: string) => Promise<{deleted:true}>;
+        confirmCalendarCandidate:(input:MailCalendarRequest)=>Promise<MailCalendarAcceptance>;
         candidates: () => Promise<MailCandidate[]>;
         aiPrepare: (selection:MailAISelection) => Promise<AIPreview>;
         aiConfirm: (approvalId:string) => Promise<MailAIReview>;

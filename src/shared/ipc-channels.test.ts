@@ -158,6 +158,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "mail:ai-cancel",
       "mail:ai-confirm",
       "mail:ai-prepare",
+      "mail:calendar-confirm",
       "mail:candidates",
       "mail:confirm-send",
       "mail:read-body",
@@ -212,7 +213,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
   it("preserves all mail and cloud handlers without overlap", () => {
     const all = Object.values(IPC_CHANNELS);
     expect(new Set(all).size).toBe(all.length);
-    expect(all.filter((name) => name.startsWith("mail:"))).toHaveLength(18);
+    expect(all.filter((name) => name.startsWith("mail:"))).toHaveLength(19);
     expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(43);
     expect(all.filter(name=>name.startsWith("cloud:file-"))).toHaveLength(7);
   });

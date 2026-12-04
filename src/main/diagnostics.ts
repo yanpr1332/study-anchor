@@ -1,3 +1,4 @@
+import {MAIL_CALENDAR_ERRORS} from "../shared/mail-calendar-candidate";
 import {TASK_DEPENDENCY_ERRORS} from "../shared/task-dependency-model";
 import {TASK_STATUS_CHANGED} from "../shared/local-model";
 import {TASK_ATTACHMENT_ERRORS} from "../shared/task-attachment-model";
@@ -147,6 +148,10 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
     if(message==="Finish reviewing the open task confirmation first")
       return "请先处理已经打开的任务确认窗口。";
     return "本机任务未创建。请核对标题、截止日期和来源授权后重试。";
+  }
+  if(channel==="mail:calendar-confirm"||channel==="mail:review-candidate"||channel==="mail:ai-apply"){
+    const safe=Object.values(MAIL_CALENDAR_ERRORS).find(known=>known===message);
+    if(safe)return safe;
   }
   if(channel==="tasks:status"&&message===TASK_STATUS_CHANGED)return TASK_STATUS_CHANGED;
   if(channel.startsWith("tasks:dependency-")){

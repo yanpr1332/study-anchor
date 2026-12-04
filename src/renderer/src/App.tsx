@@ -509,8 +509,9 @@ export default function App() {
   // SQLite authority and must refresh the calendar immediately.
   useEffect(() => window.desktop.mail.onSyncUpdated(() => {
     void refresh().catch(() => {});
+    void refreshCalendar().catch(() => {});
     setWorkbenchRefreshSignal(n=>n+1);
-  }), [refresh]);
+  }), [refresh,refreshCalendar]);
 
   function resetTaskForm(): void {
     setEditingId(null);

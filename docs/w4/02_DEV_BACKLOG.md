@@ -58,6 +58,7 @@
 | PRD CAL-05 | 个人及 Canvas 任务五状态，延期/取消不进入新规划（[85](../w5/85_P0_LOCAL_TASK_STATUS.md)） | 自动化验证；真实窗口及账号另验 |
 | PRD CAL-05 / CAL-06 | 个人及 Canvas 任务的本机前置条件，避免为未就绪任务安排新时间（[86](../w5/86_P0_LOCAL_TASK_DEPENDENCIES.md)） | 自动化验证；真实窗口与账号另验 |
 | PRD CAL-04 | 规则邮件候选可确认前编辑，规则与 AI 同源邮件去重（[87](../w5/87_P0_REVIEW_MAIL_CANDIDATES.md)） | 自动化验证；真实窗口和邮箱另验 |
+| PRD CAL-04 | 会议类规则邮件候选可核对并确认进入本机日历，检查已有日程冲突（[88](../w5/88_P0_MAIL_CALENDAR_CANDIDATES.md)） | 自动化验证；真实窗口与邮箱另验 |
 | PRD CAL-06 | 已确认的学习时间可在周视图拖动换日、人工确认和撤销；见 [81](../w5/81_P0_WEEKLY_STUDY_BLOCK_MOVES.md) | 自动化验证；双平台窗口及拖拽待验 |
 | PRD CAL-07 | 新增手动固定事项多次提前提醒及本机状态（[80](../w5/80_P0_FIXED_EVENT_REMINDERS.md)）；现有冲突提示保留 | 自动化验证；双平台 GUI、原生通知与权限诊断尚未验收 |
 | CAN-001 / CAN-002 / CAN-004 / CAN-006 / CAN-007 | 已完成（开发者本机 Personal Token 模式） | 无真实 Token 验收 |

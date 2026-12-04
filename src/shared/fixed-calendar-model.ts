@@ -1,6 +1,6 @@
 import { dayOffset,validCivilDay } from "./planning-model";
 
-export const CALENDAR_DB_SCHEMA_VERSION=8;
+export const CALENDAR_DB_SCHEMA_VERSION=9;
 export const MAX_FIXED_DELETE_BATCHES=20;
 export interface DeletedFixedEventBatch {
   id:string;title:string;deletedAt:string;count:number;firstDay:string;lastDay:string;

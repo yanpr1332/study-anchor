@@ -37,6 +37,9 @@ import { parseCanvasCourseId, parseCanvasPersonalTokenInput } from "../shared/ca
 import { CampusMailStore } from "./connectors/mail-store";
 import { CampusMailVault } from "./connectors/mail-vault";
 import { CampusMailDraftVault } from "./connectors/mail-drafts";
+import {confirmMailCalendarCandidate} from "./mail-calendar-review";
+import {mailAccountKey,mailCalendarIdentity} from "./mail-candidate-identity";
+import {MAIL_CALENDAR_ERRORS} from "../shared/mail-calendar-candidate";
 import { CampusMailService } from "./connectors/mail-service";
 import { classifyMailSubject, parseMailCandidateChoice } from "../shared/mail-candidates";
 import type { MailCandidate } from "../shared/mail-candidates";
@@ -239,7 +242,10 @@ function mailAI():MailAIReviewCoordinator{
       list:()=>campusMail().list(),
       readBody:record=>campusMail().readApprovedBody(record),
       decisions:account=>localStore().mailCandidateDecisions(account),
-      accept:(record,draft)=>localStore().reviewMailCandidate(record,"accept",draft),
+      accept:(record,draft)=>{
+        if(fixedCalendar().mailCalendarReceipt(mailCalendarIdentity(record)))throw Error(MAIL_CALENDAR_ERRORS.decided);
+        return localStore().reviewMailCandidate(record,"accept",draft);
+      },
     });
   }
   return mailAIService;
@@ -1163,6 +1169,18 @@ function registerIpcHandlers(): void {
     assistant().cancelScope("mail");
     return {canceled:true as const};
   });
+  handle(IPC_CHANNELS.mailCalendarConfirm,async(event,input:unknown)=>{
+    requireTrustedSender(event);
+    const result=await confirmMailCalendarCandidate(input,{
+      list:()=>campusMail().list(),account:()=>campusMail().snapshot().email,
+      hasTaskDecision:record=>localStore().hasMailTaskDecision(record),
+      alreadyAccepted:source=>fixedCalendar().mailCalendarReceipt(source),
+      create:(source,draft)=>fixedCalendar().acceptMailCalendarCandidate(source,draft),
+    });
+    for(const window of BrowserWindow.getAllWindows())
+      if(!window.isDestroyed())window.webContents.send(MAIL_SYNC_UPDATED);
+    return result;
+  });
   handle(IPC_CHANNELS.mailCandidates, async (event) => {
     requireTrustedSender(event);
     const records = await campusMail().list();
@@ -1172,9 +1190,10 @@ function registerIpcHandlers(): void {
     return records.flatMap(record => {
       const kind = classifyMailSubject(record.subject);
       if (!kind) return [];
-      const prior = decisions.get(`${record.uidValidity}:${record.uid}`);
-      return [{...record,kind,decision:prior?.decision ?? "pending",
-        taskId:prior?.taskId ?? null}] satisfies MailCandidate[];
+      const prior=decisions.get(`${record.uidValidity}:${record.uid}`);
+      const calendarAccepted=kind==="event"&&fixedCalendar().mailCalendarReceipt(mailCalendarIdentity(record));
+      return [{...record,kind,decision:calendarAccepted?"accepted":prior?.decision??"pending",
+        taskId:prior?.taskId??null,...(calendarAccepted?{calendarAccepted:true as const}:{})}] satisfies MailCandidate[];
     });
   });
   handle(IPC_CHANNELS.mailReviewCandidate, async (event, input: unknown) => {
@@ -1188,6 +1207,7 @@ function registerIpcHandlers(): void {
       classifyMailSubject(item.subject)!==null);
     if(!record||campusMail().snapshot().email!==record.account)
       throw Error("Mail candidate is no longer in the authorized inbox cache");
+    if(fixedCalendar().mailCalendarReceipt(mailCalendarIdentity(record)))throw Error(MAIL_CALENDAR_ERRORS.decided);
     const result=localStore().reviewMailCandidate(record,choice.action,choice.review?.draft);
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) window.webContents.send(MAIL_SYNC_UPDATED);
@@ -1200,7 +1220,10 @@ function registerIpcHandlers(): void {
     assistant().cancel();
     const account = campusMail().snapshot().email;
     await withContextConnectorTransition(()=>campusMail().disconnect());
-    if (account) localStore().clearMailCandidateDecisions(account);
+    if(account){
+      localStore().clearMailCandidateDecisions(account);
+      fixedCalendar().clearMailCalendarReceipts(mailAccountKey(account));
+    }
     return { disconnected: true as const };
   });
   handle(IPC_CHANNELS.mailPrepareSend, async (event, input: unknown) => {

@@ -1,3 +1,4 @@
+import type {MailCalendarAcceptance,MailCalendarRequest} from "../shared/mail-calendar-candidate";
 import type {TaskDependency,TaskDependencyMutation} from "../shared/task-dependency-model";
 import type {TaskStatusUpdate} from "../shared/local-model";
 import type {TaskAttachment,TaskAttachmentRef} from "../shared/task-attachment-model";
@@ -137,6 +138,8 @@ const desktopApi = Object.freeze({
     saveDraft: (draft: MailDraftSaveInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailSaveDraft, draft) as Promise<MailSavedDraft>,
     deleteDraft: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.mailDeleteDraft, id) as Promise<{deleted:true}>,
+    confirmCalendarCandidate:(input:MailCalendarRequest)=>
+      ipcRenderer.invoke(IPC_CHANNELS.mailCalendarConfirm,input) as Promise<MailCalendarAcceptance>,
     candidates: () => ipcRenderer.invoke(IPC_CHANNELS.mailCandidates) as Promise<MailCandidate[]>,
     aiPrepare: (selection:MailAISelection) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailAIPrepare,selection) as Promise<AIPreview>,
