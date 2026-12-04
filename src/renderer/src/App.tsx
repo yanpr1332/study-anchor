@@ -19,6 +19,7 @@ import FixedCalendarPanel from "./FixedCalendarPanel";
 import TaskSchedulePanel from "./TaskSchedulePanel";
 import TaskSubtasks from "./TaskSubtasks";
 import TaskEstimate from "./TaskEstimate";
+import TaskAttachments from "./TaskAttachments";
 import type { CalendarDisplayEvent } from "../../shared/canvas-calendar-model";
 import Workbench from "./Workbench";
 import WorkbenchAppearance,{WorkbenchBackdrop} from "./WorkbenchAppearance";
@@ -896,6 +897,7 @@ export default function App() {
                     <div key={editingId}>
                       <TaskEstimate taskId={editingId} disabled={busy}/>
                       <TaskSubtasks taskId={editingId} disabled={busy}/>
+                      <TaskAttachments taskId={editingId} disabled={busy}/>
                     </div>}
                   <p className="privacy-note">截止日期不等于学习执行时段；计划时间可在「学习规划」中安排。任务仅保存在此设备。</p>
                 </section>}

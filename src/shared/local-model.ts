@@ -46,7 +46,7 @@ export interface UpdateTaskInput {
   completed?: boolean;
 }
 
-export const LOCAL_DB_SCHEMA_VERSION=14;
+export const LOCAL_DB_SCHEMA_VERSION=15;
 export type FocusEarlyExit="manual"|"protection";
 export type FocusOutcome="completed"|FocusEarlyExit|"unknown";
 export interface FocusCompletionInput {

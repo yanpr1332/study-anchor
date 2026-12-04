@@ -1,3 +1,4 @@
+import type {TaskAttachment,TaskAttachmentRef} from "../../shared/task-attachment-model";
 import type {TaskEstimateUpdate} from "../../shared/task-estimate-model";
 import type {LocalSubtask,SubtaskMutation} from "../../shared/subtask-model";
 /// <reference types="vite/client" />
@@ -83,6 +84,10 @@ declare global {
       searchLocal: (query:string) => Promise<import("../../shared/global-search-model").GlobalSearchResult>;
       getVersion: () => Promise<string>;
       tasks: {
+        attachments:(taskId:string)=>Promise<TaskAttachment[]>;
+        pickAttachment:(taskId:string)=>Promise<TaskAttachment[]|null>;
+        exportAttachment:(ref:TaskAttachmentRef)=>Promise<boolean>;
+        removeAttachment:(ref:TaskAttachmentRef)=>Promise<TaskAttachment[]>;
         estimate:(id:string)=>Promise<number|null>;
         updateEstimate:(input:TaskEstimateUpdate)=>Promise<number|null>;
         subtasks:(id:string)=>Promise<LocalSubtask[]>;
