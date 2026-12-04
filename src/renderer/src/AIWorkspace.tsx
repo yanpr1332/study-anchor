@@ -6,7 +6,7 @@ import {
 } from "../../shared/ai-model";
 import "./AIContextTasks.css";
 import AIContextTaskCandidate from "./AIContextTaskCandidate";
-import { isActiveTask,type LocalTask } from "../../shared/local-model";
+import { isActionableTask,type LocalTask } from "../../shared/local-model";
 import type {KnowledgeDocument} from "../../shared/knowledge-model";
 import {contextKey,type ContextSource,type ContextAccepted,type ContextTaskCreateInput} from "../../shared/ai-project-context-model";
 import type {AIProjectKnowledgeAccepted} from "../../shared/ai-project-knowledge-model";
@@ -722,7 +722,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
             撤销或过期的授权会在主进程阻止新请求。
           </p>
           <div className="planner-candidates ai-draft-candidates" aria-label="项目个人任务授权">
-            {tasks.filter(task=>isActiveTask(task)&&task.source===null).slice(0,50).map(task=>{
+            {tasks.filter(task=>isActionableTask(task)&&task.source===null).slice(0,50).map(task=>{
               const grant=projectGrants.find(item=>item.sourceType==="task"&&item.sourceId===task.id);
               const local=!!grant?.canReadLocal&&grant.revokedAt===null&&
                 (!grant.expiresAt||Date.parse(grant.expiresAt)>Date.now());
@@ -751,7 +751,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
                 {grant?.expiresAt&&<small>授权到期：{new Date(grant.expiresAt).toLocaleString("zh-CN")}</small>}
               </div>;
             })}
-            {!tasks.some(task=>isActiveTask(task)&&task.source===null)&&<p>当前没有可授权的个人任务。</p>}
+            {!tasks.some(task=>isActionableTask(task)&&task.source===null)&&<p>当前没有可授权的个人任务。</p>}
           </div>
           <p className="privacy-note">项目已授权 {projectGrants.filter(item=>item.sourceType==="task"&&item.canReadLocal&&item.revokedAt===null&&
             (!item.expiresAt||Date.parse(item.expiresAt)>Date.now())).length} 项任务；

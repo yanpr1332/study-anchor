@@ -1,3 +1,4 @@
+import type {TaskDependency,TaskDependencyMutation} from "../../shared/task-dependency-model";
 import type {TaskStatusUpdate} from "../../shared/local-model";
 import type {TaskAttachment,TaskAttachmentRef} from "../../shared/task-attachment-model";
 import type {TaskEstimateUpdate} from "../../shared/task-estimate-model";
@@ -86,6 +87,8 @@ declare global {
       getVersion: () => Promise<string>;
       tasks: {
         setStatus:(input:TaskStatusUpdate)=>Promise<LocalTask>;
+        dependencies:(taskId:string)=>Promise<TaskDependency[]>;
+        mutateDependency:(input:TaskDependencyMutation)=>Promise<TaskDependency[]>;
         attachments:(taskId:string)=>Promise<TaskAttachment[]>;
         pickAttachment:(taskId:string)=>Promise<TaskAttachment[]|null>;
         exportAttachment:(ref:TaskAttachmentRef)=>Promise<boolean>;

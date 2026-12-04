@@ -19,6 +19,10 @@ export function isActiveTask(task:Pick<LocalTask,"visible"|"completed"|"localPro
   return task.visible&&(status==="todo"||status==="in_progress");
 }
 
+export function isActionableTask(task:Pick<LocalTask,"visible"|"completed"|"localProgress"|"hasUnmetDependencies">):boolean{
+  return isActiveTask(task)&&!task.hasUnmetDependencies;
+}
+
 export interface TaskStatusUpdate {
   id:string;
   status:TaskStatus;
@@ -49,6 +53,8 @@ export interface LocalTask {
   source: CanvasTaskSource | null;
   /** Auxiliary planning status stays on this device; completion uses the existing boolean. */
   localProgress?:LocalTaskProgress;
+  /** Local-only view flag; task details and sync payloads do not include edge IDs. */
+  hasUnmetDependencies?:true;
   /** Hidden items remain in SQLite but are omitted from ordinary calendar/workbench views. */
   visible: boolean;
   hiddenAt: string | null;
@@ -71,7 +77,7 @@ export interface UpdateTaskInput {
   completed?: boolean;
 }
 
-export const LOCAL_DB_SCHEMA_VERSION=16;
+export const LOCAL_DB_SCHEMA_VERSION=17;
 export type FocusEarlyExit="manual"|"protection";
 export type FocusOutcome="completed"|FocusEarlyExit|"unknown";
 export interface FocusCompletionInput {

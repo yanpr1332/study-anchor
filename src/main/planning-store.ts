@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import type { LocalTask } from "../shared/local-model";
-import { isActiveTask,parseTaskId } from "../shared/local-model";
+import { isActionableTask,parseTaskId } from "../shared/local-model";
 import type { AIPlanSlot } from "../shared/ai-plan-model";
 import {timesOverlap,type BusySlot} from "../shared/fixed-calendar-model";
 import {
@@ -120,6 +120,10 @@ export class PlanningStore {
     const candidates=eligiblePlanningTasks(tasks).slice(0,MAX_TASKS);
     const id=randomUUID();
     for(const task of candidates){
+      if(task.hasUnmetDependencies){
+        skipped.push({taskId:task.id,reason:"前置任务尚未完成或不可用"});
+        continue;
+      }
       if(committed.some(b=>b.taskId===task.id)){
         skipped.push({taskId:task.id,reason:"该任务已经有确认的时间块"});
         continue;
@@ -175,7 +179,7 @@ export class PlanningStore {
     const today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,"0"),
       String(now.getDate()).padStart(2,"0")].join("-");
     if(settings.startDate<today)throw Error("Planning window is already in the past");
-    const taskMap=new Map(selectedTasks.filter(isActiveTask).map(t=>[t.id,t]));
+    const taskMap=new Map(selectedTasks.filter(isActionableTask).map(t=>[t.id,t]));
     const known=new Set<string>();
     const already=this.listCommitted();
     const fixed=this.fixedBusy();
@@ -265,7 +269,7 @@ export class PlanningStore {
     const taskMap=new Map(tasks.map(t=>[t.id,t]));
     for(const b of chosen){
       const current=taskMap.get(b.taskId);
-      if(!current || !isActiveTask(current) ||
+      if(!current || !isActionableTask(current) ||
         current.updatedAt!==b.taskUpdatedAt || current.dueDate!==b.taskDueDate)
         throw Error("A task changed since preview; regenerate the plan before applying");
       if(existing.some(x=>x.taskId===b.taskId))
@@ -293,7 +297,7 @@ export class PlanningStore {
   createManualBlock(raw:unknown,tasks:LocalTask[],now=new Date()):PlanBlock {
     const input=parseManualBlockInput(raw);
     const task=tasks.find(x=>x.id===input.taskId);
-    if(!task||!isActiveTask(task))throw Error("Choose a visible, incomplete task");
+    if(!task||!isActionableTask(task))throw Error("Choose a visible, incomplete task without unmet dependencies");
     if(this.listCommitted().length>=500)throw Error("Too many committed study blocks");
     this.ensureFree(input);
     const id=randomUUID(),proposalId=randomUUID(),batchId=randomUUID();

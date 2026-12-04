@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
+import {MAX_TASK_DEPENDENCIES,TASK_DEPENDENCY_ERRORS,parseTaskDependencyMutation,
+  type TaskDependency} from "../shared/task-dependency-model";
 import {MAX_PROFILE_ATTACHMENT_BYTES,MAX_PROFILE_ATTACHMENTS,MAX_TASK_ATTACHMENT_BYTES,MAX_TASK_ATTACHMENTS,
   TASK_ATTACHMENT_ERRORS,parseTaskAttachmentRef,validateTaskAttachmentName,type TaskAttachment} from "../shared/task-attachment-model";
 import {MAX_TASK_ESTIMATE_MINUTES,TASK_ESTIMATE_STEP,parseTaskEstimateUpdate} from "../shared/task-estimate-model";
@@ -36,6 +38,7 @@ interface TaskRow {
   priority: TaskPriority;
   completed: number;
   local_progress:LocalTaskProgress|null;
+  has_unmet_dependencies:number;
   created_at: string;
   updated_at: string;
   instance_origin: string | null;
@@ -69,6 +72,7 @@ function taskFromRow(row: TaskRow): LocalTask {
     dueDate: row.due_date, priority: row.priority,
     completed: row.completed === 1, createdAt: row.created_at, updatedAt: row.updated_at,
     ...(row.completed!==1&&row.local_progress?{localProgress:row.local_progress}:{}),
+    ...(row.has_unmet_dependencies===1?{hasUnmetDependencies:true as const}:{}),
     visible: row.visible !== 0,
     hiddenAt: row.hidden_at ?? null,
     retentionExpiresAt: row.retention_expires_at ?? null,
@@ -400,6 +404,19 @@ export class LocalStore {
           END;
         `);
       }
+      if(version<=16){
+        // Keep the opaque prerequisite ID if the source task is permanently deleted.
+        // A vanished prerequisite remains visibly unresolved; removing it is explicit.
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS task_dependencies(
+            id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            prerequisite_id TEXT NOT NULL,
+            CHECK(task_id<>prerequisite_id),
+            UNIQUE(task_id,prerequisite_id)
+          );
+        `);
+      }
       this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
       this.db.exec("COMMIT");
     } catch (error) {
@@ -581,7 +598,12 @@ export class LocalStore {
   private readonly taskSelect = `SELECT t.*, l.instance_origin, l.account_id, l.course_id,
     l.assignment_id, l.source_url, l.last_synced_at,
     l.visible, l.hidden_at, l.retention_expires_at, l.override_title, l.override_due,
-    p.status AS local_progress
+    p.status AS local_progress,
+    EXISTS(SELECT 1 FROM task_dependencies d
+      LEFT JOIN tasks pre ON pre.id=d.prerequisite_id
+      LEFT JOIN canvas_assignment_links pre_link ON pre_link.task_id=d.prerequisite_id
+      WHERE d.task_id=t.id AND (pre.id IS NULL OR pre.completed<>1 OR pre_link.visible=0))
+      AS has_unmet_dependencies
     FROM tasks t LEFT JOIN canvas_assignment_links l ON l.task_id = t.id
     LEFT JOIN task_progress p ON p.task_id=t.id`;
 
@@ -1232,6 +1254,45 @@ export class LocalStore {
           patch.dueDate !== undefined ? 1 : 0, patch.id);
     }
     return this.findTask(patch.id)!;
+  }
+
+  listTaskDependencies(raw:unknown):TaskDependency[]{
+    const taskId=parseTaskId(raw);
+    if(!this.findTask(taskId)?.visible)throw Error(TASK_DEPENDENCY_ERRORS.unavailable);
+    return this.db.prepare(`SELECT d.id,d.prerequisite_id AS prerequisiteId,
+      CASE WHEN pre_link.visible=0 THEN NULL ELSE pre.title END AS title,
+      CASE WHEN pre.id IS NULL THEN 'missing' WHEN pre_link.visible=0 THEN 'hidden'
+        WHEN pre.completed=1 THEN 'ready' ELSE 'unfinished' END AS state
+      FROM task_dependencies d LEFT JOIN tasks pre ON pre.id=d.prerequisite_id
+      LEFT JOIN canvas_assignment_links pre_link ON pre_link.task_id=d.prerequisite_id
+      WHERE d.task_id=? ORDER BY pre.title,d.id`).all(taskId) as unknown as TaskDependency[];
+  }
+
+  mutateTaskDependency(raw:unknown):TaskDependency[]{
+    const change=parseTaskDependencyMutation(raw);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const current=this.listTaskDependencies(change.taskId);
+      if(change.action==="add"){
+        if(!this.findTask(change.prerequisiteId)?.visible)throw Error(TASK_DEPENDENCY_ERRORS.unavailable);
+        if(current.some(d=>d.prerequisiteId===change.prerequisiteId))throw Error(TASK_DEPENDENCY_ERRORS.duplicate);
+        if(current.length>=MAX_TASK_DEPENDENCIES)throw Error(TASK_DEPENDENCY_ERRORS.full);
+        // Transitive reachability, including malformed/old cycles, terminates because
+        // UNION deduplicates each visited ID. It also catches a self dependency.
+        const cycle=this.db.prepare(`WITH RECURSIVE chain(id) AS (
+          VALUES (?) UNION SELECT d.prerequisite_id FROM task_dependencies d JOIN chain ON d.task_id=chain.id
+        ) SELECT 1 FROM chain WHERE id=? LIMIT 1`).get(change.prerequisiteId,change.taskId);
+        if(cycle)throw Error(TASK_DEPENDENCY_ERRORS.cycle);
+        this.db.prepare("INSERT INTO task_dependencies(id,task_id,prerequisite_id) VALUES(?,?,?)")
+          .run(randomUUID(),change.taskId,change.prerequisiteId);
+      }else{
+        const out=this.db.prepare("DELETE FROM task_dependencies WHERE task_id=? AND id=?").run(change.taskId,change.id);
+        if(Number(out.changes)!==1)throw Error(TASK_DEPENDENCY_ERRORS.missing);
+      }
+      const rows=this.listTaskDependencies(change.taskId);
+      this.db.exec("COMMIT");
+      return rows;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
 
   /** Complete/reopen uses the existing personal-sync flag; other states never enqueue. */

@@ -129,6 +129,8 @@ export const IPC_CHANNELS = {
   canvasSetCourseEnabled: "canvas:set-course-enabled",
   canvasSyncUpdated: "canvas:sync-updated",
   tasksVisibility: "tasks:visibility",
+  taskDependenciesList: "tasks:dependency-list",
+  taskDependenciesMutate: "tasks:dependency-mutate",
   taskAttachmentsList: "tasks:attachment-list",
   taskAttachmentsPick: "tasks:attachment-pick",
   taskAttachmentsExport: "tasks:attachment-export",

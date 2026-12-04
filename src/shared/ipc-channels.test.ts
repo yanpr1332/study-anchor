@@ -188,6 +188,8 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "tasks:attachment-list",
       "tasks:attachment-pick",
       "tasks:attachment-remove",
+      "tasks:dependency-list",
+      "tasks:dependency-mutate",
       "tasks:estimate-read",
       "tasks:estimate-update",
       "tasks:status",

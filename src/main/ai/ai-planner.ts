@@ -1,6 +1,6 @@
 import { parseAIApprovalId, type AIPreview } from "../../shared/ai-model";
 import {parseAIPlanPrepare,parseAIPlanSlots,type AIPlanAccepted,type AIPlanSlot} from "../../shared/ai-plan-model";
-import { isActiveTask,taskStatus,type LocalTask } from "../../shared/local-model";
+import { isActionableTask,taskStatus,type LocalTask } from "../../shared/local-model";
 import { PlanningStore } from "../planning-store";
 import type { AIService } from "./ai-service";
 import type {AIProjectStore} from "./ai-project-store";
@@ -14,7 +14,7 @@ interface PendingPlan {
 function sameTask(a:LocalTask,b:LocalTask):boolean {
   return a.id===b.id && a.title===b.title && a.dueDate===b.dueDate &&
     a.priority===b.priority && a.updatedAt===b.updatedAt &&
-    a.visible===b.visible && taskStatus(a)===taskStatus(b) && a.source===b.source;
+    a.visible===b.visible && a.hasUnmetDependencies===b.hasUnmetDependencies && taskStatus(a)===taskStatus(b) && a.source===b.source;
 }
 
 /** Only Main can compose trusted task context and verify the final model output. */
@@ -38,7 +38,7 @@ export class AIPlanningCoordinator {
     const all=this.listTasks();
     const selected=taskIds.map(id=>{
       const task=all.find(t=>t.id===id);
-      if(!task || !isActiveTask(task) || task.source!==null)
+      if(!task || !isActionableTask(task) || task.source!==null)
         throw Error("AI project planning may only use visible, incomplete personal tasks without an external source");
       return task;
     });

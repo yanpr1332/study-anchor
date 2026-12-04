@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { FocusSession, FocusSummary, LocalTask, TaskPriority,
   FocusGuardMode,FocusGuardListMode,FocusGuardStatus,FocusEarlyExit } from "../../shared/local-model";
-import {TASK_STATUS_LABELS,isActiveTask,taskStatus,type TaskStatus} from "../../shared/local-model";
+import {TASK_STATUS_LABELS,isActionableTask,taskStatus,type TaskStatus} from "../../shared/local-model";
 import { formatCalendarSelection, formatDueDate, localDateKey, monthCells } from "./calendar";
 import { parseFocusMinutes } from "./focus-duration";
 import { focusCalendarSegments } from "./focus-calendar";
@@ -21,6 +21,7 @@ import TaskSchedulePanel from "./TaskSchedulePanel";
 import TaskSubtasks from "./TaskSubtasks";
 import TaskEstimate from "./TaskEstimate";
 import TaskAttachments from "./TaskAttachments";
+import TaskDependencies from "./TaskDependencies";
 import type { CalendarDisplayEvent } from "../../shared/canvas-calendar-model";
 import Workbench from "./Workbench";
 import WorkbenchAppearance,{WorkbenchBackdrop} from "./WorkbenchAppearance";
@@ -348,6 +349,7 @@ function TaskRow({
         <div className="task-meta">
           <span>{formatDueDate(task.dueDate)}</span>
           <span className="muted-tag">{TASK_STATUS_LABELS[taskStatus(task)]}</span>
+          {task.hasUnmetDependencies&&!task.completed&&<span className="muted-tag">前置任务未就绪</span>}
           <span className={`priority ${task.priority}`}>{task.priority === "high" ? "高优先级" : task.priority === "normal" ? "普通" : "低优先级"}</span>
         </div>
         {task.source && <p className="source-mark">Canvas 来源：${task.source.instanceUrl} · 课程 ${task.source.courseId} · 作业 ${task.source.assignmentId}</p>}
@@ -614,7 +616,7 @@ export default function App() {
   const hiddenTasks = tasks.filter((task) => !task.visible && task.source);
   const expiringSoon = hiddenTasks.filter((task) => task.retentionExpiresAt &&
     Date.parse(task.retentionExpiresAt) - Date.now() <= 30 * 86400000).length;
-  const pendingTasks = shownTasks.filter(isActiveTask);
+  const pendingTasks = shownTasks.filter(isActionableTask);
   const editedTask=shownTasks.find(task=>task.id===editingId);
   const visibleTasks = showHidden ? hiddenTasks : shownTasks.filter((task) =>
     filter === "all" || (filter === "day" && task.dueDate === selectedDate) ||
@@ -907,6 +909,7 @@ export default function App() {
                         </select>
                         <small>变更即时保存。延期或取消不会改截止日，也不会自动移除已确认的学习时间。</small>
                       </label>}
+                      <TaskDependencies taskId={editingId} tasks={tasks} disabled={busy} onChanged={refresh}/>
                       <TaskEstimate taskId={editingId} disabled={busy}/>
                       <TaskSubtasks taskId={editingId} disabled={busy}/>
                       <TaskAttachments taskId={editingId} disabled={busy}/>
