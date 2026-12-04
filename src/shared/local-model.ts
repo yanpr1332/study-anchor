@@ -4,6 +4,29 @@
  */
 export type TaskPriority = "low" | "normal" | "high";
 
+export const TASK_STATUS_LABELS={
+  todo:"待办",in_progress:"进行中",completed:"已完成",deferred:"延期",cancelled:"已取消",
+} as const;
+export type TaskStatus=keyof typeof TASK_STATUS_LABELS;
+export type LocalTaskProgress=Exclude<TaskStatus,"todo"|"completed">;
+
+export function taskStatus(task:Pick<LocalTask,"completed"|"localProgress">):TaskStatus{
+  return task.completed?"completed":task.localProgress??"todo";
+}
+
+export function isActiveTask(task:Pick<LocalTask,"visible"|"completed"|"localProgress">):boolean{
+  const status=taskStatus(task);
+  return task.visible&&(status==="todo"||status==="in_progress");
+}
+
+export interface TaskStatusUpdate {
+  id:string;
+  status:TaskStatus;
+  expectedStatus:TaskStatus;
+}
+
+export const TASK_STATUS_CHANGED="任务状态已改变，请重新载入后再试。";
+
 export interface CanvasTaskSource {
   provider: "canvas";
   instanceUrl: string;
@@ -24,6 +47,8 @@ export interface LocalTask {
   createdAt: string;
   updatedAt: string;
   source: CanvasTaskSource | null;
+  /** Auxiliary planning status stays on this device; completion uses the existing boolean. */
+  localProgress?:LocalTaskProgress;
   /** Hidden items remain in SQLite but are omitted from ordinary calendar/workbench views. */
   visible: boolean;
   hiddenAt: string | null;
@@ -46,7 +71,7 @@ export interface UpdateTaskInput {
   completed?: boolean;
 }
 
-export const LOCAL_DB_SCHEMA_VERSION=15;
+export const LOCAL_DB_SCHEMA_VERSION=16;
 export type FocusEarlyExit="manual"|"protection";
 export type FocusOutcome="completed"|FocusEarlyExit|"unknown";
 export interface FocusCompletionInput {
@@ -240,6 +265,17 @@ export function parseTaskId(input: unknown): string {
     throw new Error("Invalid task id");
   }
   return input;
+}
+
+export function parseTaskStatusUpdate(input:unknown):TaskStatusUpdate{
+  const raw=asRecord(input);
+  onlyKeys(raw,["id","expectedStatus","status"]);
+  function status(value:unknown):TaskStatus{
+    if(typeof value!=="string"||!Object.hasOwn(TASK_STATUS_LABELS,value))
+      throw Error("Invalid task status");
+    return value as TaskStatus;
+  }
+  return {id:parseTaskId(raw.id),status:status(raw.status),expectedStatus:status(raw.expectedStatus)};
 }
 
 export function parseCreateTask(input: unknown): Required<CreateTaskInput> {

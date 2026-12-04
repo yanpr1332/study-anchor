@@ -1,5 +1,5 @@
 import type {CanvasCalendarFixedEvent,CalendarDisplayEvent} from "../shared/canvas-calendar-model";
-import type {LocalTask} from "../shared/local-model";
+import {TASK_STATUS_LABELS,taskStatus,type LocalTask} from "../shared/local-model";
 import type {KnowledgeDocument,KnowledgeSearchHit} from "../shared/knowledge-model";
 import type {MailRecord} from "../shared/mail-model";
 import {minuteString,type PlanBlock} from "../shared/planning-model";
@@ -65,7 +65,7 @@ export function globalSearch(raw:unknown,sources:GlobalSearchSources):GlobalSear
       score:score(query,task.title,task.description),
       // Search notes locally without showing the note contents in the popup.
       hit:{kind:"tasks",id:task.id,title:clip(task.title),day:task.dueDate,
-        detail:[task.completed?"已完成":"待办",task.dueDate??"未安排日期"].join(" · ")},
+        detail:[TASK_STATUS_LABELS[taskStatus(task)],task.dueDate??"未安排日期"].join(" · ")},
     }))),
     calendar:()=>section("calendar",()=>{
       const events:Ranked[]=sources.events().filter(e=>eventVisible(e,sources.canvasScope)).map(e=>({

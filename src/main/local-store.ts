@@ -24,7 +24,8 @@ import {
   LOCAL_DB_SCHEMA_VERSION, parseCreateTask, parseFocusCompletion, parseFocusTitleUpdate, parseTaskId, parseUpdateTask,
   type FocusSession, type FocusSummary, type FocusInsights,
   type FocusReward, type FocusRewardOverview,type FocusRewardRedemption,
-  type LocalTask, type TaskPriority,
+  type LocalTask, type TaskPriority,type LocalTaskProgress,
+  parseTaskStatusUpdate,taskStatus,TASK_STATUS_CHANGED,
 } from "../shared/local-model";
 
 interface TaskRow {
@@ -34,6 +35,7 @@ interface TaskRow {
   due_date: string | null;
   priority: TaskPriority;
   completed: number;
+  local_progress:LocalTaskProgress|null;
   created_at: string;
   updated_at: string;
   instance_origin: string | null;
@@ -66,6 +68,7 @@ function taskFromRow(row: TaskRow): LocalTask {
     id: row.id, title: row.title, description: row.description,
     dueDate: row.due_date, priority: row.priority,
     completed: row.completed === 1, createdAt: row.created_at, updatedAt: row.updated_at,
+    ...(row.completed!==1&&row.local_progress?{localProgress:row.local_progress}:{}),
     visible: row.visible !== 0,
     hiddenAt: row.hidden_at ?? null,
     retentionExpiresAt: row.retention_expires_at ?? null,
@@ -383,6 +386,20 @@ export class LocalStore {
           CREATE INDEX IF NOT EXISTS idx_task_attachments_parent ON task_attachments(task_id,added_at,id);
         `);
       }
+      if(version<=15){
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS task_progress(
+            task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+            status TEXT NOT NULL CHECK(status IN ('in_progress','deferred','cancelled'))
+          );
+          CREATE TRIGGER IF NOT EXISTS clear_progress_on_completion_change
+          AFTER UPDATE OF completed ON tasks
+          WHEN NEW.completed<>OLD.completed
+          BEGIN
+            DELETE FROM task_progress WHERE task_id=NEW.id;
+          END;
+        `);
+      }
       this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
       this.db.exec("COMMIT");
     } catch (error) {
@@ -563,8 +580,10 @@ export class LocalStore {
 
   private readonly taskSelect = `SELECT t.*, l.instance_origin, l.account_id, l.course_id,
     l.assignment_id, l.source_url, l.last_synced_at,
-    l.visible, l.hidden_at, l.retention_expires_at, l.override_title, l.override_due
-    FROM tasks t LEFT JOIN canvas_assignment_links l ON l.task_id = t.id`;
+    l.visible, l.hidden_at, l.retention_expires_at, l.override_title, l.override_due,
+    p.status AS local_progress
+    FROM tasks t LEFT JOIN canvas_assignment_links l ON l.task_id = t.id
+    LEFT JOIN task_progress p ON p.task_id=t.id`;
 
   listTasks(): LocalTask[] {
     const rows = this.db.prepare(
@@ -1213,6 +1232,32 @@ export class LocalStore {
           patch.dueDate !== undefined ? 1 : 0, patch.id);
     }
     return this.findTask(patch.id)!;
+  }
+
+  /** Complete/reopen uses the existing personal-sync flag; other states never enqueue. */
+  setTaskStatus(raw:unknown,now=new Date()):LocalTask{
+    const {id,status,expectedStatus}=parseTaskStatusUpdate(raw);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const current=this.findTask(id);
+      if(!current?.visible)throw Error("Task no longer exists or is hidden");
+      if(taskStatus(current)!==expectedStatus)throw Error(TASK_STATUS_CHANGED);
+      if(status!==expectedStatus){
+        const complete=status==="completed";
+        if(complete!==current.completed){
+          this.db.prepare("UPDATE tasks SET completed=?,updated_at=? WHERE id=?")
+            .run(complete?1:0,now.toISOString(),id);
+          this.enqueuePersonalTask(id,now);
+        }
+        if(status==="todo"||status==="completed")
+          this.db.prepare("DELETE FROM task_progress WHERE task_id=?").run(id);
+        else this.db.prepare(`INSERT INTO task_progress(task_id,status) VALUES(?,?)
+          ON CONFLICT(task_id) DO UPDATE SET status=excluded.status`).run(id,status);
+      }
+      const changed=this.findTask(id)!;
+      this.db.exec("COMMIT");
+      return changed;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
 
   private requireAttachmentParent(raw:unknown):string{

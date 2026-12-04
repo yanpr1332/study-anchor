@@ -55,6 +55,7 @@
 | PRD CAL-05 / CAL-03 | 个人及已导入 Canvas 任务可维护本机子任务，Canvas 刷新不覆盖（[82](../w5/82_P0_LOCAL_TASK_SUBTASKS.md)） | 自动化验证；真实窗口和账号另验 |
 | PRD CAL-05 | 已有个人与 Canvas 任务可设置本机预计耗时，供新离线规划候选使用（[83](../w5/83_P0_LOCAL_TASK_ESTIMATES.md)） | 自动化验证；真实窗口和账号另验 |
 | PRD CAL-05 | 个人及已导入 Canvas 任务可添加、另存及移除本机附件（[84](../w5/84_P0_LOCAL_TASK_ATTACHMENTS.md)） | 自动化验证；真实文件选择器和账号另验 |
+| PRD CAL-05 | 个人及 Canvas 任务五状态，延期/取消不进入新规划（[85](../w5/85_P0_LOCAL_TASK_STATUS.md)） | 自动化验证；真实窗口及账号另验 |
 | PRD CAL-06 | 已确认的学习时间可在周视图拖动换日、人工确认和撤销；见 [81](../w5/81_P0_WEEKLY_STUDY_BLOCK_MOVES.md) | 自动化验证；双平台窗口及拖拽待验 |
 | PRD CAL-07 | 新增手动固定事项多次提前提醒及本机状态（[80](../w5/80_P0_FIXED_EVENT_REMINDERS.md)）；现有冲突提示保留 | 自动化验证；双平台 GUI、原生通知与权限诊断尚未验收 |
 | CAN-001 / CAN-002 / CAN-004 / CAN-006 / CAN-007 | 已完成（开发者本机 Personal Token 模式） | 无真实 Token 验收 |

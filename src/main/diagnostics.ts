@@ -1,3 +1,4 @@
+import {TASK_STATUS_CHANGED} from "../shared/local-model";
 import {TASK_ATTACHMENT_ERRORS} from "../shared/task-attachment-model";
 import { constants } from "node:fs";
 import { lstat,open,rename,rm,writeFile } from "node:fs/promises";
@@ -146,6 +147,7 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
       return "请先处理已经打开的任务确认窗口。";
     return "本机任务未创建。请核对标题、截止日期和来源授权后重试。";
   }
+  if(channel==="tasks:status"&&message===TASK_STATUS_CHANGED)return TASK_STATUS_CHANGED;
   if(channel.startsWith("tasks:attachment-")){
     return Object.values(TASK_ATTACHMENT_ERRORS).find(known=>known===message)??
       "附件操作失败。请检查文件类型、大小、磁盘空间或访问权限。";

@@ -1,5 +1,5 @@
 import type { LocalTask } from "./local-model";
-import { parseTaskId } from "./local-model";
+import { isActiveTask,parseTaskId } from "./local-model";
 
 export interface PlanningSettings {
   startDate: string;
@@ -164,7 +164,7 @@ export function parsePlanApply(value:unknown):ApplyPlanRequest {
 
 /** Derived for a preview only: no model, cloud access, or writes to local tasks. */
 export function eligiblePlanningTasks(tasks:LocalTask[]):LocalTask[] {
-  return tasks.filter(t=>t.visible && !t.completed).sort((a,b)=>{
+  return tasks.filter(isActiveTask).sort((a,b)=>{
     const due=(a.dueDate??"9999-12-31").localeCompare(b.dueDate??"9999-12-31");
     if(due!==0)return due;
     const priority={high:0,normal:1,low:2};

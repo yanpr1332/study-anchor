@@ -1,3 +1,4 @@
+import type {TaskStatusUpdate} from "../shared/local-model";
 import type {TaskAttachment,TaskAttachmentRef} from "../shared/task-attachment-model";
 import type {TaskEstimateUpdate} from "../shared/task-estimate-model";
 import type {LocalSubtask,SubtaskMutation} from "../shared/subtask-model";
@@ -94,6 +95,8 @@ const desktopApi = Object.freeze({
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.appPing) as Promise<{ ok: true }>,
   getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.appGetVersion) as Promise<string>,
   tasks: Object.freeze({
+    setStatus:(input:TaskStatusUpdate)=>
+      ipcRenderer.invoke(IPC_CHANNELS.tasksStatus,input) as Promise<LocalTask>,
     attachments:(taskId:string)=>
       ipcRenderer.invoke(IPC_CHANNELS.taskAttachmentsList,taskId) as Promise<TaskAttachment[]>,
     pickAttachment:(taskId:string)=>

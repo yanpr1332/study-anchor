@@ -1,3 +1,4 @@
+import {TASK_STATUS_LABELS,isActiveTask,taskStatus} from "../../shared/local-model";
 import {useEffect,useRef,useState} from "react";
 import type {FocusSession,LocalTask} from "../../shared/local-model";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
@@ -178,8 +179,8 @@ export default function CalendarAgenda({
                   <button className="agenda-task-link" onClick={()=>onEditTask(task)}
                     aria-label={"编辑截止任务 "+task.title}>
                     <span className={task.completed?"agenda-task-done":undefined}>{task.title}</span>
-                    {task.completed&&<small>已完成</small>}
-                    {!task.completed&&task.priority==="high"&&<small>高优先级</small>}
+                    {taskStatus(task)!=="todo"&&<small>{TASK_STATUS_LABELS[taskStatus(task)]}</small>}
+                    {isActiveTask(task)&&task.priority==="high"&&<small>高优先级</small>}
                   </button>
                 </li>)}</ul>
               </div>}

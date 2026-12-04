@@ -1,3 +1,4 @@
+import {isActiveTask} from "./local-model";
 import type { LocalTask } from "./local-model";
 import { AI_MAX_PROMPT_CHARS } from "./ai-model";
 
@@ -18,7 +19,7 @@ function calendarDate(value:string):boolean{
 /** Only explicitly checked, visible unfinished personal tasks are eligible. Never send descriptions or source URLs. */
 export function eligibleAIPlanTasks(tasks:LocalTask[],ids:readonly string[]):LocalTask[]{
   if(ids.length===0||ids.length>8||new Set(ids).size!==ids.length)throw Error("Select 1–8 distinct tasks");
-  const byId=new Map(tasks.filter(t=>t.visible&&!t.completed).map(t=>[t.id,t]));
+  const byId=new Map(tasks.filter(isActiveTask).map(t=>[t.id,t]));
   return ids.map(id=>{
     const task=byId.get(id);
     if(!task)throw Error("A selected task is no longer available");

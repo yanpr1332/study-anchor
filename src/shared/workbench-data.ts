@@ -1,3 +1,4 @@
+import {isActiveTask} from "./local-model";
 import type {LocalTask} from "./local-model";
 import type {PlanBlock} from "./planning-model";
 import type {CalendarDisplayEvent} from "./canvas-calendar-model";
@@ -5,7 +6,7 @@ import type {CalendarDisplayEvent} from "./canvas-calendar-model";
 /** Pure view selectors. Dates are device-local YYYY-MM-DD keys (no UTC
  * conversion, no hidden/retained Canvas items, no inferred completion). */
 export function workbenchTaskSummary(tasks:readonly LocalTask[],today:string){
-  const pending=tasks.filter(task=>task.visible&&!task.completed);
+  const pending=tasks.filter(isActiveTask);
   const dueToday=pending.filter(task=>task.dueDate===today);
   const overdue=pending.filter(task=>task.dueDate!==null&&task.dueDate<today);
   const upcoming=[...pending].sort((a,b)=>{

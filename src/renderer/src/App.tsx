@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { FocusSession, FocusSummary, LocalTask, TaskPriority,
   FocusGuardMode,FocusGuardListMode,FocusGuardStatus,FocusEarlyExit } from "../../shared/local-model";
+import {TASK_STATUS_LABELS,isActiveTask,taskStatus,type TaskStatus} from "../../shared/local-model";
 import { formatCalendarSelection, formatDueDate, localDateKey, monthCells } from "./calendar";
 import { parseFocusMinutes } from "./focus-duration";
 import { focusCalendarSegments } from "./focus-calendar";
@@ -346,6 +347,7 @@ function TaskRow({
         <strong>{task.title}</strong>
         <div className="task-meta">
           <span>{formatDueDate(task.dueDate)}</span>
+          <span className="muted-tag">{TASK_STATUS_LABELS[taskStatus(task)]}</span>
           <span className={`priority ${task.priority}`}>{task.priority === "high" ? "高优先级" : task.priority === "normal" ? "普通" : "低优先级"}</span>
         </div>
         {task.source && <p className="source-mark">Canvas 来源：${task.source.instanceUrl} · 课程 ${task.source.courseId} · 作业 ${task.source.assignmentId}</p>}
@@ -557,11 +559,12 @@ export default function App() {
     }
   }
 
-  async function toggleTask(task: LocalTask): Promise<void> {
+  async function changeTaskStatus(task:LocalTask,status:TaskStatus):Promise<void>{
+    if(busy||status===taskStatus(task))return;
     setBusy(true);
     setError("");
     try {
-      await window.desktop.tasks.update({ id: task.id, completed: !task.completed });
+      await window.desktop.tasks.setStatus({id:task.id,status,expectedStatus:taskStatus(task)});
       await refresh();
     } catch (reason) {
       setError(errorMessage(reason));
@@ -572,8 +575,8 @@ export default function App() {
 
   async function removeTask(task: LocalTask): Promise<void> {
     const prompt = task.source
-      ? `隐藏「${task.title}」？该任务及子任务将在本机保留六个月后自动清理，期间可从「隐藏任务」中恢复。Canvas 原始作业不会被删除。`
-      : `确定永久删除「${task.title}」及本机子任务？删除后无法撤销。`;
+      ? `隐藏「${task.title}」？该任务及其本机子任务和附件将在本机保留六个月后自动清理，期间可从「隐藏任务」中恢复。Canvas 原始作业不会被删除。`
+      : `确定永久删除「${task.title}」及本机子任务和附件？删除后无法撤销。`;
     if (!window.confirm(prompt)) return;
     setBusy(true);
     setError("");
@@ -611,7 +614,8 @@ export default function App() {
   const hiddenTasks = tasks.filter((task) => !task.visible && task.source);
   const expiringSoon = hiddenTasks.filter((task) => task.retentionExpiresAt &&
     Date.parse(task.retentionExpiresAt) - Date.now() <= 30 * 86400000).length;
-  const pendingTasks = shownTasks.filter((task) => !task.completed);
+  const pendingTasks = shownTasks.filter(isActiveTask);
+  const editedTask=shownTasks.find(task=>task.id===editingId);
   const visibleTasks = showHidden ? hiddenTasks : shownTasks.filter((task) =>
     filter === "all" || (filter === "day" && task.dueDate === selectedDate) ||
     (filter === "undated" && task.dueDate === null),
@@ -789,7 +793,7 @@ export default function App() {
             refreshSignal={workbenchRefreshSignal} busy={busy}
             onNavigate={navigate}
             onEditTask={editTask}
-            onCompleteTask={task=>{void toggleTask(task);}}
+            onCompleteTask={task=>{void changeTaskStatus(task,task.completed?"todo":"completed");}}
           />}
 
           {page === "calendar" && (
@@ -879,7 +883,7 @@ export default function App() {
                     {retentionNotice && <p className="retention-banner" role="status">{retentionNotice}</p>}
                     {expiringSoon > 0 && <p className="retention-warning" role="status">有 {expiringSoon} 条隐藏的 Canvas 任务将在 30 天内到期清理。可在「隐藏任务」中恢复。</p>}
                     {showHidden && <p className="privacy-note">隐藏的 Canvas 任务在本机数据库保留六个月，到期后自动清理。显示每条任务的预计清理日期；隐藏不会删除 Canvas 原始作业。</p>}
-                    {visibleTasks.length ? <ul className="task-list">{visibleTasks.map((task) => <TaskRow key={task.id} task={task} busy={busy} onToggle={(t) => void toggleTask(t)} onEdit={editTask} onRemove={(t) => void removeTask(t)} onRestore={(t) => void restoreCanvasTask(t)}
+                    {visibleTasks.length ? <ul className="task-list">{visibleTasks.map((task) => <TaskRow key={task.id} task={task} busy={busy} onToggle={t=>void changeTaskStatus(t,t.completed?"todo":"completed")} onEdit={editTask} onRemove={(t) => void removeTask(t)} onRestore={(t) => void restoreCanvasTask(t)}
                       searched={searchHit?.kind==="tasks"&&searchHit.id===task.id} />)}</ul> : <p className="empty-state">{showHidden ? "没有隐藏的 Canvas 任务。" : "这里还没有任务。点击上方「+ 新建任务」创建一条。"}</p>}
                   </section>
                 </div>
@@ -895,6 +899,14 @@ export default function App() {
                   </form>
                   {editingId&&runtime==="connected"&&tasks.some(task=>task.id===editingId&&task.visible)&&
                     <div key={editingId}>
+                      {editedTask&&<label className="task-subtasks task-status-field">任务状态
+                        <select value={taskStatus(editedTask)} disabled={busy}
+                          onChange={event=>void changeTaskStatus(editedTask,event.target.value as TaskStatus)}>
+                          {Object.entries(TASK_STATUS_LABELS).map(([value,label])=>
+                            <option key={value} value={value}>{label}</option>)}
+                        </select>
+                        <small>变更即时保存。延期或取消不会改截止日，也不会自动移除已确认的学习时间。</small>
+                      </label>}
                       <TaskEstimate taskId={editingId} disabled={busy}/>
                       <TaskSubtasks taskId={editingId} disabled={busy}/>
                       <TaskAttachments taskId={editingId} disabled={busy}/>
