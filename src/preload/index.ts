@@ -1,3 +1,4 @@
+import type {TaskDependency,TaskDependencyMutation} from "../shared/task-dependency-model";
 import type {TaskStatusUpdate} from "../shared/local-model";
 import type {TaskAttachment,TaskAttachmentRef} from "../shared/task-attachment-model";
 import type {TaskEstimateUpdate} from "../shared/task-estimate-model";
@@ -97,6 +98,10 @@ const desktopApi = Object.freeze({
   tasks: Object.freeze({
     setStatus:(input:TaskStatusUpdate)=>
       ipcRenderer.invoke(IPC_CHANNELS.tasksStatus,input) as Promise<LocalTask>,
+    dependencies:(taskId:string)=>
+      ipcRenderer.invoke(IPC_CHANNELS.taskDependenciesList,taskId) as Promise<TaskDependency[]>,
+    mutateDependency:(input:TaskDependencyMutation)=>
+      ipcRenderer.invoke(IPC_CHANNELS.taskDependenciesMutate,input) as Promise<TaskDependency[]>,
     attachments:(taskId:string)=>
       ipcRenderer.invoke(IPC_CHANNELS.taskAttachmentsList,taskId) as Promise<TaskAttachment[]>,
     pickAttachment:(taskId:string)=>

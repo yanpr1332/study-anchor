@@ -412,6 +412,14 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return localStore().removeTask(id);
   });
+  handle(IPC_CHANNELS.taskDependenciesList,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return localStore().listTaskDependencies(input);
+  });
+  handle(IPC_CHANNELS.taskDependenciesMutate,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return localStore().mutateTaskDependency(input);
+  });
   handle(IPC_CHANNELS.taskAttachmentsList,(event,taskId:unknown)=>{
     requireTrustedSender(event);
     return localStore().listTaskAttachments(taskId);
