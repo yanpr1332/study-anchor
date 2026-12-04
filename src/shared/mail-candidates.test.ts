@@ -17,6 +17,19 @@ describe("privacy-preserving mail subject candidate detection", () => {
     expect(suggestedTaskTitle("a".repeat(600))).toHaveLength(120);
   });
 
+  it("requires reviewed drafts to identify the current mailbox and supply a valid or blank deadline",()=>{
+    const review={account:"student@sjtu.edu.cn",receivedAt:"2026-12-01T00:00:00Z",
+      draft:{title:"  Confirmed task  ",dueDate:null}};
+    const good={uid:42,uidValidity:8,action:"accept",review};
+    expect(parseMailCandidateChoice(good).review).toEqual({...review,draft:{title:"Confirmed task",dueDate:null}});
+    for(const malformed of [
+      {...good,action:"ignore"}, {...good,review:{...review,account:"elsewhere@example.net"}},
+      {...good,review:{...review,receivedAt:"invalid"}},
+      {...good,review:{...review,draft:{...review.draft,dueDate:""} }},
+      {...good,review:{...review,draft:{...review.draft,calendar:true}}},
+    ])expect(()=>parseMailCandidateChoice(malformed)).toThrow();
+  });
+
   it("accepts only reviewed, positive integer UID identity and explicit decisions", () => {
     expect(parseMailCandidateChoice({uid:42,uidValidity:8,action:"accept"}))
       .toEqual({uid:42,uidValidity:8,action:"accept"});

@@ -1180,13 +1180,15 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.mailReviewCandidate, async (event, input: unknown) => {
     requireTrustedSender(event);
     const choice = parseMailCandidateChoice(input);
-    // The untrusted renderer sends only a source identity and decision, never a
-    // title or task content. Main looks up the currently authorized IMAP cache.
-    const record = (await campusMail().list()).find(item =>
-      item.uid === choice.uid && item.uidValidity === choice.uidValidity &&
-      classifyMailSubject(item.subject) !== null);
-    if (!record) throw new Error("Mail candidate is no longer in the authorized inbox cache");
-    const result = localStore().reviewMailCandidate(record,choice.action);
+    // Main re-resolves the source, accepts only an explicit task draft, and
+    // binds that draft to the reviewed mailbox and cached header snapshot.
+    const record=(await campusMail().list()).find(item=>
+      item.uid===choice.uid&&item.uidValidity===choice.uidValidity&&
+      (!choice.review||(item.account===choice.review.account&&item.receivedAt===choice.review.receivedAt))&&
+      classifyMailSubject(item.subject)!==null);
+    if(!record||campusMail().snapshot().email!==record.account)
+      throw Error("Mail candidate is no longer in the authorized inbox cache");
+    const result=localStore().reviewMailCandidate(record,choice.action,choice.review?.draft);
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) window.webContents.send(MAIL_SYNC_UPDATED);
     }

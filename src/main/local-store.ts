@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash,randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
@@ -14,7 +14,7 @@ import {parseRewardCreate,parseRewardEdit,parseRewardRedeem,virtualFocusLevel}
   from "./focus-rewards";
 import type { CanvasAssignment, CanvasImportResult, CanvasSyncResult } from "../shared/canvas-model";
 import type { MailCandidateAction, MailCandidateChoiceResult, MailCandidateDecision } from "../shared/mail-candidates";
-import { suggestedTaskTitle } from "../shared/mail-candidates";
+import { parseReviewedMailTask,suggestedTaskTitle } from "../shared/mail-candidates";
 import type { MailRecord } from "../shared/mail-model";
 import { requireUuid } from "../shared/cloud-model";
 import { parsePersonalSyncPullPage } from "../shared/personal-sync-contract";
@@ -84,6 +84,16 @@ function taskFromRow(row: TaskRow): LocalTask {
           lastSyncedAt: row.last_synced_at }
       : null,
   };
+}
+
+/** Stable only for the same mailbox, usable Message-ID and matching cached headers. */
+function acceptedMailFingerprint({messageId,from,subject}:MailRecord):string|null{
+  if(!messageId||messageId.length>255)return null;
+  const match=messageId.trim().match(/^<([^<>@\s]+)@([A-Za-z0-9.-]+)>$/);
+  if(!match)return null;
+  return createHash("sha256").update(JSON.stringify([
+    match[1],match[2].toLowerCase(),from.trim(),subject.trim(),
+  ])).digest("hex");
 }
 
 function syncOwnerId(input: unknown): string { return requireUuid(input).toLowerCase(); }
@@ -416,6 +426,13 @@ export class LocalStore {
             UNIQUE(task_id,prerequisite_id)
           );
         `);
+      }
+      if(version<=17){
+        const mailColumns=this.db.prepare("PRAGMA table_info(mail_candidate_reviews)").all() as {name:string}[];
+        if(!mailColumns.some(column=>column.name==="source_fingerprint"))
+          this.db.exec("ALTER TABLE mail_candidate_reviews ADD COLUMN source_fingerprint TEXT");
+        this.db.exec(`CREATE INDEX IF NOT EXISTS idx_mail_candidate_fingerprint
+          ON mail_candidate_reviews(account,source_fingerprint) WHERE source_fingerprint IS NOT NULL`);
       }
       this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
       this.db.exec("COMMIT");
@@ -1560,13 +1577,9 @@ export class LocalStore {
    * send time, not a deadline, so the resulting task has no due date.
    */
   reviewMailCandidate(record: MailRecord, action: MailCandidateAction,
-    aiDraft?:{title:string;dueDate:string|null}): MailCandidateChoiceResult {
-    // Only Main-side reviewed AI coordinator can supply an optional draft.
-    // Validate again here before opening SQLite's write transaction.
-    const reviewed=aiDraft===undefined?null:parseCreateTask({
-      title:aiDraft.title,dueDate:aiDraft.dueDate,
-    });
-    if(reviewed&&action!=="accept")throw Error("AI mail task requires accept");
+    draft?:{title:string;dueDate:string|null}): MailCandidateChoiceResult {
+    const reviewed=draft===undefined?null:parseReviewedMailTask(draft);
+    if(reviewed&&action!=="accept")throw Error("Reviewed mail task requires accept");
     if (!record.account.endsWith("@sjtu.edu.cn") ||
         !Number.isSafeInteger(record.uid) || record.uid < 1 ||
         !Number.isSafeInteger(record.uidValidity) || record.uidValidity < 1 ||
@@ -1582,20 +1595,26 @@ export class LocalStore {
       let result: MailCandidateChoiceResult;
       if (action === "accept") {
         if (existing?.decision === "ignored") throw new Error("Restore the candidate before creating a task");
-        if (existing?.decision === "accepted") {
-          result = {action,taskId:existing.task_id,created:false};
-        } else {
-          const id = randomUUID();
-          const now = new Date().toISOString();
-          this.db.prepare("INSERT INTO tasks(" +
+        const fingerprint=acceptedMailFingerprint(record);
+        if(existing?.decision==="accepted"){
+          if(fingerprint)this.db.prepare(`UPDATE mail_candidate_reviews SET source_fingerprint=?
+            WHERE account=? AND uid_validity=? AND uid=? AND source_fingerprint IS NULL`).run(fingerprint,...args);
+          result={action,taskId:existing.task_id,created:false};
+        }else{
+          const previous=fingerprint?this.db.prepare(`SELECT task_id FROM mail_candidate_reviews
+            WHERE account=? AND source_fingerprint=? AND decision='accepted' ORDER BY decided_at,uid_validity,uid LIMIT 1`)
+            .get(record.account,fingerprint) as {task_id:string}|undefined:undefined;
+          const id=previous?.task_id??randomUUID();
+          const now=new Date().toISOString();
+          if(!previous)this.db.prepare("INSERT INTO tasks(" +
             "id,title,description,due_date,priority,completed,created_at,updated_at) " +
             "VALUES(?,?,?,?,'normal',0,?,?)")
             .run(id,reviewed?.title??suggestedTaskTitle(record.subject),"",
               reviewed?.dueDate??null,now,now);
           this.db.prepare("INSERT INTO mail_candidate_reviews(" +
-            "account,uid_validity,uid,decision,task_id,decided_at) " +
-            "VALUES(?,?,?,'accepted',?,?)").run(...args,id,now);
-          result = {action,taskId:id,created:true};
+            "account,uid_validity,uid,decision,task_id,decided_at,source_fingerprint) " +
+            "VALUES(?,?,?,'accepted',?,?,?)").run(...args,id,now,fingerprint);
+          result={action,taskId:id,created:!previous};
         }
       } else if (action === "ignore") {
         if (existing?.decision === "accepted") throw new Error("Edit the created task in Calendar");

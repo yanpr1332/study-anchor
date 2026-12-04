@@ -509,6 +509,12 @@ describe("local-first SQLite store", () => {
           completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1)),
           created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         );
+        CREATE TABLE mail_candidate_reviews (
+          account TEXT NOT NULL, uid_validity INTEGER NOT NULL CHECK(uid_validity>0),
+          uid INTEGER NOT NULL CHECK(uid>0), decision TEXT NOT NULL CHECK(decision IN ('ignored','accepted')),
+          task_id TEXT, decided_at TEXT NOT NULL, PRIMARY KEY(account,uid_validity,uid),
+          CHECK((decision='accepted' AND task_id IS NOT NULL) OR (decision='ignored' AND task_id IS NULL))
+        );
         CREATE TABLE focus_sessions (
           id TEXT PRIMARY KEY, planned_minutes INTEGER NOT NULL,
           elapsed_seconds INTEGER NOT NULL, completed INTEGER NOT NULL,

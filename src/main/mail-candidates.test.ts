@@ -35,6 +35,35 @@ describe("mail candidate reviews in canonical local task database",()=>{
     }]);
   });
 
+  it("stores the reviewed title and selected deadline once, across a mailbox UID reset",()=>{
+    const db=memory();
+    expect(()=>db.reviewMailCandidate(mail,"accept",{title:"Wrong date",dueDate:"2026-02-30"})).toThrow();
+    expect(db.listTasks()).toEqual([]);
+    const created=db.reviewMailCandidate(mail,"accept",{title:"  核对后的实验报告  ",dueDate:"2026-12-06"});
+    expect(db.listTasks()[0]).toMatchObject({title:"核对后的实验报告",dueDate:"2026-12-06"});
+    const shifted={...mail,uid:1,uidValidity:92,messageId:"<mail-8@SJTU.EDU.CN>",
+      receivedAt:"2026-12-04T06:00:00Z"};
+    expect(db.reviewMailCandidate(shifted,"accept",{title:"新草稿，不覆盖原件",dueDate:null}))
+      .toEqual({action:"accept",taskId:created.taskId,created:false});
+    expect(db.listTasks()).toHaveLength(1);
+    expect(db.listTasks()[0].title).toBe("核对后的实验报告");
+    db.removeTask(created.taskId!);
+    expect(db.reviewMailCandidate({...shifted,uid:2},"accept").created).toBe(false);
+    expect(db.listTasks()).toEqual([]);
+  });
+
+  it("does not deduplicate different senders, subjects, accounts, or malformed Message-IDs",()=>{
+    const db=memory();
+    expect(db.reviewMailCandidate(mail,"accept").created).toBe(true);
+    expect(db.reviewMailCandidate({...mail,uid:9,from:"Another sender"},"accept").created).toBe(true);
+    expect(db.reviewMailCandidate({...mail,uid:10,subject:"New assignment"},"accept").created).toBe(true);
+    expect(db.reviewMailCandidate({...mail,account:"different@sjtu.edu.cn"},"accept").created).toBe(true);
+    for(const uid of [11,12]){
+      expect(db.reviewMailCandidate({...mail,uid,messageId:"invalid"},"accept").created).toBe(true);
+    }
+    expect(db.listTasks()).toHaveLength(6);
+  });
+
   it("ignores, resumes and protects review decisions across repeated calls",()=>{
     const db=memory();
     db.reviewMailCandidate(mail,"ignore");
@@ -95,6 +124,8 @@ describe("mail candidate reviews in canonical local task database",()=>{
       first.close();
       const second=new LocalStore(file);
       expect(second.reviewMailCandidate(mail,"accept"))
+        .toEqual({action:"accept",taskId:result.taskId,created:false});
+      expect(second.reviewMailCandidate({...mail,uid:12,uidValidity:92},"accept"))
         .toEqual({action:"accept",taskId:result.taskId,created:false});
       expect(second.listTasks()).toHaveLength(1);
       second.close();

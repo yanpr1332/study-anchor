@@ -1,9 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { replyAddress, type MailRecord, type MailSendPreview, type MailSyncState, type MailSavedDraft } from "../../shared/mail-model";
-import type { MailCandidate, MailCandidateAction } from "../../shared/mail-candidates";
+import {suggestedTaskTitle,type MailCandidate,type MailCandidateAction,type ReviewedMailTask} from "../../shared/mail-candidates";
 import MailAIReviewPanel from "./MailAIReviewPanel";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
 import {focusSearchTarget} from "./GlobalSearch";
+
+function candidateKey(item:MailCandidate):string{
+  return `${item.account}:${item.uidValidity}:${item.uid}:${item.receivedAt}`;
+}
 
 const initial: MailSyncState = {
   connected:false,email:null,running:false,lastAttempt:null,
@@ -24,6 +28,7 @@ export default function CampusMail({searchHit}:{
   const [messages,setMessages] = useState<MailRecord[]>([]);
   const [candidates,setCandidates] = useState<MailCandidate[]>([]);
   const [showIgnored,setShowIgnored] = useState(false);
+  const [candidateEditor,setCandidateEditor]=useState<{key:string;title:string;dueDate:string}|null>(null);
   const [email,setEmail] = useState("");
   const [username,setUsername] = useState("");
   const [password,setPassword] = useState("");
@@ -97,7 +102,7 @@ export default function CampusMail({searchHit}:{
     setBusy(true);setError("");setPreview(null);setOpenedBody(null);
     try {
       await window.desktop.mail.disconnect();
-      setStatus(initial);setMessages([]);setCandidates([]);setSavedDrafts([]);setEditingDraftId(null);
+      setStatus(initial);setMessages([]);setCandidates([]);setCandidateEditor(null);setSavedDrafts([]);setEditingDraftId(null);
       setReplyMessageId(undefined);setRecipientText("");setSubject("");setBody("");
       setEmail("");setUsername("");setPassword("");
       setNotice("已清理本机邮箱凭据、邮件头和加密草稿；学校邮箱中的邮件未发生改变。");
@@ -105,17 +110,19 @@ export default function CampusMail({searchHit}:{
     finally{setBusy(false);}
   }
 
-  async function reviewCandidate(candidate:MailCandidate,action:MailCandidateAction):Promise<void>{
+  async function reviewCandidate(candidate:MailCandidate,action:MailCandidateAction,draft?:ReviewedMailTask):Promise<void>{
     if(busy)return;
     setBusy(true);setError("");setNotice("");
     try {
       const result=await window.desktop.mail.reviewCandidate({
         uid:candidate.uid,uidValidity:candidate.uidValidity,action,
+        ...(draft?{review:{account:candidate.account,receivedAt:candidate.receivedAt,draft}}:{}),
       });
       setCandidates(await window.desktop.mail.candidates());
+      if(candidateEditor?.key===candidateKey(candidate))setCandidateEditor(null);
       if(action==="accept") setNotice(result.created
-        ? "已创建本地个人任务。邮件发送时间不等于截止日期，请在日历中补充真实截止时间。"
-        : "此邮件候选此前已创建任务，未重复创建。");
+        ? (draft?.dueDate?"已按确认的内容创建个人任务。":"已创建本机任务，未设置截止日期。")
+        : "这封邮件此前已经接受，未重复创建任务。");
       else if(action==="ignore") setNotice("已忽略此候选，后续同步不会反复提示。");
       else setNotice("候选已恢复，可重新考虑是否创建任务。");
     }catch(reason){setError(message(reason));}
@@ -297,7 +304,7 @@ export default function CampusMail({searchHit}:{
           <div className="eyebrow">REVIEWABLE TASK SUGGESTIONS</div>
           <h2>邮件自动整理 · 待办候选</h2>
         </div><span className="muted-tag">{candidates.filter(item=>item.decision==="pending").length} 条待处理</span></div>
-        <p className="privacy-note">系统自动扫描已同步的邮件主题生成候选；不会读取正文、推断截止日期或自动创建任务。候选识别可能有误，创建后可在日历自行编辑。</p>
+        <p className="privacy-note">系统自动扫描已同步的邮件主题生成候选；不会读取正文、推断截止日期或自动创建任务。候选识别可能有误；可先核对并修改任务名称和截止日期，再确认创建。</p>
         <label className="mail-candidate-toggle">
           <input type="checkbox" checked={showIgnored} onChange={event=>setShowIgnored(event.target.checked)} />
           显示已忽略的候选
@@ -305,7 +312,7 @@ export default function CampusMail({searchHit}:{
         {candidates.filter(item=>showIgnored || item.decision!=="ignored").length ? (
           <ul className="mail-list mail-review-list">{candidates.filter(item=>
             showIgnored || item.decision!=="ignored").map(item=>(
-            <li key={`${item.account}:${item.uidValidity}:${item.uid}`}>
+            <li key={candidateKey(item)}>
               <div className="mail-candidate-title">
                 <strong>{item.subject}</strong>
                 <span className="muted-tag">{item.kind==="coursework"?"课程作业":item.kind==="deadline"?"可能的截止事项":"会议或报名"}</span>
@@ -314,8 +321,9 @@ export default function CampusMail({searchHit}:{
                 <span>邮件时间：{date(item.date)}（不是截止时间）</span></div>
               <div className="button-row mail-review-actions">
                 {item.decision==="pending" && <>
-                  <button className="primary-button" disabled={busy}
-                    onClick={()=>void reviewCandidate(item,"accept")}>创建个人任务</button>
+                  {candidateEditor?.key!==candidateKey(item)&&<button className="primary-button" disabled={busy}
+                    onClick={()=>setCandidateEditor({key:candidateKey(item),
+                      title:suggestedTaskTitle(item.subject),dueDate:""})}>审核并编辑</button>}
                   <button className="secondary-button" disabled={busy}
                     onClick={()=>void reviewCandidate(item,"ignore")}>忽略此候选</button>
                 </>}
@@ -325,6 +333,22 @@ export default function CampusMail({searchHit}:{
                   已创建个人任务 · 后续同步不会重复创建
                 </span>}
               </div>
+              {item.decision==="pending"&&candidateEditor?.key===candidateKey(item)&&
+                <form aria-label="审核邮件任务" onSubmit={event=>{
+                  event.preventDefault();
+                  if(candidateEditor.title.trim())void reviewCandidate(item,"accept",{
+                    title:candidateEditor.title,dueDate:candidateEditor.dueDate||null,
+                  });
+                }}>
+                  <label>任务名称<input value={candidateEditor.title} required maxLength={120} disabled={busy}
+                    onChange={event=>setCandidateEditor({...candidateEditor,title:event.target.value})}/></label>
+                  <label>截止日期（选填）<input type="date" value={candidateEditor.dueDate} disabled={busy}
+                    onChange={event=>setCandidateEditor({...candidateEditor,dueDate:event.target.value})}/></label>
+                  <div className="button-row">
+                    <button type="submit" className="primary-button" disabled={busy||!candidateEditor.title.trim()}>确认创建任务</button>
+                    <button type="button" className="secondary-button" disabled={busy} onClick={()=>setCandidateEditor(null)}>取消编辑</button>
+                  </div>
+                </form>}
             </li>
           ))}</ul>
         ) : <p className="empty-state">暂无待处理的邮件任务候选。</p>}
