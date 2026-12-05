@@ -9,8 +9,8 @@ import {timesOverlap,type BusySlot} from "../shared/fixed-calendar-model";
 import {
   dayOffset, eligiblePlanningTasks, parsePlanApply, parsePlanningSettings, parseMinute,
   parseManualBlockInput, parseCommittedBlockEdit,
-  validCivilDay,
-  type PlanBlock, type PlanningSettings, type PlanProposal, type AppliedPlanBatch,
+  validCivilDay, MAX_PLAN_SELECTION,
+  type PlanBlock, type PlanningSettings, type ScheduleSlot, type PlanProposal, type AppliedPlanBatch,
 } from "../shared/planning-model";
 
 const MAX_PROPOSALS=15;
@@ -31,6 +31,32 @@ function overlaps(a:{day:string;startMinute:number;durationMinutes:number},
                   b:{day:string;startMinute:number;durationMinutes:number}):boolean {
   return a.day===b.day && a.startMinute < b.startMinute+b.durationMinutes &&
     b.startMinute < a.startMinute+a.durationMinutes;
+}
+
+const GRID_MINUTES=15;
+
+function freePlanningSlots(day:string,start:number,end:number,busy:readonly BusySlot[]):ScheduleSlot[]{
+  const gaps:ScheduleSlot[]=[];
+  let freeStart=start;
+  const addGap=(until:number)=>{
+    const startMinute=Math.ceil(freeStart/GRID_MINUTES)*GRID_MINUTES;
+    const durationMinutes=Math.floor((until-startMinute)/GRID_MINUTES)*GRID_MINUTES;
+    if(durationMinutes>=GRID_MINUTES)gaps.push({day,startMinute,durationMinutes});
+  };
+  for(const slot of busy){
+    if(slot.startMinute>=end)break;
+    const busyEnd=slot.startMinute+slot.durationMinutes;
+    if(busyEnd<=freeStart)continue;
+    addGap(slot.startMinute);
+    freeStart=busyEnd;
+  }
+  addGap(end);
+  return gaps;
+}
+
+function beyondDeadline(day:string,due:string|null,windowStart:string):boolean {
+  // Preserve the ability to make progress on tasks already overdue before the window.
+  return due!==null && due>=windowStart && day>due;
 }
 
 /** Distinct local SQLite authority for candidate schedule, not task mutation. */
@@ -104,8 +130,7 @@ export class PlanningStore {
 
   /**
    * Deterministic and transparent preview; no writes to task/calendar authority.
-   * Each eligible task gets at most one proposed study block, and the engine
-   * never overwrites an existing committed time block.
+   * Prefer a single block; split only if the whole duration fits within free slots.
    */
   propose(raw:unknown,tasks:LocalTask[],now=new Date()):PlanProposal {
     const settings=parsePlanningSettings(raw);
@@ -114,7 +139,12 @@ export class PlanningStore {
     if(settings.startDate<today)throw Error("The planning window must not begin in the past");
     const start=parseMinute(settings.dailyStart),end=parseMinute(settings.dailyEnd);
     const committed=this.listCommitted();
-    const fixed=this.fixedBusy();
+    const busyByDay=new Map<string,BusySlot[]>();
+    for(const slot of [...committed,...this.fixedBusy()]){
+      const day=busyByDay.get(slot.day)??[];
+      day.push(slot);
+      busyByDay.set(slot.day,day);
+    }
     const planned:PlanBlock[]=[];
     const skipped:PlanProposal["skipped"]=[];
     const candidates=eligiblePlanningTasks(tasks).slice(0,MAX_TASKS);
@@ -130,36 +160,45 @@ export class PlanningStore {
       }
       const estimate=this.offlineEstimate(task.id);
       const durationMinutes=estimate??settings.minutesPerTask;
-      if(durationMinutes>end-start){
-        skipped.push({taskId:task.id,reason:"预计耗时超过每日规划时间窗；扩大时间窗或调短耗时"});
+      const gaps:ScheduleSlot[]=[];
+      for(let i=0;i<settings.days;i++){
+        const day=dayOffset(settings.startDate,i);
+        if(beyondDeadline(day,task.dueDate,settings.startDate))break;
+        const busy=(busyByDay.get(day)??[]).sort((a,b)=>a.startMinute-b.startMinute);
+        gaps.push(...freePlanningSlots(day,start,end,busy));
+      }
+      const contiguous=gaps.find(gap=>gap.durationMinutes>=durationMinutes);
+      const slots:ScheduleSlot[]=[];
+      let remaining=durationMinutes;
+      for(const gap of contiguous?[contiguous]:gaps){
+        const minutes=Math.min(remaining,gap.durationMinutes);
+        slots.push({...gap,durationMinutes:minutes});
+        remaining-=minutes;
+        if(remaining===0)break;
+      }
+      if(remaining>0){
+        skipped.push({taskId:task.id,reason:"截止日前（或规划窗口内）的可用时间不足，未安排部分耗时"});
         continue;
       }
-      let chosen:{day:string;startMinute:number}|null=null;
-      for(let i=0;i<settings.days && !chosen;i++){
-        const day=dayOffset(settings.startDate,i);
-        if(task.dueDate && day>task.dueDate && task.dueDate>=settings.startDate)continue;
-        for(let minute=start;minute+durationMinutes<=end;minute+=15){
-          const test={day,startMinute:minute,durationMinutes};
-          if([...planned,...committed].some(other=>overlaps(test,other)) ||
-            fixed.some(other=>timesOverlap(test,other)))continue;
-          chosen={day,startMinute:minute};
-          break;
-        }
-      }
-      if(!chosen){
-        skipped.push({taskId:task.id,reason:"规划窗口内没有空闲时间或已超过任务截止日"});
+      if(planned.length+slots.length>MAX_PLAN_SELECTION){
+        skipped.push({taskId:task.id,reason:`本次候选最多 ${MAX_PLAN_SELECTION} 段，未安排此任务；应用后可再生成`});
         continue;
       }
       const rationale=(task.dueDate
-        ? `根据个人任务截止日 ${task.dueDate} 排序`
-        : "任务没有截止日期；安排在窗口内的下一段空闲时间")+
-        (estimate===null?"；采用规划默认时长":"；采用本机任务预计耗时");
-      planned.push({
-        id:randomUUID(),taskId:task.id,taskTitle:task.title,
-        taskUpdatedAt:task.updatedAt,taskDueDate:task.dueDate,
-        day:chosen.day,startMinute:chosen.startMinute,durationMinutes,
-        rationale,state:"proposed",batchId:null,
-      });
+        ? task.dueDate<settings.startDate
+          ? `任务已超过截止日 ${task.dueDate}，在窗口内补安排`
+          : `按任务截止日 ${task.dueDate} 排序`
+        : "任务没有截止日期；安排在窗口内的空闲时间")+
+        (estimate===null?"；采用规划默认时长":"；采用本机任务预计耗时")+
+        (slots.length>1?`；分 ${slots.length} 段，共 ${durationMinutes} 分钟`:"");
+      for(const slot of slots){
+        planned.push({id:randomUUID(),taskId:task.id,taskTitle:task.title,
+          taskUpdatedAt:task.updatedAt,taskDueDate:task.dueDate,...slot,
+          rationale,state:"proposed",batchId:null});
+        const busy=busyByDay.get(slot.day)??[];
+        busy.push(slot);
+        busyByDay.set(slot.day,busy);
+      }
     }
     const proposal:PlanProposal={id,createdAt:now.toISOString(),settings,blocks:planned,skipped};
     this.persistProposal(proposal);
@@ -264,6 +303,10 @@ export class PlanningStore {
         throw Error("Edited time block falls outside the allowed planning window");
       return b;
     });
+    const selectedTasks=new Set(chosen.map(b=>b.taskId));
+    const selectedIds=new Set(req.blockIds);
+    if(proposal.blocks.some(b=>b.state==="proposed" && selectedTasks.has(b.taskId) && !selectedIds.has(b.id)))
+      throw Error("同一任务的分段必须一起应用。");
     const existing=this.listCommitted();
     const fixed=this.fixedBusy();
     const taskMap=new Map(tasks.map(t=>[t.id,t]));
@@ -272,6 +315,8 @@ export class PlanningStore {
       if(!current || !isActionableTask(current) ||
         current.updatedAt!==b.taskUpdatedAt || current.dueDate!==b.taskDueDate)
         throw Error("A task changed since preview; regenerate the plan before applying");
+      if(beyondDeadline(b.day,current.dueDate,proposal.settings.startDate))
+        throw Error("不能把时间块移到任务截止日之后。");
       if(existing.some(x=>x.taskId===b.taskId))
         throw Error("A task has already been scheduled");
       if([...existing,...chosen.filter(x=>x.id!==b.id)].some(x=>overlaps(x,b)) ||

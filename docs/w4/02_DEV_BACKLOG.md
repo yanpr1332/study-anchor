@@ -60,6 +60,7 @@
 | PRD CAL-04 | 规则邮件候选可确认前编辑，规则与 AI 同源邮件去重（[87](../w5/87_P0_REVIEW_MAIL_CANDIDATES.md)） | 自动化验证；真实窗口和邮箱另验 |
 | PRD CAL-04 | 会议类规则邮件候选可核对并确认进入本机日历，检查已有日程冲突（[88](../w5/88_P0_MAIL_CALENDAR_CANDIDATES.md)） | 自动化验证；真实窗口与邮箱另验 |
 | PRD CAL-06 | 已确认的学习时间可在周视图拖动换日、人工确认和撤销；见 [81](../w5/81_P0_WEEKLY_STUDY_BLOCK_MOVES.md) | 自动化验证；双平台窗口及拖拽待验 |
+| PRD CAL-06 | 离线规则优先连续，必要时用多个空档凑足整项耗时；按任务确认、按批撤销（[89](../w5/89_P0_OFFLINE_SPLIT_PLANNING.md)） | 自动化验证；原生窗口与 AI 分段独立 |
 | PRD CAL-07 | 新增手动固定事项多次提前提醒及本机状态（[80](../w5/80_P0_FIXED_EVENT_REMINDERS.md)）；现有冲突提示保留 | 自动化验证；双平台 GUI、原生通知与权限诊断尚未验收 |
 | CAN-001 / CAN-002 / CAN-004 / CAN-006 / CAN-007 | 已完成（开发者本机 Personal Token 模式） | 无真实 Token 验收 |
 | CAN-003 / CAN-008 | **未实现**（OAuth 多用户、Developer Key 申请） | 阻塞：外部审批 |

@@ -2,13 +2,33 @@ import { useEffect, useState, type FormEvent } from "react";
 import type {
   AppliedPlanBatch, PlanBlock, PlanProposal, PlanningSettings,
 } from "../../shared/planning-model";
-import { dayOffset, minuteString, parseMinute } from "../../shared/planning-model";
+import { dayOffset, MAX_PLAN_SELECTION, minuteString, parseMinute } from "../../shared/planning-model";
 import { localDateKey } from "./calendar";
 
 function readable(e:unknown):string{
   return e instanceof Error?e.message:"无法完成规划操作，请重新生成建议";
 }
 const currentDay=()=>localDateKey(new Date());
+
+function pendingGroups(proposal:PlanProposal|null):PlanBlock[][]{
+  const groups=new Map<string,PlanBlock[]>();
+  for(const block of proposal?.blocks??[]){
+    if(block.state!=="proposed")continue;
+    const group=groups.get(block.taskId)??[];
+    group.push(block);
+    groups.set(block.taskId,group);
+  }
+  return [...groups.values()];
+}
+
+function defaultSelection(proposal:PlanProposal):string[]{
+  // Legacy drafts may contain more than the per-apply limit.
+  const ids:string[]=[];
+  for(const group of pendingGroups(proposal)){
+    if(ids.length+group.length<=MAX_PLAN_SELECTION)ids.push(...group.map(b=>b.id));
+  }
+  return ids;
+}
 
 export default function StudyPlanner({onChanged}:{
   onChanged:()=>Promise<void>;
@@ -42,7 +62,7 @@ export default function StudyPlanner({onChanged}:{
       const pending=proposals.find(p=>p.blocks.some(b=>b.state==="proposed"));
       if(pending){
         setProposal(pending);
-        setSelected(pending.blocks.filter(b=>b.state==="proposed").map(b=>b.id));
+        setSelected(defaultSelection(pending));
       }
     }).catch(e=>{if(active)setError(readable(e));});
     return()=>{active=false;};
@@ -61,7 +81,7 @@ export default function StudyPlanner({onChanged}:{
     await run(async()=>{
       const next=await window.desktop.planning.generate(settings);
       setProposal(next);
-      setSelected(next.blocks.map(b=>b.id));
+      setSelected(defaultSelection(next));
       setEdits({});
       setNotice(`生成 ${next.blocks.length} 个候选时间块，另外 ${next.skipped.length} 个任务暂未安排。所有候选均未应用。`);
     });
@@ -89,6 +109,11 @@ export default function StudyPlanner({onChanged}:{
     await run(async()=>{
       const success=await window.desktop.planning.undo(batchId);
       if(!success)throw Error("批次已撤销或不存在");
+      const current=await window.desktop.planning.proposals();
+      setProposal(current.find(p=>p.id===proposal?.id)??
+        current.find(p=>p.blocks.some(b=>b.state==="proposed"))??null);
+      setSelected([]);
+      setEdits({});
       await reload();await onChanged();
       setNotice("已撤销整批学习时间块，个人任务未变化。");
     });
@@ -100,7 +125,8 @@ export default function StudyPlanner({onChanged}:{
         startMinute:previous[id]?.startMinute??original.startMinute,...update},
     }));
   }
-  const remaining=proposal?.blocks.filter(b=>b.state==="proposed")??[];
+  const groups=pendingGroups(proposal);
+  const remaining=groups.reduce((total,group)=>total+group.length,0);
 
   return <section className="planner-page">
     <div className="page-heading">
@@ -115,7 +141,7 @@ export default function StudyPlanner({onChanged}:{
       <strong>本页的自动排程完全使用本地离线规则，不调用 AI，也不会发送个人资料。</strong>
       如需 AI 辅助规划，请前往「AI 学习助手」的 AI 项目空间，分别授权个人任务的本机读取与模型服务端点发送，
       预览完整提示词并明确确认。AI 生成的建议会保存为待审核草稿，并在本页显示；只有你手工选择应用后才会写入日历。
-      本页没有外部课表冲突信息，请在应用前核对固定课程和其他日程。时间按照当前设备的本地日历日期显示。
+      排程会避开本机已有的固定日程和学习时间，请另行核对尚未导入的日程。时间按照当前设备的本地日历日期显示。
     </div>
     {error&&<div className="error-banner" role="alert"><span>{error}</span>
       <button onClick={()=>setError("")}>关闭</button></div>}
@@ -151,43 +177,63 @@ export default function StudyPlanner({onChanged}:{
             {busy?"规划中…":"生成候选（不会修改正式日历）"}
           </button>
         </form>
-        <p className="privacy-note">只为前置任务均已完成的待办或进行中任务生成建议，每次最多安排一段。已设置的本机预计耗时优先；修改后重新生成候选，不会改动已确认的时间块。</p>
+        <p className="privacy-note">只为前置任务均已完成的待办或进行中任务生成建议，优先安排一整段；连续空档不足时，只有能排满总耗时才会拆分。已设置的本机预计耗时优先；修改后重新生成候选，不会改动已确认的时间块。</p>
       </section>
       <section className="panel planner-proposal">
         <div className="panel-heading">
           <div><div className="eyebrow">SELECTIVE REVIEW</div><h2>预览与选择性应用</h2></div>
-          <span className="muted-tag">{selected.length}/{remaining.length} 段已选</span>
+          <span className="muted-tag">{selected.length}/{remaining} 段已选</span>
         </div>
         {!proposal?<p className="empty-state">尚未生成计划。先在左侧选择日期、每天空闲时间及估计时长。</p>:
         <>
-          {remaining.length===0?<p className="empty-state">当前建议已全部应用。可重新生成新规划。</p>:
+          {remaining===0?<p className="empty-state">当前建议已全部应用。可重新生成新规划。</p>:
           <ul className="planner-candidates">
-            {remaining.map(block=>{
-              const edited=edits[block.id];
-              const day=edited?.day??block.day;
-              const time=edited?.startMinute??block.startMinute;
+            {groups.map(group=>{
+              const first=group[0];
+              const ids=group.map(b=>b.id);
+              const checked=ids.every(id=>selected.includes(id));
               const until=dayOffset(proposal.settings.startDate,proposal.settings.days-1);
-              return <li key={block.id} className="planner-candidate">
+              const deadline=first.taskDueDate;
+              const lastDay=deadline && deadline>=proposal.settings.startDate && deadline<until
+                ? deadline : until;
+              return <li key={first.taskId} className="planner-candidate">
                 <label className="planner-select">
-                  <input type="checkbox" checked={selected.includes(block.id)} disabled={busy}
-                    onChange={event=>setSelected(previous=>event.target.checked
-                      ? [...previous,block.id] : previous.filter(id=>id!==block.id))}/>
-                  <strong>{block.taskTitle}</strong>
+                  <input type="checkbox" checked={checked} disabled={busy}
+                    onChange={event=>{
+                      const select=event.target.checked;
+                      if(select && selected.length+ids.length>MAX_PLAN_SELECTION){
+                        setError(`每次最多应用 ${MAX_PLAN_SELECTION} 段，请先取消其他任务或分批确认。`);
+                        return;
+                      }
+                      setSelected(previous=>select
+                        ? [...new Set([...previous,...ids])] : previous.filter(id=>!ids.includes(id)));
+                    }}/>
+                  <strong>{first.taskTitle}{group.length>1?`（${group.length} 段一起应用）`:""}</strong>
                 </label>
-                <p>{block.rationale}</p>
-                <div className="planner-edit-row">
-                  <label>日期
-                    <input type="date" value={day} min={proposal.settings.startDate}
-                      max={until} disabled={busy}
-                      onChange={event=>patch(block.id,{day:event.target.value},block)}/>
-                  </label>
-                  <label>开始时间
-                    <input type="time" step={900} value={minuteString(time)} disabled={busy}
-                      onChange={event=>patch(block.id,{
-                        startMinute:parseMinute(event.target.value)},block)}/>
-                  </label>
-                  <span className="muted-tag">{block.durationMinutes} 分钟</span>
-                </div>
+                <p>{first.rationale}</p>
+                {group.map((block,index)=>{
+                  const edited=edits[block.id];
+                  const day=edited?.day??block.day;
+                  const time=edited?.startMinute??block.startMinute;
+                  const prefix=group.length>1?`第 ${index+1} 段`:"";
+                  return <div className="planner-edit-row" key={block.id}>
+                    <label>{prefix}日期
+                      <input type="date" value={day} min={proposal.settings.startDate}
+                        max={lastDay} disabled={busy}
+                        onChange={event=>{
+                          if(event.target.value)patch(block.id,{day:event.target.value},block);
+                        }}/>
+                    </label>
+                    <label>{prefix}开始时间
+                      <input type="time" step={900} value={minuteString(time)} disabled={busy}
+                        onChange={event=>{
+                          if(event.target.value)patch(block.id,{
+                            startMinute:parseMinute(event.target.value)},block);
+                        }}/>
+                    </label>
+                    <span className="muted-tag">{block.durationMinutes} 分钟</span>
+                  </div>;
+                })}
               </li>;
             })}
           </ul>}
@@ -197,7 +243,7 @@ export default function StudyPlanner({onChanged}:{
           </details>}
           <button className="primary-button" disabled={busy||selected.length===0}
             onClick={()=>void apply()}>确认应用选中的 {selected.length} 段时间</button>
-          <p className="privacy-note">确认时会重新核验任务状态、截止日、时间窗及与其他已确认计划的冲突。任一项冲突则整体拒绝写入，避免部分错误应用。</p>
+          <p className="privacy-note">按任务勾选，同一任务的多个分段一起确认。确认时重新核验任务状态、截止日、时间窗与日程冲突。任一项冲突则整体拒绝写入，避免部分错误应用。</p>
         </>}
       </section>
     </div>

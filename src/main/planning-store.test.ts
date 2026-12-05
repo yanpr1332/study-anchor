@@ -1,7 +1,8 @@
 import { afterEach,describe,expect,it } from "vitest";
 import { PlanningStore } from "./planning-store";
 import type { LocalTask } from "../shared/local-model";
-import { dayOffset } from "../shared/planning-model";
+import type { BusySlot } from "../shared/fixed-calendar-model";
+import { dayOffset, MAX_PLAN_SELECTION } from "../shared/planning-model";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,6 +103,118 @@ describe("deterministic offline study time proposals",()=>{
   it("handles leap-year civil dates without moving due dates",()=>{
     expect(dayOffset("2028-02-28",1)).toBe("2028-02-29");
     expect(dayOffset("2028-02-28",2)).toBe("2028-03-01");
+  });
+});
+
+describe("offline split proposals",()=>{
+  const day=prefs.startDate;
+  const meeting:BusySlot={day,startMinute:1140,durationMinutes:60};
+  const window={...prefs,days:1,dailyEnd:"21:00"};
+  const exam={...alpha,dueDate:day};
+  const splitStore=(busy:BusySlot[],estimate=120)=>{
+    const p=new PlanningStore(":memory:",()=>busy,id=>id===exam.id?estimate:null);
+    opened.push(p);
+    return p;
+  };
+  const slots=(p:ReturnType<PlanningStore["propose"]>)=>
+    p.blocks.map(b=>[b.taskId,b.day,b.startMinute,b.durationMinutes]);
+
+  it("splits 120 minutes across two 60-minute gaps without touching the calendar",()=>{
+    const p=splitStore([meeting]);
+    const draft=p.propose(window,[exam,beta],now);
+    expect(slots(draft)).toEqual([["a",day,1080,60],["a",day,1200,60]]);
+    expect(draft.skipped.map(s=>s.taskId)).toEqual(["b"]);
+    expect(p.listCommitted()).toEqual([]);
+    expect(p.proposals()[0].blocks).toEqual(draft.blocks);
+  });
+
+  it("prefers a later contiguous fit and can otherwise split across days",()=>{
+    const p=splitStore([meeting]);
+    expect(slots(p.propose({...window,days:2},[alpha],now)))
+      .toEqual([["a",alpha.dueDate,1080,120]]);
+    expect(slots(p.propose({...prefs,days:2,dailyEnd:"19:00"},[alpha],now)))
+      .toEqual([["a",day,1080,60],["a",alpha.dueDate,1080,60]]);
+  });
+
+  it("skips a split that cannot finish before the deadline and leaves space for later tasks",()=>{
+    const p=splitStore([{...meeting,durationMinutes:75}]);
+    const draft=p.propose({...window,days:2},[exam,beta],now);
+    expect(draft.skipped).toEqual([{taskId:exam.id,reason:expect.stringContaining("可用时间不足")}]);
+    expect(slots(draft)).toEqual([["b",day,1080,45]]);
+  });
+
+  it("avoids nested and unaligned fixed slots as well as committed study time",()=>{
+    const p=splitStore([
+      {day,startMinute:1142,durationMinutes:48},
+      {day,startMinute:1161,durationMinutes:10},
+    ],90);
+    const manual={...beta,id:"4db060d8-cb99-46fb-82f2-ff17fdc1cb22"};
+    const existing=p.createManualBlock({
+      taskId:manual.id,day,startMinute:1085,durationMinutes:25,
+    },[manual],now);
+    const draft=p.propose({...window,dailyStart:"18:02"},[exam],now);
+    expect(slots(draft)).toEqual([["a",day,1110,30],["a",day,1200,60]]);
+    expect(p.listCommitted()).toEqual([existing]);
+  });
+
+  it("applies a split task as a group independently of other tasks and undoes the batch",()=>{
+    const p=splitStore([meeting],90);
+    const tasks=[exam,beta];
+    const draft=p.propose({...window,dailyEnd:"21:15"},tasks,now);
+    const ids=draft.blocks.filter(b=>b.taskId===exam.id).map(b=>b.id);
+    expect(ids).toHaveLength(2);
+    expect(draft.blocks.some(b=>b.taskId===beta.id)).toBe(true);
+    const input={proposalId:draft.id,blockIds:ids,edits:[]};
+    expect(()=>p.apply({...input,blockIds:ids.slice(0,1)},tasks,now)).toThrow("分段必须一起");
+    expect(p.listCommitted()).toEqual([]);
+    const batch=p.apply(input,tasks,now);
+    expect(batch.blocks.map(b=>b.id)).toEqual(ids);
+    expect(p.proposals()[0].blocks.find(b=>b.taskId===beta.id)?.state).toBe("proposed");
+    expect(p.undo(batch.id)).toBe(true);
+    expect(p.proposals()[0].blocks).toEqual(draft.blocks);
+    expect(p.listCommitted()).toEqual([]);
+  });
+
+  it("rejects a whole group when a second segment is stale, overlaps, or moves after the deadline",()=>{
+    const busy=[meeting];
+    const p=splitStore(busy);
+    const draft=p.propose({...window,days:2},[exam],now);
+    const blockIds=draft.blocks.map(b=>b.id);
+    const input={proposalId:draft.id,blockIds,edits:[]};
+    expect(()=>p.apply(input,[{...exam,hasUnmetDependencies:true}],now)).toThrow("changed");
+    expect(()=>p.apply({...input,edits:[
+      {blockId:blockIds[1],day,startMinute:1080},
+    ]},[exam],now)).toThrow("overlap");
+    expect(()=>p.apply({...input,edits:[
+      {blockId:blockIds[1],day:dayOffset(day,1),startMinute:1200},
+    ]},[exam],now)).toThrow("截止日");
+    busy.push({day,startMinute:1200,durationMinutes:60});
+    expect(()=>p.apply(input,[exam],now)).toThrow("overlap");
+    expect(p.listCommitted()).toEqual([]);
+    expect(p.batches()).toEqual([]);
+  });
+
+  it("does not truncate a task at the batch cap and can use the last slot for a different task",()=>{
+    const settings={...prefs,days:3,dailyEnd:"23:00",dailyStart:"17:00",minutesPerTask:15};
+    const lastDay=dayOffset(prefs.startDate,2);
+    const bulk=Array.from({length:MAX_PLAN_SELECTION-1},(_,i)=>task(`short-${i}`,"Review",null));
+    const big={...exam,dueDate:null,priority:"normal" as const,createdAt:"2026-11-10T00:01:00Z"};
+    const last={...beta,dueDate:null,createdAt:"2026-11-10T00:02:00Z"};
+    const p=splitStore([{day:lastDay,startMinute:1320,durationMinutes:15}],120);
+    const draft=p.propose(settings,[...bulk,big,last],now);
+    expect(draft.blocks).toHaveLength(MAX_PLAN_SELECTION);
+    expect(draft.blocks.at(-1)?.taskId).toBe(last.id);
+    expect(draft.skipped).toEqual([{taskId:big.id,reason:expect.stringContaining("64")}]);
+  });
+
+  it("limits draft size to one selectable batch and discloses skipped tasks",()=>{
+    const p=db();
+    const all=Array.from({length:MAX_PLAN_SELECTION+1},(_,i)=>task(`task-${i}`,"Review",null));
+    const draft=p.propose({...prefs,days:21,dailyEnd:"23:00",minutesPerTask:15},all,now);
+    expect(draft.blocks).toHaveLength(MAX_PLAN_SELECTION);
+    expect(draft.skipped).toEqual([{taskId:all.at(-1)!.id,reason:expect.stringContaining("64")}]);
+    expect(p.apply({proposalId:draft.id,blockIds:draft.blocks.map(b=>b.id),edits:[]},all,now)
+      .blocks).toHaveLength(MAX_PLAN_SELECTION);
   });
 });
 
