@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import type {KnowledgeDocument,KnowledgeBatchImportResult,
+import type {KnowledgeDocument,KnowledgeBatchImportResult,KnowledgeFolderPreview,
   KnowledgeSourceAuditEntry,KnowledgeSourceRefreshResult} from "../../shared/knowledge-model";
 import {prepareKnowledgeRefresh} from "./knowledge-source-lifecycle-ui";
 
@@ -21,6 +21,8 @@ export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
   const [selectedIds,setSelectedIds]=useState<string[]>([]);
   const [audit,setAudit]=useState<KnowledgeSourceAuditEntry[]|null>(null);
   const [refreshIds,setRefreshIds]=useState<string[]>([]);
+  const [folder,setFolder]=useState<KnowledgeFolderPreview|null>(null);
+  const [noteIndices,setNoteIndices]=useState<number[]>([]);
   const [batch,setBatch]=useState<KnowledgeBatchImportResult|null>(null);
   const [refreshed,setRefreshed]=useState<KnowledgeSourceRefreshResult|null>(null);
   const [busy,setBusy]=useState(false);
@@ -56,6 +58,30 @@ export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
         "。每份单独处理，失败项不删除原有索引。");
     }catch(reason){setError(detail(reason));}
     finally{setBusy(false);}
+  }
+
+  async function chooseFolder():Promise<void>{
+    setBusy(true);setError("");setNotice("");setBatch(null);setFolder(null);setNoteIndices([]);
+    try{setFolder(await window.desktop.knowledge.previewFolder());}
+    catch(reason){setError(detail(reason));}
+    finally{setBusy(false);}
+  }
+
+  async function confirmFolder():Promise<void>{
+    if(!folder||busy||!noteIndices.length)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const result=await window.desktop.knowledge.confirmFolder({id:folder.id,indices:noteIndices});
+      setFolder(null);setNoteIndices([]);setBatch(result);
+      if(result.items.some(item=>item.status==="added"||item.status==="updated"))await onChanged();
+    }catch(reason){setError(detail(reason));}
+    finally{setBusy(false);}
+  }
+
+  async function cancelFolder():Promise<void>{
+    setFolder(null);setNoteIndices([]);
+    try{await window.desktop.knowledge.cancelFolder();}
+    catch(reason){setError(detail(reason));}
   }
 
   async function checkSources():Promise<void>{
@@ -115,15 +141,38 @@ export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
     <h3>批量导入与原文更新检查</h3>
     <p className="privacy-note">一次最多从系统文件选择器导入 20 份 PDF、Markdown、HTML、
       LaTeX 或 TXT；逐份验证格式与体积，失败项不会影响其他文件。仅处理你主动选择的文件，
-      不会扫描目录、后台监控或上传资料。</p>
+      不会后台监控或上传资料。</p>
     <div className="button-row">
       <button className="secondary-button" type="button" disabled={busy}
         onClick={()=>void importBatch()}>批量选择文件并导入（最多 20 份）</button>
+      <button className="secondary-button" type="button" disabled={busy}
+        onClick={()=>void chooseFolder()}>从 Markdown / Obsidian 文件夹选取笔记</button>
       <button className="secondary-button" type="button" disabled={busy}
         onClick={()=>setOpen(!open)}>{open?"收起来源更新工具":"检查已导入原文件是否变化"}</button>
     </div>
     {error&&<p className="error-banner" role="alert">{error}</p>}
     {notice&&<p className="connector-notice" role="status">{notice}</p>}
+    {folder&&<section aria-label="文件夹笔记预览">
+      <h4>笔记预览 · 已选 {noteIndices.length}/{folder.maxSelected}</h4>
+      <p className="privacy-note">预览只读取文件名和大小。不读取隐藏文件夹或链接，不导入附件；
+        确认后只读取你勾选的笔记，不改变原文件。</p>
+      {folder.truncated&&<p className="privacy-note">已达到扫描上限。若找不到笔记，请选择更小的子文件夹。</p>}
+      {folder.unreadable>0&&<p className="privacy-note">有 {folder.unreadable} 项无法读取。</p>}
+      {folder.entries.length===0?<p>此范围内未找到可导入的 Markdown 文件。</p>:
+        <ul className="kb-review-list">{folder.entries.map(entry=><li key={entry.index}>
+          <label><input type="checkbox" checked={noteIndices.includes(entry.index)}
+            disabled={busy||(!noteIndices.includes(entry.index)&&noteIndices.length>=folder.maxSelected)}
+            onChange={event=>setNoteIndices(prev=>event.target.checked?[...prev,entry.index]:
+              prev.filter(index=>index!==entry.index))}/>
+            {" "+entry.label} · {Math.ceil(entry.byteLength/1024)} KiB</label>
+        </li>)}</ul>}
+      <div className="button-row">
+        <button className="primary-button" type="button" disabled={busy||!noteIndices.length}
+          onClick={()=>void confirmFolder()}>导入所选 {noteIndices.length} 份笔记</button>
+        <button className="secondary-button" type="button" disabled={busy}
+          onClick={()=>void cancelFolder()}>取消文件夹导入</button>
+      </div>
+    </section>}
     {batch&&<details open>
       <summary>本次文件导入报告 · {batch.selected} 份</summary>
       <ul className="kb-review-list">{batch.items.map((item,index)=><li key={index}>

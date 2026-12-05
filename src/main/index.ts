@@ -1,3 +1,4 @@
+import {MarkdownFolderImport} from "./knowledge-folder-import";
 import {exportKnowledgeText} from "./knowledge-text-export";
 import {exportTaskCSV} from "../shared/task-csv";
 import {personalDeadlineInstant} from "../shared/task-reminder-model";
@@ -5,7 +6,7 @@ import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task
 import {readPickedTaskAttachment,saveTaskAttachmentCopy} from "./task-attachment-files";
 import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
 import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, globalShortcut, Menu, Tray, nativeImage, Notification, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, globalShortcut, Menu, Tray, nativeImage, Notification, type IpcMainInvokeEvent, type WebContents } from "electron";
 import { join,basename,extname } from "node:path";
 import { configureUserDataOverride } from "./user-data-override";
 import {migrateStudyAnchorProfile} from "./profile-migration";
@@ -949,6 +950,36 @@ function registerIpcHandlers(): void {
     });
     if(selection.canceled||!selection.filePaths.length)return null;
     return importPickedKnowledgeFiles(knowledge(),selection.filePaths);
+  });
+  const folderImports=new WeakMap<WebContents,MarkdownFolderImport>();
+  function getFolderImport(sender:WebContents):MarkdownFolderImport{
+    const previous=folderImports.get(sender);
+    if(previous)return previous;
+    const session=new MarkdownFolderImport();
+    folderImports.set(sender,session);
+    sender.on("did-start-navigation",()=>session.cancel());
+    sender.once("destroyed",()=>session.cancel());
+    return session;
+  }
+  handle(IPC_CHANNELS.knowledgeFolderPreview,event=>{
+    requireTrustedSender(event);
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Folder import requires a trusted window");
+    return getFolderImport(event.sender).preview(async()=>{
+      const result=await dialog.showOpenDialog(owner,{
+        title:"选择 Markdown 笔记文件夹或 Obsidian 仓库",properties:["openDirectory"],
+      });
+      return !result.canceled&&!owner.isDestroyed()?result.filePaths[0]??null:null;
+    });
+  });
+  handle(IPC_CHANNELS.knowledgeFolderConfirm,(event,selected:unknown)=>{
+    requireTrustedSender(event);
+    return getFolderImport(event.sender).confirm(selected,knowledge(),()=>
+      !event.sender.isDestroyed()&&isTrustedSender(event.senderFrame?.url??""));
+  });
+  handle(IPC_CHANNELS.knowledgeFolderCancel,event=>{
+    requireTrustedSender(event);
+    folderImports.get(event.sender)?.cancel();
   });
   handle(IPC_CHANNELS.knowledgeRelinkSource,(event,input:unknown)=>{
     requireTrustedSender(event);
