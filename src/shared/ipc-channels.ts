@@ -2,6 +2,7 @@
 export const IPC_CHANNELS = {
   appNotifications: "app:notifications",
   appDesktopReminderSetQuiet:"app:desktop-reminder-set-quiet",
+  appPersonalDesktopReminderSetEnabled:"app:personal-desktop-reminder-set-enabled",
   appDesktopReminderSetEnabled:"app:desktop-reminder-set-enabled",
   appPing: "app:ping",
   appQuickCapture: "app:quick-capture",

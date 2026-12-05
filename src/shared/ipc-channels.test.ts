@@ -32,6 +32,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "app:desktop-reminder-set-quiet",
       "app:get-version",
       "app:notifications",
+      "app:personal-desktop-reminder-set-enabled",
       "app:ping",
       "app:quick-capture",
       "app:search",

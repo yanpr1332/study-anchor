@@ -1,3 +1,4 @@
+import type {DesktopReminderCandidate} from "./desktop-reminder-controller";
 import {personalDeadlineInstant,TASK_REMINDER_MINUTES} from "../shared/task-reminder-model";
 import {acceptedMailFingerprint} from "./mail-candidate-identity";
 import { randomUUID } from "node:crypto";
@@ -664,6 +665,22 @@ export class LocalStore {
       this.taskSelect + " ORDER BY t.completed ASC, (t.due_date IS NULL) ASC, t.due_date ASC, t.created_at DESC",
     ).all() as unknown as TaskRow[];
     return rows.map(taskFromRow);
+  }
+
+  /** Main-only polling projection: no titles, IDs, notes or Canvas records. */
+  listPersonalReminderCandidates(first:string,last:string):DesktopReminderCandidate[]{
+    if(!validCivilDay(first)||!validCivilDay(last)||first>last)throw Error("Invalid reminder scan period");
+    return this.db.prepare(`
+      SELECT t.due_date AS day, dt.minute_of_day AS startMinute, r.minutes
+      FROM task_deadline_reminders r
+      JOIN task_deadline_times dt ON dt.task_id=r.task_id
+      JOIN tasks t ON t.id=dt.task_id AND t.due_date=dt.due_date
+      LEFT JOIN canvas_assignment_links l ON l.task_id=t.id
+      LEFT JOIN task_progress p ON p.task_id=t.id
+      WHERE t.due_date BETWEEN ? AND ? AND t.completed=0 AND l.task_id IS NULL
+        AND (p.status IS NULL OR p.status='in_progress')
+      ORDER BY t.due_date,dt.minute_of_day,r.minutes
+    `).all(first,last) as unknown as DesktopReminderCandidate[];
   }
 
   private findTask(id: string): LocalTask | null {

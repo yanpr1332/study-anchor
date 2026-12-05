@@ -1,3 +1,4 @@
+import {personalDeadlineInstant} from "../shared/task-reminder-model";
 import {describe,expect,it,vi} from "vitest";
 import {DesktopReminderController} from "./desktop-reminder-controller";
 import type {FixedReminderCandidate} from "../shared/fixed-reminder-model";
@@ -106,6 +107,31 @@ describe("opt-in fixed reminder delivery",()=>{
     expect(()=>c.setQuiet(1)).toThrow("boolean");
     f.outcome("failed");
     expect(c.status().phase).toBe("ready");
+  });
+
+  it("keeps personal delivery separately opt-in, supports late-night minutes and skips muted arrivals",()=>{
+    let now=new Date("2026-11-11T23:43:50");
+    const fixed=fixture();
+    const due=vi.fn(()=>[
+      {day:"2026-11-11",startMinute:1439,minutes:15},
+      {day:"2026-11-12",startMinute:1,minutes:15},
+    ]);
+    const show=vi.fn(()=>()=>{});
+    const personal=new DesktopReminderController({isSupported:()=>true,candidates:due,
+      showGeneric:show,resolveDeadline:personalDeadlineInstant},()=>now);
+    fixed.controller.setEnabled(true);personal.tick();
+    expect(due).not.toHaveBeenCalled();
+    expect(personal.setEnabled(true).phase).toBe("ready");
+    now=new Date("2026-11-11T23:44:02");personal.tick();
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledWith(expect.any(Function));
+    expect(personal.setQuiet(true).phase).toBe("muted");
+    now=new Date("2026-11-11T23:46:03");personal.tick();
+    expect(due).toHaveBeenCalledTimes(1);
+    personal.setQuiet(false);
+    now=new Date("2026-11-11T23:46:15");personal.tick();
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(fixed.controller.status().phase).toBe("ready");
   });
 
   it("surfaces calendar-read failure and keeps future reminders eligible",()=>{

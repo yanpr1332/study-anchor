@@ -18,18 +18,18 @@ const DESKTOP_STATUS:Record<DesktopReminderStatus["phase"],string>={
   shown:"上次提醒由系统报告已显示。",
   failed:"上次系统提醒投递失败。请检查系统通知设置和安装状态。",
   unconfirmed:"系统未确认上次提醒是否显示。请检查系统通知设置。",
-  "scan-failed":"暂时无法读取固定事项，未发送系统提醒。",
+  "scan-failed":"暂时无法读取提醒记录，未发送系统提醒。",
 };
 
-export function DesktopReminderSettings({status,busy,onChange}:{
-  status:DesktopReminderStatus|null;busy:boolean;onChange:(enabled:boolean)=>void;
+export function DesktopReminderSettings({status,busy,onChange,source="固定事项"}:{
+  source?:"固定事项"|"个人任务";status:DesktopReminderStatus|null;busy:boolean;onChange:(enabled:boolean)=>void;
 }){
-  return <section aria-label="固定事项系统提醒">
+  return <section aria-label={source+"系统提醒"}>
     <label><input type="checkbox" checked={status?.enabled??false}
       disabled={busy||!status||status.phase==="unsupported"}
-      onChange={event=>onChange(event.target.checked)}/>本次运行启用固定事项系统提醒</label>
+      onChange={event=>onChange(event.target.checked)}/>本次运行启用{source}系统提醒</label>
     <p role="status">{status?DESKTOP_STATUS[status.phase]:"正在读取系统提醒状态…"}</p>
-    <p>仅在应用运行时尝试投递，不显示事项名称；重启后默认关闭。不开启或无法投递时，仍可在应用内查看提醒。</p>
+    <p>仅在应用运行时尝试投递，不显示名称或备注；重启后默认关闭。不开启或无法投递时，仍可在应用内查看提醒。</p>
   </section>;
 }
 
@@ -132,13 +132,14 @@ export default function NotificationCenter({enabled,isOpen,onOpenChange,onNaviga
     finally{setQuietSaving(false);}
   }
 
-  async function toggleDesktop(next:boolean){
+  async function toggleDesktop(next:boolean,personal=false){
     if(togglingDesktop||quietSaving||!quietReady)return;
     setTogglingDesktop(true);setDesktopError("");
     try{
-      const status=await window.desktop.setDesktopReminder(next);
+      const status=personal?await window.desktop.setPersonalDesktopReminder(next):await window.desktop.setDesktopReminder(next);
+      const field=personal?"personalDesktopReminder":"desktopReminder";
       generation.current++;
-      setFeed(previous=>previous?{...previous,desktopReminder:status}:previous);
+      setFeed(previous=>previous?{...previous,[field]:status}:previous);
       await refresh();
     }catch{setDesktopError("未能更改系统提醒设置，请刷新后重试。");}
     finally{setTogglingDesktop(false);}
@@ -198,6 +199,8 @@ export default function NotificationCenter({enabled,isOpen,onOpenChange,onNaviga
       {!feed&&!error&&<p role="status">正在读取本机提醒…</p>}
       <DesktopReminderSettings status={feed?.desktopReminder??null}
         busy={togglingDesktop||quietSaving||!quietReady} onChange={next=>void toggleDesktop(next)}/>
+      <DesktopReminderSettings source="个人任务" status={feed?.personalDesktopReminder??null}
+        busy={togglingDesktop||quietSaving||!quietReady} onChange={next=>void toggleDesktop(next,true)}/>
       {desktopError&&<p role="alert">{desktopError}</p>}
       {feed&&<NoticeGroups feed={feed} prefs={prefs} unreadOnly={unreadOnly} busy={busy}
         onRead={id=>read([id])} onOpen={item=>void go(item)}/>}
