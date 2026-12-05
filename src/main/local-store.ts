@@ -1,3 +1,4 @@
+import {parseTaskCSV,type TaskCSVImportResult} from "../shared/task-csv";
 import type {DesktopReminderCandidate} from "./desktop-reminder-controller";
 import {personalDeadlineInstant,TASK_REMINDER_MINUTES} from "../shared/task-reminder-model";
 import {acceptedMailFingerprint} from "./mail-candidate-identity";
@@ -1315,6 +1316,31 @@ export class LocalStore {
       this.db.exec("COMMIT");
     }catch(error){this.db.exec("ROLLBACK");throw error;}
     return this.findTask(id)!;
+  }
+
+  importPersonalTaskCSV(raw:unknown):TaskCSVImportResult{
+    const drafts=parseTaskCSV(raw),now=new Date().toISOString();
+    const key=(x:{title:string;description:string;dueDate:string|null;dueMinute?:number|null;priority:TaskPriority})=>
+      JSON.stringify([x.title,x.description,x.dueDate,x.dueMinute??null,x.priority]);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const existing=new Set(this.listTasks().filter(t=>t.source===null).map(key));
+      const insert=this.db.prepare(`INSERT INTO tasks(id,title,description,due_date,priority,completed,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?)`);
+      const progress=this.db.prepare("INSERT INTO task_progress(task_id,status) VALUES(?,?)");
+      let created=0;
+      for(const d of drafts){
+        const identity=key(d);
+        if(existing.has(identity))continue;
+        const id=randomUUID();
+        insert.run(id,d.title,d.description,d.dueDate,d.priority,d.status==="completed"?1:0,now,now);
+        if(d.dueMinute!=null)this.writeDeadlineTime(id,d.dueDate,d.dueMinute);
+        if(d.status!=="todo"&&d.status!=="completed")progress.run(id,d.status);
+        existing.add(identity);created++;
+      }
+      this.db.exec("COMMIT");
+      return {created,skipped:drafts.length-created};
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
 
   /** One user-approved goal batch; all edited milestones commit or none do. */

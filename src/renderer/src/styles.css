@@ -1098,3 +1098,9 @@ input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disab
 .task-deadline-reminders legend{padding:0 4px;color:var(--ink);font-size:12px;font-weight:600}
 .task-editor .task-deadline-reminders .course-switch{display:flex;align-items:center;gap:8px}
 .task-editor .task-deadline-reminders input[type="checkbox"]{width:auto;flex:0 0 auto;padding:0}
+
+.task-csv-panel{margin:12px 0}
+.task-csv-panel label{display:grid;gap:6px;margin:8px 0}
+.task-csv-panel textarea{width:100%;box-sizing:border-box;resize:vertical}
+.task-csv-preview{max-height:280px;overflow:auto;overflow-wrap:anywhere}
+.task-csv-preview p{white-space:pre-wrap}

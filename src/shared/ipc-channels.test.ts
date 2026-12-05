@@ -198,6 +198,8 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "tasks:dependency-mutate",
       "tasks:estimate-read",
       "tasks:estimate-update",
+      "tasks:export-csv",
+      "tasks:import-csv",
       "tasks:status",
       "tasks:subtasks-list",
       "tasks:subtasks-mutate",

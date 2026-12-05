@@ -1,3 +1,4 @@
+import {exportTaskCSV} from "../shared/task-csv";
 import {personalDeadlineInstant} from "../shared/task-reminder-model";
 import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task-attachment-model";
 import {readPickedTaskAttachment,saveTaskAttachmentCopy} from "./task-attachment-files";
@@ -461,6 +462,24 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.tasksCreate, (event, input: unknown) => {
     requireTrustedSender(event);
     return localStore().createTask(input);
+  });
+  handle(IPC_CHANNELS.tasksImportCSV,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return localStore().importPersonalTaskCSV(input);
+  });
+  handle(IPC_CHANNELS.tasksExportCSV,async event=>{
+    requireTrustedSender(event);
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Task export requires a trusted window");
+    const {csv,count}=exportTaskCSV(localStore().listTasks());
+    const target=await dialog.showSaveDialog(owner,{
+      title:"导出本机个人任务（不含 Canvas）",defaultPath:"study-anchor-tasks.csv",
+      filters:[{name:"CSV",extensions:["csv"]}],
+    });
+    if(target.canceled||!target.filePath)return {cancelled:true,count:0};
+    if(extname(target.filePath).toLowerCase()!==".csv")throw Error("导出文件须使用 .csv 扩展名。");
+    await writeFile(target.filePath,csv,{encoding:"utf8",flag:"wx",mode:0o600});
+    return {cancelled:false,count};
   });
   handle(IPC_CHANNELS.tasksStatus,(event,input:unknown)=>{
     requireTrustedSender(event);
