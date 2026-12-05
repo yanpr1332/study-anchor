@@ -60,6 +60,48 @@ describe("strict opt-in local ICS support",()=>{
       "RRULE:FREQ=WEEKLY;COUNT=3;INTERVAL=2\r\n")));
     expect(biweekly.map(x=>x.day)).toEqual(["2026-11-09","2026-11-23","2026-12-07"]);
   });
+  it("subtracts repeated and comma-separated exceptions after COUNT without renumbering",()=>{
+    const result=parseICS(wrap(evt("holidays",":20261109T090000",":20261109T100000",
+      "RRULE:FREQ=WEEKLY;COUNT=6;BYDAY=MO,WE\r\n"+
+      "EXDATE:20261109T090000,20261116T090000\r\n"+
+      "EXDATE:20261123T090000\r\n")));
+    expect(result.map(x=>x.sourceUid)).toEqual([
+      "holidays#20261111","holidays#20261118","holidays#20261125",
+    ]);
+    expect(result.every(x=>x.seriesKey==="holidays")).toBe(true);
+  });
+  it("uses the source TZID before conversion, and accepts matching UTC and DATE exclusions",()=>{
+    const result=parseICS(wrap(
+      evt("west",";TZID=America/Los_Angeles:20260302T230000",
+        ";TZID=America/Los_Angeles:20260303T000000",
+        "RRULE:FREQ=WEEKLY;COUNT=3\r\nEXDATE;TZID=America/Los_Angeles:20260309T230000\r\n")+
+      evt("utc",":20261109T090000Z",":20261109T100000Z",
+        "RRULE:FREQ=WEEKLY;COUNT=2\r\nEXDATE:20261116T090000Z\r\n")+
+      evt("date",";VALUE=DATE:20261109",";VALUE=DATE:20261110",
+        "RRULE:FREQ=WEEKLY;COUNT=2\r\nEXDATE;VALUE=DATE:20261109\r\n")));
+    expect(result.map(x=>x.sourceUid)).toEqual([
+      "west#20260302","west#20260316","utc#20261109","date#20261116",
+    ]);
+  });
+  it("rejects mismatched, non-occurring and non-recurring EXDATE without partial results",()=>{
+    const weekly="RRULE:FREQ=WEEKLY;COUNT=2\r\n";
+    for(const [extra,error] of [
+      [weekly+"EXDATE:20261116T090000Z\r\n","clock time"],
+      [weekly+"EXDATE;VALUE=DATE:20261116\r\n","time basis"],
+      [weekly+"EXDATE:20261123T090000\r\n","does not match"],
+      ["EXDATE:20261109T090000\r\n","requires"],
+    ]){
+      expect(()=>parseICS(wrap(sameDay+evt("bad",":20261109T090000",
+        ":20261109T100000",extra)))).toThrow(error);
+    }
+  });
+  it("does not add replacement events when every occurrence is excluded",()=>{
+    const excluded=evt("empty",":20261109T090000",":20261109T100000",
+      "RRULE:FREQ=WEEKLY;COUNT=1\r\nEXDATE:20261109T090000\r\n");
+    expect(parseICS(wrap(excluded+sameDay)).map(x=>x.sourceUid)).toEqual(["course-1"]);
+    expect(()=>parseICS(wrap(excluded+excluded+sameDay))).toThrow("Duplicate ICS UID");
+    expect(()=>parseICS(wrap(excluded))).toThrow("No valid ICS events");
+  });
   it("anchors INTERVAL recurrence to Monday weeks, even with a midweek DTSTART",()=>{
     const events=parseICS(wrap(evt("midweek",":20261111T090000",":20261111T100000",
       "RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=MO,WE\r\n")));
