@@ -23,6 +23,8 @@ export const IPC_CHANNELS = {
   knowledgeEditLocalNote:"knowledge:edit-local-note",
   knowledgeExportText:"knowledge:export-text",
   knowledgeExportTranscript:"knowledge:export-transcript",
+  knowledgeTranscribeWav:"knowledge:transcribe-wav",
+  knowledgeCancelTranscription:"knowledge:cancel-transcription",
   knowledgePassage: "knowledge:passage",
   knowledgeImport: "knowledge:import",
   knowledgeFolderPreview:"knowledge:folder-preview",
