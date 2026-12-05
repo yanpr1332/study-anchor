@@ -171,7 +171,7 @@ export default function KnowledgeGraph({onOpenSource}:{
             aria-pressed={node.id===selectedId} onClick={()=>selectNode(node)}>
             {node.title} {node.needsReview&&<span className="kg-review-label">旧版证据待核验</span>}
           </button>
-          <small>{node.documentTitle} · {node.sourcePage?`PDF 第 ${node.sourcePage} 页 · `:""}片段 #{node.sourceOrdinal+1} · 来源 v{node.sourceRevision}</small>
+          <small>{node.documentTitle} · {node.sourcePage?`来源第 ${node.sourcePage} 页 · `:""}片段 #{node.sourceOrdinal+1} · 来源 v{node.sourceRevision}</small>
         </li>)}</ul>
         {selected&&<div className="kg-selection" aria-label="当前节点证据">
           <div className="kg-selected-heading"><strong>{selected.title}</strong><small>{selected.documentTitle} · 片段 #{selected.sourceOrdinal+1} · 来源 v{selected.sourceRevision}</small></div>
@@ -225,7 +225,7 @@ export default function KnowledgeGraph({onOpenSource}:{
             onClick={()=>void loadSource()}>读取并核对来源</button>
           {source&&source.documentId===docId&&source.ordinal===ordinal&&
           <div className="kg-evidence">
-            <small>{source.documentTitle} · {source.pageNumber?`PDF 第 ${source.pageNumber} 页 · `:""}原文片段 #{source.ordinal+1} · 版本 {source.revision}</small>
+            <small>{source.documentTitle} · {source.pageNumber?`来源第 ${source.pageNumber} 页 · `:""}原文片段 #{source.ordinal+1} · 版本 {source.revision}</small>
             <p>{source.body.slice(0,600)}</p>
           </div>}
           <label>知识概念名称

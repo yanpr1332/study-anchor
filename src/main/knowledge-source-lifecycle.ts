@@ -1,15 +1,14 @@
 import {isOwnedNoteSource} from "../shared/quick-capture-model";
 import {createHash} from "node:crypto";
 import {basename} from "node:path";
-import {readSelectedKnowledgeFile,type SelectedKnowledgeText} from "./knowledge-import";
-import type {SelectedKnowledgePdf} from "./pdf-extract";
+import {readSelectedKnowledgeFile} from "./knowledge-import";
 import type {KnowledgeStore} from "./knowledge-store";
 import {requireKnowledgeId,type KnowledgeBatchImportResult,
   type KnowledgeSourceAuditEntry,type KnowledgeSourceRefreshRequest,
   type KnowledgeSourceRelinkResult,type KnowledgeSourceRefreshResult} from "../shared/knowledge-model";
 
 export const MAX_KNOWLEDGE_BATCH_FILES=20;
-type Source=SelectedKnowledgeText|SelectedKnowledgePdf;
+type Source=Awaited<ReturnType<typeof readSelectedKnowledgeFile>>;
 export type KnowledgeFileReader=(path:string)=>Promise<Source>;
 
 /** Never pass Renderer-supplied paths here: input paths come solely from a
@@ -36,11 +35,11 @@ function safeReason(error:unknown):string{
   return "源文件不可安全读取或格式/大小不符合要求";
 }
 function sourceDigest(source:Source):string{
-  return source.format==="pdf"?source.fileHash:
+  return "fileHash" in source?source.fileHash:
     createHash("sha256").update(source.text.replace(/\r\n/g,"\n")).digest("hex");
 }
 function importSource(store:KnowledgeStore,source:Source){
-  return source.format==="pdf"?store.importPdf(source):store.importText(source);
+  return "pages" in source?store.importPaged(source):store.importText(source);
 }
 function validateExistingSource(
   source:Source,expected:{sourcePath:string;format:string}

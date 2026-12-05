@@ -1,5 +1,6 @@
 import { basename, extname } from "node:path";
 import { lstat, readFile, realpath } from "node:fs/promises";
+import {readSelectedKnowledgePptx} from "./pptx-extract";
 import {readSelectedKnowledgeDocx} from "./docx-extract";
 import { readSelectedKnowledgePdf,type SelectedKnowledgePdf } from "./pdf-extract";
 
@@ -47,8 +48,9 @@ export async function readSelectedKnowledgeText(path:string):Promise<SelectedKno
 }
 
 /** All paths originate from a trusted native Electron file picker. */
-export async function readSelectedKnowledgeFile(path:string):Promise<SelectedKnowledgeText|SelectedKnowledgePdf>{
+export async function readSelectedKnowledgeFile(path:string):Promise<SelectedKnowledgeText|SelectedKnowledgePdf|Awaited<ReturnType<typeof readSelectedKnowledgePptx>>>{
   const extension=extname(path).toLowerCase();
+  if(extension===".pptx")return readSelectedKnowledgePptx(path);
   if(extension===".pdf")return readSelectedKnowledgePdf(path);
   if(extension===".docx")return readSelectedKnowledgeDocx(path);
   return readSelectedKnowledgeText(path);

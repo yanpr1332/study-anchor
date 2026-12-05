@@ -108,7 +108,7 @@ export default function LocalEvaluationLab(){
               disabled={busy||(!selected.includes(item.evidenceKey)&&selected.length>=20)}
               onChange={()=>toggleEvidence(item.evidenceKey)} />
             {" "+item.title+" · "+
-              (item.pageNumber?"PDF 第 "+item.pageNumber+" 页 · ":"")+
+              (item.pageNumber?"来源第 "+item.pageNumber+" 页 · ":"")+
               item.evidenceKey}
           </label>
           <p>{item.excerpt}</p>

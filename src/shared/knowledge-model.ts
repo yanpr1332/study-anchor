@@ -1,4 +1,4 @@
-export type KnowledgeFormat = "markdown" | "text" | "pdf" | "html" | "latex" | "docx";
+export type KnowledgeFormat = "markdown" | "text" | "pdf" | "html" | "latex" | "docx" | "pptx";
 export interface KnowledgeDocument {
   id: string;
   title: string;
@@ -11,7 +11,7 @@ export interface KnowledgeDocument {
   importedAt: string;
   updatedAt: string;
   revision: number;
-  /** Actual PDF page count; null for Markdown/TXT. */
+  /** Actual PDF page or PPTX slide count; null for unpaginated sources. */
   pageCount: number | null;
 }
 /** No filesystem paths are accepted through the renderer's lifecycle IPC. */

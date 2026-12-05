@@ -125,7 +125,7 @@ export default function KnowledgeAIHelper({passage}:{passage:KnowledgePassage}){
       <p>下列内容将发送给 OpenAI API，模型为 <strong>{pending.model}</strong>：</p>
       <pre className="ai-question-preview">{pending.prompt}</pre>
       <p className="privacy-note">引用源：{citation?.title} · 第 {citation?.revision} 版 ·
-        片段 #{(citation?.ordinal??0)+1}{citation?.page?" · PDF 第 "+citation.page+" 页":""}。
+        片段 #{(citation?.ordinal??0)+1}{citation?.page?" · 来源第 "+citation.page+" 页":""}。
         {citation?.truncated?"仅发送片段前 1150 字符。":""}
         确认后可能产生费用，最多输出 {pending.maxOutputTokens} token，
         不会自动重试；确认有效至 {new Date(pending.expiresAt).toLocaleString("zh-CN")}。
@@ -143,7 +143,7 @@ export default function KnowledgeAIHelper({passage}:{passage:KnowledgePassage}){
       <div className="eyebrow">MODEL OUTPUT · {response.model}</div>
       <div className="ai-answer-text">{response.text}</div>
       <p className="privacy-note">本机原文依据：{citation.title} · 第 {citation.revision} 版 ·
-        片段 #{citation.ordinal+1}{citation.page?" · PDF 第 "+citation.page+" 页":""}。
+        片段 #{citation.ordinal+1}{citation.page?" · 来源第 "+citation.page+" 页":""}。
         以下是本次明确选择的来源，不代表模型已核验回答：</p>
       <pre className="kb-ai-source-evidence">{citation.excerpt}</pre>
       <small>输入 token：{response.usage.inputTokens??"服务商未提供"} · 输出 token：

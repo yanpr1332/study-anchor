@@ -50,7 +50,7 @@ export function KnowledgeSearchResults({query,report,busy,onOpen}:{
         <button className="kb-source-link" disabled={busy}
           onClick={()=>onOpen(hit)}>{hit.documentTitle} · {
             hit.matchType==="semantic"?"本地语义":hit.matchType==="fuzzy"?"容错匹配":"精确匹配"
-          } · {hit.pageNumber?`PDF 第 ${hit.pageNumber} 页 · `:""}原文片段 #{hit.ordinal+1} · v{hit.documentRevision}</button>
+          } · {hit.pageNumber?`来源第 ${hit.pageNumber} 页 · `:""}原文片段 #{hit.ordinal+1} · v{hit.documentRevision}</button>
         <p>{hit.excerpt}</p>
       </li>)}</ul>}
   </section>;
@@ -572,7 +572,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
           <ul className="kb-document-list">{documents.map(doc=><li key={doc.id}>
             <button className={selected?.id===doc.id?"kb-doc-active":"kb-doc"}
               onClick={()=>void openDocument(doc.id)} disabled={busy}>{doc.title}</button>
-            <small>{doc.sourceKind==="local-note"?"本机笔记":doc.format==="pdf"?"PDF":doc.format==="docx"?"Word DOCX":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
+            <small>{doc.sourceKind==="local-note"?"本机笔记":doc.format==="pdf"?"PDF":doc.format==="pptx"?"PowerPoint PPTX":doc.format==="docx"?"Word DOCX":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
               {doc.pageCount?` · ${doc.pageCount} 页`:""} · {Math.ceil(doc.byteLength/1024)} KiB · 第 {doc.revision} 版 · {doc.chunkCount} 段</small>
           </li>)}</ul>:
           <p className="empty-state">还没有资料。点击「选择并导入资料」开始建立私有本地知识库。</p>}
@@ -612,22 +612,23 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
                 onClick={()=>setNoteDraft({id:selected.id,expectedRevision:selected.revision,
                   title:selected.title,text:selected.text})}>编辑本机笔记</button>)}
             {passage?.pageNumber&&<p className="kb-page-citation">
-              当前定位：PDF 第 {passage.pageNumber} 页 · 片段 #{passage.ordinal+1} · 第 {passage.revision} 版
+              当前定位：{selected.format==="pptx"?"幻灯片":"PDF"} 第 {passage.pageNumber} 页 · 片段 #{passage.ordinal+1} · 第 {passage.revision} 版
             </p>}
             <div className="kb-reading-switch" role="group" aria-label="文档阅读模式">
               <button className={readingMode==="preview"?"chip selected":"chip"}
                 type="button" onClick={()=>setReadingMode("preview")}>阅读预览</button>
               <button className={readingMode==="source"?"chip selected":"chip"}
-                type="button" onClick={()=>setReadingMode("source")}>{selected.format==="docx"?"提取正文":"原始源码"}</button>
+                type="button" onClick={()=>setReadingMode("source")}>{selected.format==="docx"||selected.format==="pptx"?"提取正文":"原始源码"}</button>
             </div>
             {readingMode==="source"?
               <pre className="kb-source-preview">{selected.text}</pre>:
               <SafeKnowledgePreview format={selected.format} text={selected.text}/>}
             {passage&&<details className="kb-passage-evidence">
               <summary>已定位原文证据 · 片段 #{passage.ordinal+1}
-                {passage.pageNumber?" · PDF 第 "+passage.pageNumber+" 页":""} · v{passage.revision}</summary>
+                {passage.pageNumber?" · 来源第 "+passage.pageNumber+" 页":""} · v{passage.revision}</summary>
               <pre>{currentSource}</pre>
             </details>}
+            {selected.format==="pptx"&&<p className="privacy-note">仅显示本机提取的幻灯片文字，不包含演讲者备注、图片或排版。</p>}
             {selected.format==="docx"&&<p className="privacy-note">仅显示本机提取的 Word 正文，不包含批注、图片或原文排版。</p>}
             <p className="privacy-note">阅读预览仅解析受限的 Markdown、HTML、LaTeX 结构；
               忽略 HTML 属性和远程资源，未实现的 TeX 命令可能以文本显示。源码与复习卡引用均来自本机快照。</p>
@@ -673,7 +674,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
           <div className="kb-answer">
             <strong>你编写的答案</strong><p>{card.answer}</p>
             <strong>原始证据（导入时保存）
-              {card.sourcePage?` · PDF 第 ${card.sourcePage} 页`:""}
+              {card.sourcePage?` · 来源第 ${card.sourcePage} 页`:""}
             </strong><blockquote>{card.evidence}</blockquote>
             <p className="privacy-note">请根据自己的掌握程度评分。一次评分对应一个 UTC 日期，不会因为重复点击重复累计。</p>
             <div className="button-row kb-rating">
