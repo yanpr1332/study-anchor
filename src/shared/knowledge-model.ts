@@ -25,6 +25,14 @@ export interface KnowledgeBatchImportResult {
   selected:number;
   items:KnowledgeBatchImportItem[];
 }
+export interface KnowledgeFolderPreview {
+  id:string;
+  entries:Array<{index:number;label:string;byteLength:number}>;
+  truncated:boolean;
+  unreadable:number;
+  maxSelected:number;
+}
+export interface KnowledgeFolderSelection { id:string;indices:number[]; }
 export interface KnowledgeSourceAuditEntry {
   documentId:string;
   title:string;
