@@ -6,7 +6,7 @@ import {focusSearchTarget} from "./GlobalSearch";
 import type {CalendarDisplayEvent} from "../../shared/canvas-calendar-model";
 import {minuteString,type CommittedBlockEditInput,type PlanBlock} from "../../shared/planning-model";
 import {calendarMoveIssue,makeCalendarMove,requestCalendarMove,type CalendarMoveDraft} from "./calendar-move";
-import {formatDueDate} from "./calendar";
+import {formatCanvasDeadline,formatDueDate} from "./calendar";
 import {buildCalendarAgenda,calendarWeekDays,type CalendarView} from "./calendar-agenda";
 
 const weekday = ["日","一","二","三","四","五","六"];
@@ -179,6 +179,7 @@ export default function CalendarAgenda({
                   <button className="agenda-task-link" onClick={()=>onEditTask(task)}
                     aria-label={"编辑截止任务 "+task.title}>
                     <span className={task.completed?"agenda-task-done":undefined}>{task.title}</span>
+                    {task.source?.officialDueAt&&<small>{formatCanvasDeadline(task.source.officialDueAt)}</small>}
                     {taskStatus(task)!=="todo"&&<small>{TASK_STATUS_LABELS[taskStatus(task)]}</small>}
                     {isActiveTask(task)&&task.priority==="high"&&<small>高优先级</small>}
                   </button>

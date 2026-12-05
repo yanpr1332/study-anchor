@@ -38,6 +38,57 @@ describe("Canvas assignment import into local task authority", () => {
     expect(db.listImportedCanvasAssignmentIds(origin, 12, 51)).toEqual([202]);
   });
 
+  it("preserves official time with zone, counts same-day refreshes and never overwrites a personal date",()=>{
+    const db=memory(),{taskId}=db.importCanvasAssignment(origin,12,{...base,dueAt:"2026-11-25T20:00:00+08:00"});
+    expect(db.listTasks()[0].source?.officialDueAt).toBe("2026-11-25T12:00:00.000Z");
+    db.updateTask({id:taskId,dueDate:"2026-11-30",description:"保留备注"});
+    const newer={...base,dueAt:"2026-11-25T12:30:00Z"};
+    expect(db.syncImportedCanvasAssignments(origin,12,base.courseId,[newer])).toMatchObject({changed:1,preserved:1});
+    expect(db.listTasks()[0]).toMatchObject({
+      dueDate:"2026-11-30",description:"保留备注",
+      source:{officialDueAt:"2026-11-25T12:30:00.000Z"},
+    });
+    expect(db.syncImportedCanvasAssignments(origin,12,base.courseId,[newer]).changed).toBe(0);
+    db.syncImportedCanvasAssignments(origin,12,base.courseId,[{...base,dueAt:null}]);
+    expect(db.listTasks()[0].source).not.toHaveProperty("officialDueAt");
+    expect(db.listTasks()[0].dueDate).toBe("2026-11-30");
+  });
+
+  it("does not present date-only, time-zone-free or invalid input as an official instant",()=>{
+    const db=memory();
+    for(const [i,dueAt] of ["2026-11-25","2026-11-25T20:00:00","2026-02-30T20:00:00Z"].entries()){
+      db.importCanvasAssignment(origin,12,{...base,id:base.id+i,dueAt});
+    }
+    expect(db.listTasks().map(t=>[t.dueDate,t.source?.officialDueAt]))
+      .toEqual([[null,undefined],[null,undefined],[null,undefined]]);
+  });
+
+  it("migrates v18 without guessing an instant until the next real sync",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"sa-canvas-timestamp-"));
+    const path=join(dir,"tasks.sqlite");
+    try{
+      const initial=new LocalStore(path);
+      const {taskId}=initial.importCanvasAssignment(origin,12,base);
+      initial.updateTask({id:taskId,dueDate:"2026-11-30",description:"旧版备注"});
+      initial.close();
+      const old=new DatabaseSync(path);
+      old.exec("ALTER TABLE canvas_assignment_links DROP COLUMN remote_due_at; PRAGMA user_version=18");
+      old.close();
+      const current=new LocalStore(path);
+      try{
+        expect(current.listTasks()[0]).toMatchObject({id:taskId,dueDate:"2026-11-30",description:"旧版备注"});
+        expect(current.listTasks()[0].source).not.toHaveProperty("officialDueAt");
+        current.syncImportedCanvasAssignments(origin,12,base.courseId,[base]);
+      }finally{current.close();}
+      const reopened=new LocalStore(path);
+      try{
+        expect(reopened.listTasks()[0]).toMatchObject({
+          id:taskId,dueDate:"2026-11-30",source:{officialDueAt:base.dueAt},
+        });
+      }finally{reopened.close();}
+    }finally{rmSync(dir,{recursive:true,force:true});}
+  });
+
   it("keeps independent Canvas users on the same instance separate", () => {
     const db = memory();
     db.importCanvasAssignment(origin, 12, base);

@@ -13,6 +13,7 @@ import {buildFocusInsights,requireFocusTimeZone,type FocusInsightRow}
   from "./focus-insights";
 import {parseRewardCreate,parseRewardEdit,parseRewardRedeem,virtualFocusLevel}
   from "./focus-rewards";
+import {validCivilDay} from "../shared/planning-model";
 import type { CanvasAssignment, CanvasImportResult, CanvasSyncResult } from "../shared/canvas-model";
 import type { MailCandidateAction, MailCandidateChoiceResult, MailCandidateDecision } from "../shared/mail-candidates";
 import { parseReviewedMailTask,suggestedTaskTitle } from "../shared/mail-candidates";
@@ -48,6 +49,7 @@ interface TaskRow {
   assignment_id: number | null;
   source_url: string | null;
   last_synced_at: string | null;
+  remote_due_at:string|null;
   visible: number | null;
   hidden_at: string | null;
   retention_expires_at: string | null;
@@ -82,7 +84,8 @@ function taskFromRow(row: TaskRow): LocalTask {
       ? { provider: "canvas", instanceUrl: row.instance_origin,
           accountId: row.account_id, courseId: row.course_id,
           assignmentId: row.assignment_id, sourceUrl: row.source_url,
-          lastSyncedAt: row.last_synced_at }
+          lastSyncedAt: row.last_synced_at,
+          ...(row.remote_due_at?{officialDueAt:row.remote_due_at}:{}) }
       : null,
   };
 }
@@ -425,6 +428,12 @@ export class LocalStore {
         this.db.exec(`CREATE INDEX IF NOT EXISTS idx_mail_candidate_fingerprint
           ON mail_candidate_reviews(account,source_fingerprint) WHERE source_fingerprint IS NOT NULL`);
       }
+      if(version<=18){
+        const columns=this.db.prepare("PRAGMA table_info(canvas_assignment_links)").all() as {name:string}[];
+        if(!columns.some(column=>column.name==="remote_due_at"))
+          this.db.exec("ALTER TABLE canvas_assignment_links ADD COLUMN remote_due_at TEXT");
+        // Historic rows contain only the local date. Never guess the official time.
+      }
       this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
       this.db.exec("COMMIT");
     } catch (error) {
@@ -604,7 +613,7 @@ export class LocalStore {
   }
 
   private readonly taskSelect = `SELECT t.*, l.instance_origin, l.account_id, l.course_id,
-    l.assignment_id, l.source_url, l.last_synced_at,
+    l.assignment_id, l.source_url, l.last_synced_at, l.remote_due_at,
     l.visible, l.hidden_at, l.retention_expires_at, l.override_title, l.override_due,
     p.status AS local_progress,
     EXISTS(SELECT 1 FROM task_dependencies d
@@ -1640,6 +1649,15 @@ export class LocalStore {
       .run(account).changes);
   }
 
+  private assignmentInstant(value:string|null):string|null {
+    // Accept only an unambiguous time with a zone, not bare dates or device-local times.
+    if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u.test(value)||
+      !validCivilDay(value.slice(0,10)))
+      return null;
+    const stamp=Date.parse(value);
+    return Number.isFinite(stamp)?new Date(stamp).toISOString():null;
+  }
+
   /** Convert a Canvas instant into the user's local calendar day. */
   private assignmentDate(value: string | null): string | null {
     if (!value) return null;
@@ -1677,7 +1695,8 @@ export class LocalStore {
       throw new Error("Invalid Canvas assignment identifier");
     }
     const name = assignment.name.trim().slice(0, 120) || `Canvas 作业 ${assignment.id}`;
-    const dueDate = this.assignmentDate(assignment.dueAt);
+    const officialDueAt=this.assignmentInstant(assignment.dueAt);
+    const dueDate = this.assignmentDate(officialDueAt);
     const existing = this.db.prepare(`
       SELECT task_id FROM canvas_assignment_links
       WHERE instance_origin = ? AND account_id = ? AND course_id = ? AND assignment_id = ?
@@ -1696,10 +1715,10 @@ export class LocalStore {
       this.db.prepare(`
         INSERT INTO canvas_assignment_links(
           instance_origin,account_id,course_id,assignment_id,task_id,
-          remote_title,remote_due_date,source_url,last_synced_at,missing
-        ) VALUES(?,?,?,?,?,?,?,?,?,0)
+          remote_title,remote_due_date,remote_due_at,source_url,last_synced_at,missing
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,0)
       `).run(origin, accountId, assignment.courseId, assignment.id, id,
-        name, dueDate, assignment.htmlUrl, now);
+        name, dueDate, officialDueAt, assignment.htmlUrl, now);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -1730,7 +1749,7 @@ export class LocalStore {
           JOIN tasks t ON t.id=l.task_id
           WHERE l.instance_origin=? AND l.account_id=? AND l.course_id=? AND l.assignment_id=?
         `).get(origin, accountId, courseId, assignmentId) as unknown as {
-          task_id: string; remote_title: string; remote_due_date: string | null;
+          task_id: string; remote_title: string; remote_due_date: string | null; remote_due_at:string|null;
           task_title: string; task_due_date: string | null;
           visible: number; override_title: number; override_due: number;
         } | undefined;
@@ -1747,7 +1766,8 @@ export class LocalStore {
         }
 
         const remoteTitle = remote.name.trim().slice(0, 120) || `Canvas 作业 ${remote.id}`;
-        const remoteDue = this.assignmentDate(remote.dueAt);
+        const remoteDueAt=this.assignmentInstant(remote.dueAt);
+        const remoteDue = this.assignmentDate(remoteDueAt);
         const preserveTitle = old.override_title === 1 || old.task_title !== old.remote_title;
         const preserveDue = old.override_due === 1 || old.task_due_date !== old.remote_due_date;
         const title = preserveTitle ? old.task_title : remoteTitle;
@@ -1756,13 +1776,13 @@ export class LocalStore {
         if (title !== old.task_title || dueDate !== old.task_due_date) {
           this.db.prepare("UPDATE tasks SET title=?, due_date=?, updated_at=? WHERE id=?")
             .run(title, dueDate, now, old.task_id);
-          result.changed++;
         }
+        if(title!==old.task_title||dueDate!==old.task_due_date||remoteDueAt!==old.remote_due_at)result.changed++;
         this.db.prepare(`
           UPDATE canvas_assignment_links
-          SET remote_title=?, remote_due_date=?, source_url=?, last_synced_at=?, missing=0
+          SET remote_title=?, remote_due_date=?, remote_due_at=?, source_url=?, last_synced_at=?, missing=0
           WHERE instance_origin=? AND account_id=? AND course_id=? AND assignment_id=?
-        `).run(remoteTitle, remoteDue, remote.htmlUrl, now,
+        `).run(remoteTitle, remoteDue, remoteDueAt, remote.htmlUrl, now,
           origin, accountId, courseId, assignmentId);
       }
       this.db.exec("COMMIT");
