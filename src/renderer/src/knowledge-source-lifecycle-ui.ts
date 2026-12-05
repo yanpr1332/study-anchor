@@ -6,7 +6,7 @@ export function prepareKnowledgeRefresh(
   audit:readonly KnowledgeSourceAuditEntry[],chosen:readonly string[],
 ):KnowledgeSourceRefreshRequest[]{
   const selected=new Set(chosen);
-  return audit.filter(entry=>entry.status==="changed"&&
+  return audit.filter(entry=>entry.status==="changed"&&!entry.refreshUnsupported&&
     typeof entry.observedHash==="string"&&selected.has(entry.documentId))
     .map(entry=>({documentId:entry.documentId,expectedRevision:entry.revision,
       observedHash:entry.observedHash!}));

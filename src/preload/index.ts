@@ -399,6 +399,10 @@ const desktopApi = Object.freeze({
     transcribeWav:(language:import("../shared/local-transcription-model").AsrLanguage)=>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeTranscribeWav,language) as Promise<import("../shared/local-transcription-model").AsrResult>,
     cancelTranscription:()=>ipcRenderer.invoke(IPC_CHANNELS.knowledgeCancelTranscription) as Promise<boolean>,
+    ocrImage:(language:import("../shared/local-ocr-model").OcrLanguage)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeOcrImage,language) as Promise<{document:KnowledgeDocument;changed:boolean}|null>,
+    cancelOcr:()=>ipcRenderer.invoke(IPC_CHANNELS.knowledgeCancelOcr) as Promise<boolean>,
+    previewOcrImage:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.knowledgePreviewOcrImage,id) as Promise<string|null>,
     exportText:(input:{id:string;expectedRevision:number})=>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeExportText,input) as Promise<{saved:boolean}>,
     get: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeGet,id) as Promise<KnowledgeSnapshot>,

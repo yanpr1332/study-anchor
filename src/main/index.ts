@@ -1,6 +1,9 @@
 import {MarkdownFolderImport} from "./knowledge-folder-import";
 import {exportCorrectedTranscript,exportKnowledgeText} from "./knowledge-text-export";
 import {asrLanguage,transcribeLocalWav,whisperConfig} from "./local-transcription";
+import {ocrConfig,parseOcrLanguage,readOcrImage,recognizeOcrImage} from "./local-ocr";
+import {OCR_EXTENSIONS} from "../shared/local-ocr-model";
+import {requireKnowledgeId} from "../shared/knowledge-model";
 import type {AsrResult} from "../shared/local-transcription-model";
 import {exportTaskCSV} from "../shared/task-csv";
 import {personalDeadlineInstant} from "../shared/task-reminder-model";
@@ -133,6 +136,7 @@ function report(code:DiagnosticCode,operation:"app"|"storage"|"canvas"|"mail"|"a
 }
 let mainWindow: BrowserWindow | null = null;
 let activeAsr:{owner:WebContents;controller:AbortController}|null=null;
+let activeOcr:{owner:WebContents;controller:AbortController}|null=null;
 let quitting=false;
 const desktopTray=new DesktopTrayController(process.platform==="win32"||process.platform==="darwin",{
   createTray:(choose,quit)=>{
@@ -945,7 +949,7 @@ function registerIpcHandlers(): void {
     if(!config)throw Error("尚未配置本机 whisper.cpp。请按仓库的本机转写说明配置后重启应用。");
     const owner=BrowserWindow.fromWebContents(event.sender);
     if(!owner||owner.isDestroyed())throw Error("Local transcription requires a trusted window");
-    if(activeAsr)throw Error("已有一份音频正在处理。");
+    if(activeAsr||activeOcr)throw Error("已有一份本机媒体正在处理。");
     const controller=new AbortController(),signal=controller.signal;
     const abort=()=>controller.abort();
     activeAsr={owner:event.sender,controller};
@@ -985,6 +989,65 @@ function registerIpcHandlers(): void {
     if(activeAsr?.owner!==event.sender)return false;
     activeAsr.controller.abort();
     return true;
+  });
+  handle(IPC_CHANNELS.knowledgeOcrImage,async(event,input:unknown)=>{
+    requireTrustedSender(event);
+    const language=parseOcrLanguage(input),config=ocrConfig(process.env);
+    if(!config)throw Error("尚未配置 Tesseract 5 与语言文件。请按仓库的本机 OCR 说明配置后重启应用。");
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Local OCR requires a trusted window");
+    if(activeOcr||activeAsr)throw Error("已有一份本机媒体正在处理。");
+    const controller=new AbortController(),signal=controller.signal;
+    const abort=()=>controller.abort();
+    activeOcr={owner:event.sender,controller};
+    owner.once("closed",abort);
+    try{
+      const pick=await dialog.showOpenDialog(owner,{
+        title:"选择要离线识字并导入的图片",properties:["openFile"],
+        filters:[{name:"PNG 或 JPEG",extensions:OCR_EXTENSIONS}],
+      });
+      if(signal.aborted||owner.isDestroyed()||pick.canceled||pick.filePaths.length!==1)return null;
+      const path=pick.filePaths[0],result=await recognizeOcrImage(path,config,language,signal);
+      const latest=await readOcrImage(path);
+      if(signal.aborted||owner.isDestroyed())return null;
+      if(latest.sourcePath!==result.sourcePath||latest.fileHash!==result.fileHash)
+        throw Error("图片在识别期间改变，旧资料未修改。请重新选择。");
+      return knowledge().importPaged(result);
+    }catch(reason){
+      if(signal.aborted)return null;
+      if(reason instanceof Error&&((reason as NodeJS.ErrnoException).code||reason.name==="TypeError"))
+        throw Error("无法读取图片、OCR 引擎、语言文件或输出。请核对配置与文件权限。");
+      throw reason;
+    }finally{
+      owner.removeListener("closed",abort);
+      if(activeOcr?.controller===controller)activeOcr=null;
+    }
+  });
+  handle(IPC_CHANNELS.knowledgeCancelOcr,event=>{
+    requireTrustedSender(event);
+    if(activeOcr?.owner!==event.sender)return false;
+    activeOcr.controller.abort();
+    return true;
+  });
+  handle(IPC_CHANNELS.knowledgePreviewOcrImage,async(event,input:unknown)=>{
+    requireTrustedSender(event);
+    const id=requireKnowledgeId(input),document=knowledge().getDocument(id);
+    if(document.format!=="ocr-image")throw Error("仅可预览图片识字资料的原图。");
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Local image preview requires a trusted window");
+    const pick=await dialog.showOpenDialog(owner,{
+      title:"选取与当前快照相同的原图，仅本机预览",properties:["openFile"],
+      filters:[{name:"PNG 或 JPEG",extensions:OCR_EXTENSIONS}],
+    });
+    if(owner.isDestroyed()||pick.canceled||pick.filePaths.length!==1)return null;
+    let image:Awaited<ReturnType<typeof readOcrImage>>;
+    try{image=await readOcrImage(pick.filePaths[0]);}
+    catch{throw Error("不能读取所选图像，请重新选择有效的 PNG 或 JPEG。");}
+    if(owner.isDestroyed())return null;
+    const current=knowledge().getDocument(id);
+    if(current.contentHash!==image.fileHash||current.revision!==document.revision)
+      throw Error("原图与当前资料快照不一致，未打开预览。");
+    return "data:image/"+image.kind+";base64,"+image.bytes.toString("base64");
   });
   handle(IPC_CHANNELS.knowledgePassage,(event,id:unknown,ordinal:unknown)=>{
     requireTrustedSender(event);
