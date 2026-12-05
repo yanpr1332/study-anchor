@@ -1,12 +1,35 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import {DEFAULT_NOTICE_PREFS,NOTICE_PREF_KEY,NOTIFICATION_FILTERS,markNoticeRead,parseNoticePrefs,
-  type LocalNotice,type NoticeFeed,type NoticeKind,type NoticePrefs,type NoticeTarget} from "../../shared/notification-center-model";
+  type DesktopReminderStatus,type LocalNotice,type NoticeFeed,type NoticeKind,type NoticePrefs,type NoticeTarget} from "../../shared/notification-center-model";
 import "./NotificationCenter.css";
 
 const LABELS:Record<NoticeKind,string>={deadline:"截止提醒",calendar:"日历提醒",mail:"近期邮件",team:"小组动态",sync:"同步异常"};
 function loadPrefs():NoticePrefs{
   try{return parseNoticePrefs(window.localStorage.getItem(NOTICE_PREF_KEY));}
   catch{return DEFAULT_NOTICE_PREFS;}
+}
+
+const DESKTOP_STATUS:Record<DesktopReminderStatus["phase"],string>={
+  unsupported:"当前环境不支持系统提醒。",
+  off:"本次运行未开启系统提醒。",
+  ready:"已开启，等待下一条提醒。系统通知权限尚未确认。",
+  sending:"已请求系统显示提醒，正在等结果。",
+  shown:"上次提醒由系统报告已显示。",
+  failed:"上次系统提醒投递失败。请检查系统通知设置和安装状态。",
+  unconfirmed:"系统未确认上次提醒是否显示。请检查系统通知设置。",
+  "scan-failed":"暂时无法读取固定事项，未发送系统提醒。",
+};
+
+export function DesktopReminderSettings({status,busy,onChange}:{
+  status:DesktopReminderStatus|null;busy:boolean;onChange:(enabled:boolean)=>void;
+}){
+  return <section aria-label="固定事项系统提醒">
+    <label><input type="checkbox" checked={status?.enabled??false}
+      disabled={busy||!status||status.phase==="unsupported"}
+      onChange={event=>onChange(event.target.checked)}/>本次运行启用固定事项系统提醒</label>
+    <p role="status">{status?DESKTOP_STATUS[status.phase]:"正在读取系统提醒状态…"}</p>
+    <p>仅在应用运行时尝试投递，不显示事项名称；重启后默认关闭。不开启或无法投递时，仍可在应用内查看提醒。</p>
+  </section>;
 }
 
 export function NoticeGroups({feed,prefs,unreadOnly,busy,onRead,onOpen}:{
@@ -48,6 +71,8 @@ export default function NotificationCenter({enabled,isOpen,onOpenChange,onNaviga
   const [feed,setFeed]=useState<NoticeFeed|null>(null);
   const [unreadOnly,setUnreadOnly]=useState(false);
   const [busy,setBusy]=useState(false);
+  const [togglingDesktop,setTogglingDesktop]=useState(false);
+  const [desktopError,setDesktopError]=useState("");
   const [error,setError]=useState("");
   prefsRef.current=prefs;
 
@@ -81,6 +106,18 @@ export default function NotificationCenter({enabled,isOpen,onOpenChange,onNaviga
     return ()=>{if(el?.open)el.close();};
   },[isOpen,refresh]);
 
+  async function toggleDesktop(next:boolean){
+    if(togglingDesktop)return;
+    setTogglingDesktop(true);setDesktopError("");
+    try{
+      const status=await window.desktop.setDesktopReminder(next);
+      generation.current++;
+      setFeed(previous=>previous?{...previous,desktopReminder:status}:previous);
+      await refresh();
+    }catch{setDesktopError("未能更改系统提醒设置，请刷新后重试。");}
+    finally{setTogglingDesktop(false);}
+  }
+
   function update(next:NoticePrefs){
     prefsRef.current=next;
     setPrefs(next);
@@ -112,17 +149,17 @@ export default function NotificationCenter({enabled,isOpen,onOpenChange,onNaviga
     <button type="button" className="small-button notice-bell" aria-haspopup="dialog"
       disabled={!enabled} onClick={()=>onOpenChange(true)}>
       通知{!prefs.quiet&&unread>0&&<span className="notice-count" aria-label={unread+" 条未读"}>{unread}</span>}
-      {prefs.quiet&&<span className="notice-muted">免打扰</span>}
+      {prefs.quiet&&<span className="notice-muted">角标已隐藏</span>}
     </button>
     {isOpen&&<dialog className="notice-dialog" ref={dialog} aria-labelledby="notice-heading"
       onCancel={event=>{event.preventDefault();if(!checking.current)close();}}>
       <header><h2 id="notice-heading">通知中心</h2>
         <button type="button" className="small-button" disabled={busy} onClick={close}>关闭</button>
       </header>
-      <p>仅查看本机已有状态，不发送系统推送。标为已读只影响这个面板，不会把邮件标为已读。</p>
+      <p>标为已读只影响这个面板，不会把邮件标为已读。</p>
       <div className="notice-actions">
         <label><input type="checkbox" checked={prefs.quiet}
-          onChange={event=>update({...prefs,quiet:event.target.checked})}/>免打扰（隐藏未读角标）</label>
+          onChange={event=>update({...prefs,quiet:event.target.checked})}/>隐藏未读角标</label>
         <label><input type="checkbox" checked={unreadOnly}
           onChange={event=>setUnreadOnly(event.target.checked)}/>只显示未读</label>
         <button type="button" className="small-button" disabled={!unread||busy}
@@ -132,6 +169,9 @@ export default function NotificationCenter({enabled,isOpen,onOpenChange,onNaviga
       </div>
       {error&&<p role="alert">{error}</p>}
       {!feed&&!error&&<p role="status">正在读取本机提醒…</p>}
+      <DesktopReminderSettings status={feed?.desktopReminder??null}
+        busy={togglingDesktop} onChange={next=>void toggleDesktop(next)}/>
+      {desktopError&&<p role="alert">{desktopError}</p>}
       {feed&&<NoticeGroups feed={feed} prefs={prefs} unreadOnly={unreadOnly} busy={busy}
         onRead={id=>read([id])} onOpen={item=>void go(item)}/>}
     </dialog>}

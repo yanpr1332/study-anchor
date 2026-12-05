@@ -2,7 +2,7 @@ import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task
 import {readPickedTaskAttachment,saveTaskAttachmentCopy} from "./task-attachment-files";
 import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
 import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, globalShortcut, Menu, Tray, nativeImage, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, globalShortcut, Menu, Tray, nativeImage, Notification, type IpcMainInvokeEvent } from "electron";
 import { join,basename,extname } from "node:path";
 import { configureUserDataOverride } from "./user-data-override";
 import {migrateStudyAnchorProfile} from "./profile-migration";
@@ -65,6 +65,7 @@ import {AIProjectContextCoordinator,contextSnapshots} from "./ai/ai-project-cont
 import {globalSearch} from "./global-search";
 import {quickCapture} from "./quick-capture";
 import {NotificationCenter} from "./notification-center";
+import {DesktopReminderController,DESKTOP_REMINDER_POLL_MS} from "./desktop-reminder-controller";
 import {DesktopTrayController} from "./desktop-tray-controller";
 import {TRAY_WINDOWS_1X,TRAY_WINDOWS_2X,TRAY_MAC_1X,TRAY_MAC_2X} from "./desktop-tray-icon";
 import {parseAIProjectSourceGrant} from "../shared/ai-project-model";
@@ -274,6 +275,25 @@ function purgeSignedInTeamHistory():void{
   }
 }
 const notificationCenter=new NotificationCenter();
+const desktopReminder=new DesktopReminderController({
+  isSupported:()=>(process.platform==="win32"||process.platform==="darwin")&&Notification.isSupported(),
+  candidates:(first,last)=>fixedCalendar().listReminderCandidates(first,last),
+  showGeneric:reportOutcome=>{
+    const notice=new Notification({
+      title:"Study Anchor",
+      body:"有固定事项即将开始。打开 Study Anchor 的通知中心查看。",
+      silent:true,
+    });
+    notice.once("show",()=>reportOutcome("shown"));
+    notice.once("failed",()=>reportOutcome("failed"));
+    notice.show();
+    return ()=>{
+      notice.removeAllListeners();
+      notice.close();
+    };
+  },
+});
+let desktopReminderTimer:ReturnType<typeof setInterval>|null=null;
 function cloudNoticeScope():string|null{
   const status=sharedCloud.status();
   if(!status.configured||!status.authenticated||!status.userId)return null;
@@ -360,10 +380,15 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return desktopTray.take();
   });
+  handle(IPC_CHANNELS.appDesktopReminderSetEnabled,(event,enabled:unknown)=>{
+    requireTrustedSender(event);
+    if(quitting)throw Error("Application is quitting");
+    return desktopReminder.setEnabled(enabled);
+  });
   handle(IPC_CHANNELS.appNotifications,(event)=>{
     requireTrustedSender(event);
     const canvas=canvasSync?.snapshot(),mail=mailService?.snapshot(),canvasIdentity=canvasSync?.scope();
-    return notificationCenter.snapshot({
+    const feed=notificationCenter.snapshot({
       tasks:()=>localStore().listTasks(),
       reminders:(first,last)=>fixedCalendar().listReminderCandidates(first,last),
       canvasScope:contextConnectorTransitions?null:canvasSync?.searchScope()??null,
@@ -375,6 +400,7 @@ function registerIpcHandlers(): void {
         ?{scope:JSON.stringify([canvasIdentity.origin,canvasIdentity.accountId]),at:canvas.lastAttempt}:null,
       cloudScope:cloudNoticeScope(),
     });
+    return {...feed,desktopReminder:desktopReminder.status()};
   });
   handle(IPC_CHANNELS.appQuickCapture,(event,input:unknown)=>{
     requireTrustedSender(event);
@@ -1795,8 +1821,11 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
+  if(process.platform==="win32"&&app.isPackaged)app.setAppUserModelId("org.studyanchor.desktop");
   registerIpcHandlers();
   createWindow();
+  desktopReminderTimer=setInterval(()=>desktopReminder.tick(),DESKTOP_REMINDER_POLL_MS);
+  desktopReminderTimer.unref();
   report("APP_READY","app");
   coordinator().start(() => BrowserWindow.getAllWindows().length > 0);
   void coordinator().sync();
@@ -1815,6 +1844,8 @@ app.whenReady().then(async () => {
 let waitingForPersonalSyncShutdown=false;
 app.on("before-quit", (event) => {
   quitting=true;
+  if(desktopReminderTimer){clearInterval(desktopReminderTimer);desktopReminderTimer=null;}
+  desktopReminder.close();
   desktopTray.close();
   // Always relinquish focus-window elevation even if sync shutdown waits.
   focusGuard.close();

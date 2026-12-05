@@ -76,7 +76,7 @@ import type {ContextPrepareInput,ContextAccepted,ContextSource,ContextTaskCreate
 import type {GlobalSearchResult} from "../shared/global-search-model";
 import type {QuickCaptureInput,QuickCaptureResult} from "../shared/quick-capture-model";
 
-import type {NoticeFeed} from "../shared/notification-center-model";
+import type {DesktopReminderStatus,NoticeFeed} from "../shared/notification-center-model";
 
 import type {DesktopTrayCommand,DesktopTrayStatus} from "../shared/desktop-tray-model";
 
@@ -92,6 +92,7 @@ const desktopApi = Object.freeze({
     },
   }),
   notifications: () => ipcRenderer.invoke(IPC_CHANNELS.appNotifications) as Promise<NoticeFeed>,
+  setDesktopReminder:(enabled:boolean)=>ipcRenderer.invoke(IPC_CHANNELS.appDesktopReminderSetEnabled,enabled) as Promise<DesktopReminderStatus>,
   quickCapture: (input:QuickCaptureInput) => ipcRenderer.invoke(IPC_CHANNELS.appQuickCapture,input) as Promise<QuickCaptureResult>,
   searchLocal: (query:string) => ipcRenderer.invoke(IPC_CHANNELS.appSearch,query) as Promise<GlobalSearchResult>,
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.appPing) as Promise<{ ok: true }>,

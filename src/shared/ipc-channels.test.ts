@@ -27,6 +27,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "ai:project-source-grants",
       "ai:projects-list",
       "ai:status",
+      "app:desktop-reminder-set-enabled",
       "app:get-version",
       "app:notifications",
       "app:ping",

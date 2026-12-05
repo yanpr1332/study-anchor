@@ -1,7 +1,7 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {renderToStaticMarkup} from "react-dom/server";
 import App from "./App";
-import NotificationCenter,{NoticeGroups} from "./NotificationCenter";
+import NotificationCenter,{DesktopReminderSettings,NoticeGroups} from "./NotificationCenter";
 import {NOTICE_PREF_KEY,type NoticeFeed} from "../../shared/notification-center-model";
 
 const seen="a".repeat(32),unseen="b".repeat(32);
@@ -21,7 +21,7 @@ describe("local notification center surface",()=>{
     const html=renderToStaticMarkup(<NotificationCenter enabled isOpen refreshSignal={0}
       onOpenChange={()=>{}} onNavigate={()=>{}}/>);
     expect(html).toContain('aria-labelledby="notice-heading"');
-    expect(html).toContain("免打扰（隐藏未读角标）");
+    expect(html).toContain("隐藏未读角标");
     expect(html).toContain("全部标为已读");
     expect(html).toContain("不会把邮件标为已读");
   });
@@ -33,5 +33,19 @@ describe("local notification center surface",()=>{
     expect(html).not.toContain("<svg");
     expect(html).toContain("暂时无法读取：近期邮件");
     expect(html).toContain("查看来源");
+  });
+  it("renders actual OS delivery states without implying that permission was granted",()=>{
+    for(const [phase,message] of [
+      ["ready","系统通知权限尚未确认"],
+      ["failed","投递失败"],
+      ["unsupported","当前环境不支持"],
+      ["unconfirmed","系统未确认"],
+    ] as const){
+      const html=renderToStaticMarkup(<DesktopReminderSettings busy={false}
+        status={{phase,enabled:phase!=="unsupported"}} onChange={()=>{}}/>);
+      expect(html).toContain(message);
+      expect(html).toContain("仍可在应用内查看提醒");
+      expect(html.includes("disabled")).toBe(phase==="unsupported");
+    }
   });
 });
