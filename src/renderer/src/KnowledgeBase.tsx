@@ -387,10 +387,9 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
       <span className="count-chip">{documents.length} 份本机资料</span>
     </div>
     <div className="connector-warning" role="note">
-      <strong>本地优先：</strong>支持明确选择的 UTF-8 Markdown、HTML、LaTeX、TXT（2 MiB）
-      与有可选择文字的 PDF（12 MiB、120 页）。预览仅支持安全标签和常用 MathML 公式，
+      <strong>本地优先：</strong>支持明确选择的 UTF-8 Markdown、HTML、LaTeX、TXT、SRT 和 VTT（2 MiB），以及有可选文字的 PDF、DOCX 和 PPTX。预览仅支持安全标签和常用 MathML 公式，
       不执行 HTML 脚本、远程资源或 TeX 命令。完整 TeX 编译、复杂宏包、图片 PDF OCR、
-      Office 与录音转写尚未实现。离线阅读和搜索不会上传资料；
+      以及直接从录音生成转写尚未实现。离线阅读和搜索不会上传资料；
       只有你在下方逐段核对并明确确认时，才会进行可计费的单次 AI 解释。
     </div>
     {error&&<div className="error-banner" role="alert"><span>{error}</span>
@@ -572,7 +571,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
           <ul className="kb-document-list">{documents.map(doc=><li key={doc.id}>
             <button className={selected?.id===doc.id?"kb-doc-active":"kb-doc"}
               onClick={()=>void openDocument(doc.id)} disabled={busy}>{doc.title}</button>
-            <small>{doc.sourceKind==="local-note"?"本机笔记":doc.format==="pdf"?"PDF":doc.format==="pptx"?"PowerPoint PPTX":doc.format==="docx"?"Word DOCX":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
+            <small>{doc.sourceKind==="local-note"?"本机笔记":doc.format==="pdf"?"PDF":doc.format==="pptx"?"PowerPoint PPTX":doc.format==="docx"?"Word DOCX":doc.format==="srt"||doc.format==="vtt"?doc.format.toUpperCase()+" 字幕":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
               {doc.pageCount?` · ${doc.pageCount} 页`:""} · {Math.ceil(doc.byteLength/1024)} KiB · 第 {doc.revision} 版 · {doc.chunkCount} 段</small>
           </li>)}</ul>:
           <p className="empty-state">还没有资料。点击「选择并导入资料」开始建立私有本地知识库。</p>}
@@ -628,6 +627,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
                 {passage.pageNumber?" · 来源第 "+passage.pageNumber+" 页":""} · v{passage.revision}</summary>
               <pre>{currentSource}</pre>
             </details>}
+            {(selected.format==="srt"||selected.format==="vtt")&&<p className="privacy-note">字幕按源文件时间码建立索引。这里只显示已有转写，不会打开或播放音视频。</p>}
             {selected.format==="pptx"&&<p className="privacy-note">仅显示本机提取的幻灯片文字，不包含演讲者备注、图片或排版。</p>}
             {selected.format==="docx"&&<p className="privacy-note">仅显示本机提取的 Word 正文，不包含批注、图片或原文排版。</p>}
             <p className="privacy-note">阅读预览仅解析受限的 Markdown、HTML、LaTeX 结构；

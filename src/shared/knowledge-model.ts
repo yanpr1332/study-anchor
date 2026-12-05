@@ -1,4 +1,4 @@
-export type KnowledgeFormat = "markdown" | "text" | "pdf" | "html" | "latex" | "docx" | "pptx";
+export type KnowledgeFormat = "markdown" | "text" | "pdf" | "html" | "latex" | "docx" | "pptx" | "srt" | "vtt";
 export interface KnowledgeDocument {
   id: string;
   title: string;

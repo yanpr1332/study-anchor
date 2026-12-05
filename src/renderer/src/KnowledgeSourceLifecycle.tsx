@@ -140,7 +140,7 @@ export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
     <div className="eyebrow">LOCAL SOURCE LIFECYCLE</div>
     <h3>批量导入与原文更新检查</h3>
     <p className="privacy-note">一次最多从系统文件选择器导入 20 份 PDF、PowerPoint PPTX、Word DOCX、Markdown、HTML、
-      LaTeX 或 TXT；逐份验证格式与体积，失败项不会影响其他文件。仅处理你主动选择的文件，
+      LaTeX、SRT、VTT 或 TXT；逐份验证格式与体积，失败项不会影响其他文件。仅处理你主动选择的文件，
       不会后台监控或上传资料。</p>
     <div className="button-row">
       <button className="secondary-button" type="button" disabled={busy}
