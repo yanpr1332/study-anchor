@@ -10,6 +10,8 @@ import RecoveryCenter from "./RecoveryCenter";
 import "./KnowledgeSearch.css";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
 import {focusSearchTarget} from "./GlobalSearch";
+import {localDateKey} from "./calendar";
+import {DEFAULT_REVIEW_TASK_TITLE} from "../../shared/review-task-model";
 import type {
   KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchHit, KnowledgeSearchMode, KnowledgeSearchReport,
   KnowledgeReviewCard, ReviewProgress, ReviewRating, KnowledgePassage, KnowledgeEmbeddingStatus, KnowledgeNeuralRuntimeStatus, KnowledgeEvaluationReport,
@@ -53,9 +55,10 @@ export function KnowledgeSearchResults({query,report,busy,onOpen}:{
   </section>;
 }
 
-export default function KnowledgeBase({searchHit,refreshSignal=0}:{
+export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}:{
   searchHit?:Extract<GlobalSearchHit,{kind:"knowledge"}>;
   refreshSignal?:number;
+  onTasksChanged?:()=>Promise<void>;
 }={}){
   const [documents,setDocuments]=useState<KnowledgeDocument[]>([]);
   const [documentsLoaded,setDocumentsLoaded]=useState(false);
@@ -75,6 +78,9 @@ export default function KnowledgeBase({searchHit,refreshSignal=0}:{
   const [question,setQuestion]=useState("");
   const [answer,setAnswer]=useState("");
   const [revealed,setRevealed]=useState<string|null>(null);
+  const [reviewTask,setReviewTask]=useState<{
+    cardId:string;expectedUpdatedAt:string;title:string;dueDate:string;
+  }|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
@@ -202,6 +208,17 @@ export default function KnowledgeBase({searchHit,refreshSignal=0}:{
       setQuestion("");setAnswer("");
       await reload();
       setNotice("复习卡已保存，包含该段原文证据。答案由你编写，不由 AI 猜测。");
+    });
+  }
+
+  async function confirmReviewTask(event:FormEvent<HTMLFormElement>):Promise<void>{
+    event.preventDefault();
+    if(!reviewTask)return;
+    await perform(async()=>{
+      const result=await window.desktop.knowledge.confirmReviewTask(reviewTask);
+      setReviewTask(null);
+      setNotice(result.created?"已加入个人待办。可在「学习规划」生成并确认时间安排。":"本轮复习已加入过个人待办，没有重复创建。");
+      await onTasksChanged?.();
     });
   }
 
@@ -612,6 +629,20 @@ export default function KnowledgeBase({searchHit,refreshSignal=0}:{
               <button disabled={busy||card.needsReview} className="primary-button" onClick={()=>void grade(card,"easy")}>容易</button>
             </div>
           </div>}
+        {reviewTask?.cardId===card.id&&!card.needsReview?<form className="task-time-form"
+          aria-label="审核复习待办" onSubmit={event=>void confirmReviewTask(event)}>
+          <p>这张卡在 {card.nextDue}（UTC）到期。只将下列名称和个人日期加入待办，不复制问题、答案或原文，也不会直接占用日历。</p>
+          <label>待办名称<input required maxLength={120} disabled={busy} value={reviewTask.title}
+            onChange={event=>setReviewTask({...reviewTask,title:event.target.value})}/></label>
+          <label>个人待办日期<input type="date" required min={localDateKey(new Date())} disabled={busy}
+            value={reviewTask.dueDate} onChange={event=>setReviewTask({...reviewTask,dueDate:event.target.value})}/></label>
+          <div className="button-row">
+            <button type="submit" className="primary-button" disabled={busy}>确认加入个人待办</button>
+            <button type="button" className="secondary-button" disabled={busy} onClick={()=>setReviewTask(null)}>取消</button>
+          </div>
+        </form>:<button type="button" className="secondary-button" disabled={busy||card.needsReview}
+          onClick={()=>setReviewTask({cardId:card.id,expectedUpdatedAt:card.updatedAt,
+            title:DEFAULT_REVIEW_TASK_TITLE,dueDate:localDateKey(new Date())})}>预览复习待办</button>}
         <ReviewCardMaintenance card={card} onChanged={reload}/>
         <button className="text-button" disabled={busy} onClick={()=>void removeCard(card)}>删除这张卡</button>
       </section>):
