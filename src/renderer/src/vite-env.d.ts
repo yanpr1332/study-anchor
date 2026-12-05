@@ -279,10 +279,10 @@ declare global {
         transcribeWav:(language:import("../../shared/local-transcription-model").AsrLanguage)=>
           Promise<import("../../shared/local-transcription-model").AsrResult>;
         cancelTranscription:()=>Promise<boolean>;
-        ocrImage:(language:import("../../shared/local-ocr-model").OcrLanguage)=>
+        ocrImage:(language:import("../../shared/local-ocr-model").OcrLanguage,kind?:"image"|"pdf")=>
           Promise<{document:KnowledgeDocument;changed:boolean}|null>;
         cancelOcr:()=>Promise<boolean>;
-        previewOcrImage:(id:string)=>Promise<string|null>;
+        previewOcrImage:(source:string|{id:string;pageNumber:number})=>Promise<string|null>;
         get: (id: string) => Promise<KnowledgeSnapshot>;
         passage: (id: string, ordinal: number) => Promise<KnowledgePassage>;
         importFile: () => Promise<{document:KnowledgeDocument;changed:boolean}|null>;

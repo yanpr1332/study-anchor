@@ -1,3 +1,4 @@
+import {readOcrPdf} from "./pdf-ocr";
 import {readOcrImage} from "./local-ocr";
 import {isOwnedNoteSource} from "../shared/quick-capture-model";
 import {createHash} from "node:crypto";
@@ -93,7 +94,7 @@ export async function relinkPickedKnowledgeSource(
     throw Error("无效的资料定位请求。");
   const doc=store.getDocument(requireKnowledgeId(raw.documentId));
   if(isOwnedNoteSource(doc.sourcePath))throw Error("本机笔记没有外部源文件。");
-  if(doc.format==="ocr-image")throw Error("扫描图片已移动。请从新位置重新进行本机识别。");
+  if(doc.format==="ocr-image"||doc.format==="ocr-pdf")throw Error("扫描件已移动。请从新位置重新进行本机识别。");
   if(doc.format==="docx")throw Error("Word 快照仅包含抽取正文，不能校验原文件完全一致。请从新位置另行导入。");
   if(doc.revision!==raw.expectedRevision)throw Error("资料已有新版本，请重新检查。");
   const path=await pick();
@@ -121,15 +122,16 @@ export async function auditKnowledgeSources(
     const doc=store.getDocument(id); // An arbitrary path cannot be provided.
     const entry:KnowledgeSourceAuditEntry={
       documentId:doc.id,title:doc.title,revision:doc.revision,status:"unreadable",
-      ...(doc.format==="docx"||doc.format==="ocr-image"?{relinkUnsupported:true}:{}),
-      ...(doc.format==="ocr-image"?{refreshUnsupported:true}:{}),
+      ...(doc.format==="docx"||doc.format==="ocr-image"||doc.format==="ocr-pdf"?{relinkUnsupported:true}:{}),
+      ...(doc.format==="ocr-image"||doc.format==="ocr-pdf"?{refreshUnsupported:true}:{}),
     };
     if(isOwnedNoteSource(doc.sourcePath)){
       results.push({...entry,status:"local-note"});
       continue;
     }
     try{
-      const source=doc.format==="ocr-image"?await readOcrImage(doc.sourcePath):await reader(doc.sourcePath);
+      const source=doc.format==="ocr-image"?await readOcrImage(doc.sourcePath):
+        doc.format==="ocr-pdf"?await readOcrPdf(doc.sourcePath):await reader(doc.sourcePath);
       validateExistingSource(source,doc);
       const latest=store.getDocument(id);
       if(latest.sourcePath!==doc.sourcePath||latest.revision!==doc.revision||latest.contentHash!==doc.contentHash){
@@ -186,8 +188,8 @@ export async function refreshAuditedKnowledgeSources(
         items.push({documentId:doc.id,title,status:"failed",reason:"本机笔记没有外部源文件"});
         continue;
       }
-      if(doc.format==="ocr-image"){
-        items.push({documentId:doc.id,title,status:"failed",reason:"扫描图片需要通过本机识字入口重新识别。"});
+      if(doc.format==="ocr-image"||doc.format==="ocr-pdf"){
+        items.push({documentId:doc.id,title,status:"failed",reason:"扫描件需要通过本机识字入口重新识别。"});
         continue;
       }
       if(doc.revision!==request.expectedRevision)
