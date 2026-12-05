@@ -38,6 +38,7 @@ interface TaskRow {
   title: string;
   description: string;
   due_date: string | null;
+  due_minute:number|null;
   priority: TaskPriority;
   completed: number;
   local_progress:LocalTaskProgress|null;
@@ -74,6 +75,7 @@ function taskFromRow(row: TaskRow): LocalTask {
   return {
     id: row.id, title: row.title, description: row.description,
     dueDate: row.due_date, priority: row.priority,
+    ...(row.due_minute!=null?{dueMinute:row.due_minute}:{}),
     completed: row.completed === 1, createdAt: row.created_at, updatedAt: row.updated_at,
     ...(row.completed!==1&&row.local_progress?{localProgress:row.local_progress}:{}),
     ...(row.has_unmet_dependencies===1?{hasUnmetDependencies:true as const}:{}),
@@ -443,6 +445,18 @@ export class LocalStore {
           PRIMARY KEY(card_id,review_count)
         )`);
       }
+      if(version<=20){
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS task_deadline_times(
+            task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+            due_date TEXT NOT NULL,
+            minute_of_day INTEGER NOT NULL CHECK(typeof(minute_of_day)='integer' AND minute_of_day BETWEEN 0 AND 1439)
+          );
+          CREATE TRIGGER IF NOT EXISTS clear_deadline_time_on_day_change
+          AFTER UPDATE OF due_date ON tasks WHEN NEW.due_date IS NOT OLD.due_date
+          BEGIN DELETE FROM task_deadline_times WHERE task_id=NEW.id; END;
+        `);
+      }
       this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
       this.db.exec("COMMIT");
     } catch (error) {
@@ -624,14 +638,15 @@ export class LocalStore {
   private readonly taskSelect = `SELECT t.*, l.instance_origin, l.account_id, l.course_id,
     l.assignment_id, l.source_url, l.last_synced_at, l.remote_due_at,
     l.visible, l.hidden_at, l.retention_expires_at, l.override_title, l.override_due,
-    p.status AS local_progress,
+    p.status AS local_progress, dt.minute_of_day AS due_minute,
     EXISTS(SELECT 1 FROM task_dependencies d
       LEFT JOIN tasks pre ON pre.id=d.prerequisite_id
       LEFT JOIN canvas_assignment_links pre_link ON pre_link.task_id=d.prerequisite_id
       WHERE d.task_id=t.id AND (pre.id IS NULL OR pre.completed<>1 OR pre_link.visible=0))
       AS has_unmet_dependencies
     FROM tasks t LEFT JOIN canvas_assignment_links l ON l.task_id = t.id
-    LEFT JOIN task_progress p ON p.task_id=t.id`;
+    LEFT JOIN task_progress p ON p.task_id=t.id
+    LEFT JOIN task_deadline_times dt ON dt.task_id=t.id AND dt.due_date=t.due_date`;
 
   listTasks(): LocalTask[] {
     const rows = this.db.prepare(
@@ -1238,14 +1253,30 @@ export class LocalStore {
   }
 
 
+  private writeDeadlineTime(taskId:string,dueDate:string|null,dueMinute:number|null):void{
+    if(dueMinute===null){
+      this.db.prepare("DELETE FROM task_deadline_times WHERE task_id=?").run(taskId);
+      return;
+    }
+    if(!dueDate)throw Error("请先为具体截止时刻选择日期。");
+    this.db.prepare(`INSERT INTO task_deadline_times(task_id,due_date,minute_of_day)
+      VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE
+      SET due_date=excluded.due_date,minute_of_day=excluded.minute_of_day`)
+      .run(taskId,dueDate,dueMinute);
+  }
+
   createTask(input: unknown): LocalTask {
     const draft = parseCreateTask(input);
-    const id = randomUUID();
-    const now = new Date().toISOString();
-    this.db.prepare(`
-      INSERT INTO tasks (id, title, description, due_date, priority, completed, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-    `).run(id, draft.title, draft.description, draft.dueDate, draft.priority, now, now);
+    const id = randomUUID(),now=new Date().toISOString();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare(`
+        INSERT INTO tasks (id, title, description, due_date, priority, completed, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+      `).run(id,draft.title,draft.description,draft.dueDate,draft.priority,now,now);
+      if(draft.dueMinute!=null)this.writeDeadlineTime(id,draft.dueDate,draft.dueMinute);
+      this.db.exec("COMMIT");
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
     return this.findTask(id)!;
   }
 
@@ -1260,6 +1291,7 @@ export class LocalStore {
       const rows=drafts.map(draft=>{
         const id=randomUUID();
         insert.run(id,draft.title,draft.description,draft.dueDate,draft.priority,stamp,stamp);
+        if(draft.dueMinute!=null)this.writeDeadlineTime(id,draft.dueDate,draft.dueMinute);
         return this.findTask(id)!;
       });
       this.db.exec("COMMIT");
@@ -1292,21 +1324,25 @@ export class LocalStore {
     const patch = parseUpdateTask(input);
     const current = this.findTask(patch.id);
     if (!current) throw new Error("Task no longer exists");
-    const now = new Date();
+    const nextDate=patch.dueDate===undefined?current.dueDate:patch.dueDate;
+    if(patch.dueMinute!=null&&current.source)throw Error("Canvas 官方时刻不可编辑。");
+    if(patch.dueMinute!=null&&!nextDate)throw Error("请先为具体截止时刻选择日期。");
+    const title=patch.title??current.title,description=patch.description??current.description;
+    const priority=patch.priority??current.priority,completed=patch.completed??current.completed;
+    const syncFieldsChanged=title!==current.title||description!==current.description||
+      nextDate!==current.dueDate||priority!==current.priority||completed!==current.completed;
+    const now=new Date(Math.max(Date.now(),(Date.parse(current.updatedAt)||0)+1));
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare(`
         UPDATE tasks SET title = ?, description = ?, due_date = ?, priority = ?,
         completed = ?, updated_at = ? WHERE id = ?
       `).run(
-        patch.title ?? current.title,
-        patch.description ?? current.description,
-        patch.dueDate === undefined ? current.dueDate : patch.dueDate,
-        patch.priority ?? current.priority,
-        (patch.completed ?? current.completed) ? 1 : 0,
+        title,description,nextDate,priority,completed?1:0,
         now.toISOString(), patch.id,
       );
-      this.enqueuePersonalTask(patch.id, now);
+      if(patch.dueMinute!==undefined)this.writeDeadlineTime(patch.id,nextDate,patch.dueMinute);
+      if(patch.dueMinute===undefined||syncFieldsChanged)this.enqueuePersonalTask(patch.id,now);
       this.db.exec("COMMIT");
     } catch(error) { this.db.exec("ROLLBACK"); throw error; }
     // Explicit field-ownership flags survive a user editing a field back to

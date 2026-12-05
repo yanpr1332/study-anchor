@@ -1,0 +1,94 @@
+import {afterEach,describe,expect,it} from "vitest";
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {DatabaseSync} from "node:sqlite";
+import {LocalStore} from "./local-store";
+import {PlanningStore} from "./planning-store";
+import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
+
+const opened=new Set<LocalStore|PlanningStore>();
+function close(store:LocalStore|PlanningStore){opened.delete(store);store.close();}
+afterEach(()=>{for(const store of opened)close(store);});
+function local(path=":memory:"){const s=new LocalStore(path);opened.add(s);return s;}
+function planner(){const s=new PlanningStore(":memory:");opened.add(s);return s;}
+const owner="aae9ac05-b37d-4898-aee4-5848fa28e01b";
+const today="2026-12-06",now=new Date(2026,11,5,12);
+const settings={startDate:today,days:2,dailyStart:"18:00",dailyEnd:"21:00",minutesPerTask:45};
+
+describe("personal local deadline time",()=>{
+  it("saves a minute (including midnight), preserves unrelated edits and clears a changed date",()=>{
+    const db=local();
+    const task=db.createTask({title:"Write draft",dueDate:today,dueMinute:0});
+    expect(task.dueMinute).toBe(0);
+    expect(db.updateTask({id:task.id,description:"keep time"}).dueMinute).toBe(0);
+    expect(db.updateTask({id:task.id,dueDate:"2026-12-07"}).dueMinute).toBeUndefined();
+    expect(db.updateTask({id:task.id,dueMinute:1177}).dueMinute).toBe(1177);
+    expect(db.updateTask({id:task.id,dueMinute:null}).dueMinute).toBeUndefined();
+    expect(db.updateTask({id:task.id,dueDate:null}).dueMinute).toBeUndefined();
+    expect(()=>db.updateTask({id:task.id,dueMinute:1200})).toThrow("选择日期");
+    for(const dueMinute of [-1,1440,1200.5,"19:30"])expect(()=>db.createTask({title:"x",dueDate:today,dueMinute})).toThrow();
+  });
+
+  it("does not export the minute or enqueue a time-only update on an enrolled task",()=>{
+    const db=local(),task=db.createTask({title:"Personal",dueDate:today,dueMinute:1170});
+    db.setTaskSyncEnabled(task.id,true,owner);
+    const before=db.listPersonalSyncOutbox(owner);
+    expect(before).toHaveLength(1);
+    expect(JSON.stringify(before)).not.toContain("dueMinute");
+    db.updateTask({id:task.id,dueMinute:1140,title:task.title});
+    expect(db.listPersonalSyncOutbox(owner)).toEqual(before);
+    expect(db.listTasks()[0].dueMinute).toBe(1140);
+  });
+
+  it("does not replace a Canvas official timestamp with a personal minute",()=>{
+    const db=local();
+    const {taskId}=db.importCanvasAssignment("https://canvas.example.test",1,{
+      id:1,courseId:2,name:"Canvas task",dueAt:"2026-12-06T11:30:00Z",htmlUrl:null,pointsPossible:null,
+    });
+    expect(()=>db.updateTask({id:taskId,dueMinute:1200})).toThrow("Canvas");
+    expect(db.listTasks()[0].source?.officialDueAt).toBe("2026-12-06T11:30:00.000Z");
+  });
+
+  it("upgrades a v20 profile without inventing times, and persists explicit new times after reopen",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"sa-deadline-v20-")),path=join(dir,"tasks.sqlite");
+    try{
+      const existing=local(path),task=existing.createTask({title:"Keep v20 task",dueDate:today});
+      close(existing);
+      const old=new DatabaseSync(path);
+      old.exec("DROP TRIGGER clear_deadline_time_on_day_change; DROP TABLE task_deadline_times; PRAGMA user_version=20");
+      old.close();
+      const migrated=local(path);
+      expect(migrated.listTasks()).toEqual([task]);
+      migrated.updateTask({id:task.id,dueMinute:1199});close(migrated);
+      const reopened=local(path);
+      expect(reopened.listTasks()[0]).toMatchObject({id:task.id,dueDate:today,dueMinute:1199});
+      close(reopened);
+      const check=new DatabaseSync(path);
+      expect(check.prepare("PRAGMA user_version").get()).toMatchObject({user_version:LOCAL_DB_SCHEMA_VERSION});
+      check.close();
+    }finally{for(const s of opened)close(s);rmSync(dir,{recursive:true,force:true});}
+  });
+
+  it("uses same-day deadline ordering and rejects edited, stale and AI slots beyond the minute",()=>{
+    const db=local(),p=planner();
+    const untimed=db.createTask({title:"Untimed",priority:"high",dueDate:today});
+    const timed=db.createTask({title:"Strict",dueDate:today,dueMinute:1125});
+    const all=db.listTasks();
+    const draft=p.propose(settings,all,now);
+    expect(draft.blocks.map(b=>[b.taskId,b.startMinute])).toEqual([[timed.id,1080],[untimed.id,1125]]);
+    const input={proposalId:draft.id,blockIds:[draft.blocks[0].id],edits:[]};
+    expect(()=>p.apply({...input,edits:[{blockId:draft.blocks[0].id,day:today,startMinute:1095}]},all,now))
+      .toThrow("截止日");
+    expect(()=>p.proposeFromAI(settings,all,[{taskId:timed.id,day:today,startMinute:1095}],now))
+      .toThrow("deadline");
+    expect(p.listCommitted()).toEqual([]);
+    expect(p.proposeFromAI(settings,all,[{taskId:timed.id,day:today,startMinute:1080}],now).blocks)
+      .toHaveLength(1);
+    const adjusted=db.updateTask({id:timed.id,dueMinute:1110});
+    expect(()=>p.apply(input,[untimed,adjusted],now)).toThrow("changed");
+    const next=p.propose(settings,db.listTasks(),now);
+    expect(next.blocks.map(b=>b.taskId)).toEqual([untimed.id]);
+    expect(p.propose({...settings,startDate:"2026-12-07"},[adjusted],now).blocks).toEqual([]);
+  });
+});

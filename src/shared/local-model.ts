@@ -48,6 +48,8 @@ export interface LocalTask {
   title: string;
   description: string;
   dueDate: string | null;
+  /** Optional personal local civil time, minutes after midnight. Not synced. */
+  dueMinute?:number;
   priority: TaskPriority;
   completed: boolean;
   createdAt: string;
@@ -67,6 +69,7 @@ export interface CreateTaskInput {
   title: string;
   description?: string;
   dueDate?: string | null;
+  dueMinute?:number|null;
   priority?: TaskPriority;
 }
 
@@ -75,11 +78,12 @@ export interface UpdateTaskInput {
   title?: string;
   description?: string;
   dueDate?: string | null;
+  dueMinute?:number|null;
   priority?: TaskPriority;
   completed?: boolean;
 }
 
-export const LOCAL_DB_SCHEMA_VERSION=20;
+export const LOCAL_DB_SCHEMA_VERSION=21;
 export type FocusEarlyExit="manual"|"protection";
 export type FocusOutcome="completed"|FocusEarlyExit|"unknown";
 export interface FocusCompletionInput {
@@ -286,25 +290,37 @@ export function parseTaskStatusUpdate(input:unknown):TaskStatusUpdate{
   return {id:parseTaskId(raw.id),status:status(raw.status),expectedStatus:status(raw.expectedStatus)};
 }
 
-export function parseCreateTask(input: unknown): Required<CreateTaskInput> {
+function parseTaskDueMinute(value:unknown):number|null{
+  if(value===null)return null;
+  if(typeof value!=="number"||!Number.isSafeInteger(value)||value<0||value>=1440)
+    throw Error("截止时刻必须是当天有效的分钟数。");
+  return value;
+}
+
+export function parseCreateTask(input: unknown): Required<Omit<CreateTaskInput,"dueMinute">>&Pick<CreateTaskInput,"dueMinute"> {
   const record = asRecord(input);
-  onlyKeys(record, ["title", "description", "dueDate", "priority"]);
+  onlyKeys(record, ["title", "description", "dueDate", "dueMinute", "priority"]);
+  const dueDate=record.dueDate===undefined?null:parseDueDate(record.dueDate);
+  const dueMinute=Object.hasOwn(record,"dueMinute")?parseTaskDueMinute(record.dueMinute):null;
+  if(dueMinute!==null&&!dueDate)throw Error("请先为具体截止时刻选择日期。");
   return {
     title: parseTitle(record.title),
     description: record.description === undefined ? "" : parseDescription(record.description),
-    dueDate: record.dueDate === undefined ? null : parseDueDate(record.dueDate),
+    dueDate,...(dueMinute!==null?{dueMinute}:{}),
     priority: record.priority === undefined ? "normal" : parsePriority(record.priority),
   };
 }
 
 export function parseUpdateTask(input: unknown): UpdateTaskInput {
   const record = asRecord(input);
-  onlyKeys(record, ["id", "title", "description", "dueDate", "priority", "completed"]);
+  onlyKeys(record, ["id", "title", "description", "dueDate", "dueMinute", "priority", "completed"]);
   const id = parseTaskId(record.id);
   const patch: UpdateTaskInput = { id };
   if (Object.hasOwn(record, "title")) patch.title = parseTitle(record.title);
   if (Object.hasOwn(record, "description")) patch.description = parseDescription(record.description);
   if (Object.hasOwn(record, "dueDate")) patch.dueDate = parseDueDate(record.dueDate);
+  if (Object.hasOwn(record,"dueMinute")) patch.dueMinute=parseTaskDueMinute(record.dueMinute);
+  if(patch.dueDate===null&&patch.dueMinute!=null)throw Error("请先为具体截止时刻选择日期。");
   if (Object.hasOwn(record, "priority")) patch.priority = parsePriority(record.priority);
   if (Object.hasOwn(record, "completed")) {
     if (typeof record.completed !== "boolean") throw new Error("Invalid task completion flag");

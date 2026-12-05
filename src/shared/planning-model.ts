@@ -192,6 +192,8 @@ export function eligiblePlanningTasks(tasks:LocalTask[]):LocalTask[] {
   return tasks.filter(isActiveTask).sort((a,b)=>{
     const due=(a.dueDate??"9999-12-31").localeCompare(b.dueDate??"9999-12-31");
     if(due!==0)return due;
+    const time=(a.dueMinute??1440)-(b.dueMinute??1440);
+    if(time!==0)return time;
     const priority={high:0,normal:1,low:2};
     return priority[a.priority]-priority[b.priority] || a.createdAt.localeCompare(b.createdAt);
   });

@@ -37,7 +37,7 @@ import type {NoticeTarget} from "../../shared/notification-center-model";
 import type {QuickCaptureResult} from "../../shared/quick-capture-model";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
 import AIWorkspace from "./AIWorkspace";
-import { minuteString, type PlanBlock } from "../../shared/planning-model";
+import { minuteString, parseMinute, type PlanBlock } from "../../shared/planning-model";
 
 type Page = "overview" | "calendar" | "knowledge" | "focus" | "team" | "ai" | "assistant" | "connectors" | "mail";
 type TaskFilter = "day" | "all" | "undated";
@@ -347,7 +347,7 @@ function TaskRow({
       <div className="task-copy">
         <strong>{task.title}</strong>
         <div className="task-meta">
-          <span>{formatDueDate(task.dueDate)}</span>
+          <span>{formatDueDate(task.dueDate)}{task.dueMinute!==undefined?" "+minuteString(task.dueMinute):""}</span>
           <span className="muted-tag">{TASK_STATUS_LABELS[taskStatus(task)]}</span>
           {task.hasUnmetDependencies&&!task.completed&&<span className="muted-tag">前置任务未就绪</span>}
           <span className={`priority ${task.priority}`}>{task.priority === "high" ? "高优先级" : task.priority === "normal" ? "普通" : "低优先级"}</span>
@@ -393,6 +393,7 @@ export default function App() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [dueDate, setDueDate] = useState(today);
+  const [dueTime,setDueTime]=useState("");
   const [priority, setPriority] = useState<TaskPriority>("normal");
   const [selectedDate, setSelectedDate] = useState(today);
   const [calendarView, setCalendarView] = useState<CalendarView|"semester">("month");
@@ -518,7 +519,7 @@ export default function App() {
     setEditingId(null);
     setTitle("");
     setDescription("");
-    setDueDate(selectedDate);
+    setDueDate(selectedDate);setDueTime("");
     setPriority("normal");
   }
 
@@ -535,6 +536,7 @@ export default function App() {
     setTitle(task.title);
     setDescription(task.description);
     setDueDate(task.dueDate ?? "");
+    setDueTime(task.dueMinute!==undefined?minuteString(task.dueMinute):"");
     setPriority(task.priority);
   }
 
@@ -544,13 +546,14 @@ export default function App() {
     setError("");
     setBusy(true);
     try {
+      const timePatch=editedTask?.source?{}:{dueMinute:dueDate&&dueTime?parseMinute(dueTime):null};
       if (editingId) {
         await window.desktop.tasks.update({
-          id: editingId, title, description, dueDate: dueDate || null, priority,
+          id: editingId, title, description, dueDate: dueDate || null, priority,...timePatch,
         });
       } else {
         await window.desktop.tasks.create({
-          title, description, dueDate: dueDate || null, priority,
+          title, description, dueDate: dueDate || null, priority,...timePatch,
         });
       }
       await refresh();
@@ -896,7 +899,13 @@ export default function App() {
                   <form onSubmit={(event) => void saveTask(event)}>
                     <label>任务名称<input required maxLength={120} autoComplete="off" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：完成项目报告" /></label>
                     <label>备注<textarea rows={4} maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="补充信息（可选）" /></label>
-                    <label>{editedTask?.source?"个人截止日期":"截止日期"}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>
+                    <label>{editedTask?.source?"个人截止日期":"截止日期"}<input type="date" value={dueDate} onChange={event=>{
+                      setDueDate(event.target.value);if(!event.target.value)setDueTime("");
+                    }}/></label>
+                    {!editedTask?.source&&<label>截止时刻（可选，仅本机）
+                      <input type="time" step={60} value={dueTime} disabled={!dueDate||busy}
+                        onChange={event=>setDueTime(event.target.value)}/>
+                    </label>}
                     {editedTask?.source?.officialDueAt&&<p className="privacy-note">{formatCanvasDeadline(editedTask.source.officialDueAt)}。编辑个人日期不会更改 Canvas 截止时间。</p>}
                     <label>优先级<select value={priority} onChange={(event) => setPriority(event.target.value as TaskPriority)}><option value="low">低</option><option value="normal">普通</option><option value="high">高</option></select></label>
                     <button className="primary-button full-width" disabled={busy || runtime !== "connected"} type="submit">{busy ? "保存中…" : editingId ? "保存修改" : "创建任务"}</button>

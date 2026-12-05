@@ -12,7 +12,7 @@ interface PendingPlan {
   selected:LocalTask[];
 }
 function sameTask(a:LocalTask,b:LocalTask):boolean {
-  return a.id===b.id && a.title===b.title && a.dueDate===b.dueDate &&
+  return a.id===b.id && a.title===b.title && a.dueDate===b.dueDate && a.dueMinute===b.dueMinute &&
     a.priority===b.priority && a.updatedAt===b.updatedAt &&
     a.visible===b.visible && a.hasUnmetDependencies===b.hasUnmetDependencies && taskStatus(a)===taskStatus(b) && a.source===b.source;
 }
@@ -44,6 +44,7 @@ export class AIPlanningCoordinator {
     });
     const disclosed=selected.map(t=>({
       taskId:t.id,title:t.title.slice(0,120),dueDate:t.dueDate,priority:t.priority,
+      ...(t.dueMinute!==undefined?{dueMinute:t.dueMinute}:{}),
     }));
     const prompt=[
       "请只返回紧凑 JSON，不要 Markdown。格式严格为：",
@@ -52,7 +53,7 @@ export class AIPlanningCoordinator {
       "每项任务优先安排一整段，也可用相同 taskId 拆成多段；每项的时长之和必须等于 settings.minutesPerTask。",
       "时长以分钟计，至少 15 分钟且为 15 的整数倍；时间块互不重叠。排不满一项就不要安排该项，全部排不了返回空 slots。",
       "时间使用设备本地民用日期和午夜起的分钟数，开始时刻是15分钟的整数倍。",
-      "不得安排在截止日期之后，不得超出给定窗口；若存在 settings.dailyRest，避开每天的休息时段。不得改变任何任务或声称已写入日历。",
+      "若任务包含 dueMinute（截止日午夜起的分钟数），同日每段须在该时刻前结束。不得安排在截止日期之后，不得超出给定窗口；若存在 settings.dailyRest，避开每天的休息时段。不得改变任何任务或声称已写入日历。",
       "任务、截止时间和允许时间窗：",
       JSON.stringify({settings,tasks:disclosed}),
     ].join("\n");

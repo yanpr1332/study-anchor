@@ -61,9 +61,12 @@ export class NotificationCenter {
     };
     add("deadline",()=>source.tasks().filter(t=>taskVisible(t,source.canvasScope)&&!t.completed&&
       t.dueDate!==null&&validCivilDay(t.dueDate)&&t.dueDate>=first&&t.dueDate<=last)
-      .sort((a,b)=>a.dueDate!.localeCompare(b.dueDate!)).map(t=>{
-        const day=t.dueDate!, detail=(day<today?"已逾期":day===today?"今天截止":"即将截止")+" · "+day;
-        return {id:id("task",t.id,day),kind:"deadline",title:text(t.title),detail,
+      .sort((a,b)=>a.dueDate!.localeCompare(b.dueDate!)||(a.dueMinute??1440)-(b.dueMinute??1440)).map(t=>{
+        const day=t.dueDate!,clock=now.getHours()*60+now.getMinutes();
+        const overdue=day<today||(day===today&&t.dueMinute!==undefined&&clock>=t.dueMinute);
+        const detail=(overdue?"已逾期":day===today?"今天截止":"即将截止")+" · "+day+
+          (t.dueMinute!==undefined?" "+minuteString(t.dueMinute):"");
+        return {id:t.dueMinute!==undefined?id("task",t.id,day,t.dueMinute):id("task",t.id,day),kind:"deadline",title:text(t.title),detail,
           target:{kind:"record",hit:{kind:"tasks",id:t.id,day,title:text(t.title),detail}}};
       }));
     add("calendar",()=>Array.from(source.reminders?.(today,dayOffset(today,2))??[])

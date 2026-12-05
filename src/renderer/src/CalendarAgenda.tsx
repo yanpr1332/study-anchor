@@ -179,6 +179,7 @@ export default function CalendarAgenda({
                   <button className="agenda-task-link" onClick={()=>onEditTask(task)}
                     aria-label={"编辑截止任务 "+task.title}>
                     <span className={task.completed?"agenda-task-done":undefined}>{task.title}</span>
+                    {task.dueMinute!==undefined&&<small>截止 {minuteString(task.dueMinute)}</small>}
                     {task.source?.officialDueAt&&<small>{formatCanvasDeadline(task.source.officialDueAt)}</small>}
                     {taskStatus(task)!=="todo"&&<small>{TASK_STATUS_LABELS[taskStatus(task)]}</small>}
                     {isActiveTask(task)&&task.priority==="high"&&<small>高优先级</small>}
