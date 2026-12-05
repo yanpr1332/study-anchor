@@ -7,7 +7,7 @@ import { isActionableTask,parseTaskId } from "../shared/local-model";
 import { isAIPlanDuration, MAX_AI_PLAN_SLOTS, type AIPlanSlot } from "../shared/ai-plan-model";
 import {timesOverlap,type BusySlot} from "../shared/fixed-calendar-model";
 import {
-  dayOffset, eligiblePlanningTasks, parsePlanApply, parsePlanningSettings, parseMinute,
+  dayOffset, eligiblePlanningTasks, parsePlanApply, parsePlanningSettings, parseMinute, planningRestSlot,
   parseManualBlockInput, parseCommittedBlockEdit,
   validCivilDay, MAX_PLAN_SELECTION,
   type PlanBlock, type PlanningSettings, type ScheduleSlot, type PlanProposal, type AppliedPlanBatch,
@@ -145,6 +145,12 @@ export class PlanningStore {
       day.push(slot);
       busyByDay.set(slot.day,day);
     }
+    for(let i=0;i<settings.days&&settings.dailyRest;i++){
+      const day=dayOffset(settings.startDate,i),rest=planningRestSlot(settings,day)!;
+      const busy=busyByDay.get(day)??[];
+      busy.push(rest);
+      busyByDay.set(day,busy);
+    }
     const planned:PlanBlock[]=[];
     const skipped:PlanProposal["skipped"]=[];
     const candidates=eligiblePlanningTasks(tasks).slice(0,MAX_TASKS);
@@ -241,6 +247,8 @@ export class PlanningStore {
       if(already.some(block=>block.taskId===task.id))
         throw Error("AI tried to schedule a task that was already planned");
       const proposed={day:item.day,startMinute:item.startMinute,durationMinutes};
+      const rest=planningRestSlot(settings,item.day);
+      if(rest&&overlaps(proposed,rest))throw Error("AI suggested a block inside the protected rest period");
       if([...already,...planned].some(block=>overlaps(proposed,block)) ||
          fixed.some(block=>timesOverlap(proposed,block)))
         throw Error("AI suggested overlapping schedule blocks or fixed classes");
@@ -307,6 +315,8 @@ export class PlanningStore {
         b.day>endDay || b.startMinute<start ||
         b.startMinute+b.durationMinutes>end || b.startMinute%15!==0)
         throw Error("Edited time block falls outside the allowed planning window");
+      const rest=planningRestSlot(proposal.settings,b.day);
+      if(rest&&overlaps(b,rest))throw Error("候选时间与本份草稿的每日休息时段冲突。");
       return b;
     });
     const selectedTasks=new Set(chosen.map(b=>b.taskId));

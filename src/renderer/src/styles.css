@@ -1088,3 +1088,8 @@ input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disab
 .task-subtasks form{gap:8px}
 .task-subtasks input[type="checkbox"]{width:auto}
 .task-status-field{display:grid;gap:6px}
+
+.planner-rest{min-width:0;border:1px solid var(--line);border-radius:9px;padding:.65rem;margin:.65rem 0}
+.planner-rest>label{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+.planner-rest .planner-edit-row{margin-top:.5rem}
+.planner-rest>label input[type="checkbox"]{width:auto;padding:0;accent-color:var(--accent)}

@@ -4,6 +4,7 @@ import type {
 } from "../../shared/planning-model";
 import { dayOffset, MAX_PLAN_SELECTION, minuteString, parseMinute } from "../../shared/planning-model";
 import { localDateKey } from "./calendar";
+import DailyRestControl from "./DailyRestControl";
 
 function readable(e:unknown):string{
   return e instanceof Error?e.message:"无法完成规划操作，请重新生成建议";
@@ -62,6 +63,8 @@ export default function StudyPlanner({onChanged}:{
       const pending=proposals.find(p=>p.blocks.some(b=>b.state==="proposed"));
       if(pending){
         setProposal(pending);
+        setSettings({...pending.settings,
+          startDate:pending.settings.startDate<currentDay()?currentDay():pending.settings.startDate});
         setSelected(defaultSelection(pending));
       }
     }).catch(e=>{if(active)setError(readable(e));});
@@ -78,6 +81,8 @@ export default function StudyPlanner({onChanged}:{
   }
   async function generate(event:FormEvent<HTMLFormElement>):Promise<void>{
     event.preventDefault();
+    if(Object.keys(edits).length>0&&
+      !window.confirm("放弃尚未确认的调整，按最新任务和日程重新生成？已确认的安排不会改变。"))return;
     await run(async()=>{
       const next=await window.desktop.planning.generate(settings);
       setProposal(next);
@@ -173,8 +178,13 @@ export default function StudyPlanner({onChanged}:{
               {[15,30,45,60,75,90,105,120].map(n=><option key={n} value={n}>{n} 分钟</option>)}
             </select>
           </label>
+          <DailyRestControl value={settings.dailyRest} from={settings.dailyStart}
+            to={settings.dailyEnd} disabled={busy} onChange={next=>setSettings(current=>{
+              const {dailyRest:_,...base}=current;
+              return next?{...base,dailyRest:next}:base;
+            })}/>
           <button className="primary-button full-width" disabled={busy} type="submit">
-            {busy?"规划中…":"生成候选（不会修改正式日历）"}
+            {busy?"规划中…":proposal?"按最新任务和日程重新生成":"生成候选（不会修改正式日历）"}
           </button>
         </form>
         <p className="privacy-note">只为前置任务均已完成的待办或进行中任务生成建议，优先安排一整段；连续空档不足时，只有能排满总耗时才会拆分。已设置的本机预计耗时优先；修改后重新生成候选，不会改动已确认的时间块。</p>
@@ -186,6 +196,9 @@ export default function StudyPlanner({onChanged}:{
         </div>
         {!proposal?<p className="empty-state">尚未生成计划。先在左侧选择日期、每天空闲时间及估计时长。</p>:
         <>
+          {proposal.settings.dailyRest&&<p className="privacy-note">
+            本份候选每天保留 {proposal.settings.dailyRest.start}–{proposal.settings.dailyRest.end}。修改设置后需重新生成。
+          </p>}
           {remaining===0?<p className="empty-state">当前建议已全部应用。可重新生成新规划。</p>:
           <ul className="planner-candidates">
             {groups.map(group=>{

@@ -166,4 +166,12 @@ describe("AI project scoped planning with authoritative validation",()=>{
     ]);
     expect(f.planning.listCommitted()).toEqual([]);
   });
+  it("includes only the user-entered rest setting in the approved scheduling preview",()=>{
+    const f=setup();
+    const preview=f.coordinator.prepare({projectId:f.project.id,taskIds:[id1],
+      settings:{...settings,dailyRest:{start:"19:00",end:"19:15"}}});
+    expect(preview.prompt).toContain('"dailyRest":{"start":"19:00","end":"19:15"}');
+    expect(preview.prompt).not.toMatch(/Lab report|SECRET PERSONAL NOTES|busySlots/);
+    expect(f.confirm).not.toHaveBeenCalled();
+  });
 });

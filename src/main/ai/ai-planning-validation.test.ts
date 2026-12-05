@@ -109,4 +109,14 @@ describe("AI-generated schedule validation never bypasses local rules",()=>{
     expect(draft.blocks).toEqual([]);
     expect(db.listCommitted()).toEqual([]);
   });
+  it("rejects a slot in an explicit daily rest period without persisting a draft",()=>{
+    const db=store();
+    const settings={...prefs,dailyRest:{start:"18:45",end:"19:30"}};
+    expect(()=>db.proposeFromAI(settings,tasks,[block(tasks[0].id,"2026-11-11",1110)],now))
+      .toThrow("protected rest period");
+    expect(db.proposals()).toEqual([]);
+    const draft=db.proposeFromAI(settings,tasks,[block(tasks[0].id)],now);
+    expect(draft.blocks[0].startMinute).toBe(1080);
+    expect(draft.settings.dailyRest).toEqual(settings.dailyRest);
+  });
 });

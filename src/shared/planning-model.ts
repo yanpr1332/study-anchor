@@ -3,12 +3,15 @@ import { isActiveTask,parseTaskId } from "./local-model";
 
 export const MAX_PLAN_SELECTION=64;
 
+export interface DailyRest {start:string;end:string}
+
 export interface PlanningSettings {
   startDate: string;
   days: number;
   dailyStart: string;
   dailyEnd: string;
   minutesPerTask: number;
+  dailyRest?:DailyRest;
 }
 export interface PlanBlock {
   id: string;
@@ -123,7 +126,9 @@ export function parseMinute(value:unknown):number {
 export function parsePlanningSettings(raw:unknown):PlanningSettings {
   if(!raw || typeof raw!=="object" || Array.isArray(raw))throw Error("Invalid planning settings");
   const s=raw as Record<string,unknown>;
-  if(Object.keys(s).sort().join(",")!=="dailyEnd,dailyStart,days,minutesPerTask,startDate" ||
+  const shape=Object.keys(s).sort().join(",");
+  const includesRest=shape==="dailyEnd,dailyRest,dailyStart,days,minutesPerTask,startDate";
+  if((!includesRest&&shape!=="dailyEnd,dailyStart,days,minutesPerTask,startDate") ||
      !validCivilDay(s.startDate) ||
      !Number.isSafeInteger(s.days) || (s.days as number)<1 || (s.days as number)>21 ||
      !Number.isSafeInteger(s.minutesPerTask) || (s.minutesPerTask as number)<15 ||
@@ -133,10 +138,28 @@ export function parsePlanningSettings(raw:unknown):PlanningSettings {
   const start=parseMinute(s.dailyStart),end=parseMinute(s.dailyEnd);
   if(end-start<30 || end>24*60 || start<6*60 || end-start>8*60)
     throw Error("Choose a daily window between 06:00 and 23:59, 30–480 minutes");
+  let dailyRest:DailyRest|undefined;
+  if(includesRest){
+    const rest=s.dailyRest as Record<string,unknown>|null;
+    if(!rest||typeof rest!=="object"||Array.isArray(rest)||Object.keys(rest).sort().join(",")!=="end,start")
+      throw Error("每日休息时段无效。");
+    const from=parseMinute(rest.start),until=parseMinute(rest.end);
+    if(from<start||until>end||until-from<15||from%15!==0||until%15!==0)
+      throw Error("每日休息须在规划窗口内，至少 15 分钟，且按 15 分钟对齐。");
+    dailyRest={start:rest.start as string,end:rest.end as string};
+  }
   return {
     startDate:s.startDate as string,days:s.days as number,dailyStart:s.dailyStart as string,
     dailyEnd:s.dailyEnd as string,minutesPerTask:s.minutesPerTask as number,
+    ...(dailyRest?{dailyRest}:{}),
   };
+}
+
+export function planningRestSlot(settings:PlanningSettings,day:string):ScheduleSlot|null{
+  const rest=settings.dailyRest;
+  if(!rest)return null;
+  const startMinute=parseMinute(rest.start);
+  return {day,startMinute,durationMinutes:parseMinute(rest.end)-startMinute};
 }
 export function parsePlanApply(value:unknown):ApplyPlanRequest {
   if(!value || typeof value!=="object" || Array.isArray(value))
