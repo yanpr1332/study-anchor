@@ -49,6 +49,20 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
       durationMinutes:60,weeks:17})).toThrow();
   });
 
+  it("imports only non-excluded weekly ICS occurrences and deduplicates reimports",()=>{
+    const db=calendar(()=>[{day:"2026-11-11",startMinute:540,durationMinutes:60}]);
+    const input=[
+      "BEGIN:VCALENDAR","VERSION:2.0","BEGIN:VEVENT","UID:external-course","SUMMARY:Lab",
+      "DTSTART:20261104T090000","DTEND:20261104T100000","RRULE:FREQ=WEEKLY;COUNT=3",
+      "EXDATE:20261111T090000","END:VEVENT","END:VCALENDAR",
+    ].join("\r\n");
+    const preview=parseICS(input);
+    expect(preview.map(x=>x.day)).toEqual(["2026-11-04","2026-11-18"]);
+    expect(db.import(preview,now)).toEqual({added:2,alreadyPresent:0});
+    expect(db.import(preview,now)).toEqual({added:0,alreadyPresent:2});
+    expect(db.list().map(x=>x.day)).toEqual(["2026-11-04","2026-11-18"]);
+  });
+
   it("commits only matching dates, excluding a skipped conflict, and keeps the existing edit scopes",()=>{
     const dir=mkdtempSync(join(tmpdir(),"ate-recurrence-"));folders.push(dir);
     const file=join(dir,"calendar.sqlite");
