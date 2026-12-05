@@ -1315,9 +1315,10 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return knowledge().removeCard(id);
   });
-  handle(IPC_CHANNELS.knowledgeReviewCard, (event,id:unknown,rating:unknown) => {
+  handle(IPC_CHANNELS.knowledgeReviewCard, (event,id:unknown,rating:unknown,expectedUpdatedAt:unknown) => {
     requireTrustedSender(event);
-    return knowledge().reviewCard(id,rating);
+    if(typeof expectedUpdatedAt!=="string")throw Error("Missing review card version");
+    return knowledge().reviewCard(id,rating,new Date(),expectedUpdatedAt);
   });
   handle(IPC_CHANNELS.knowledgeReviewTask,(event,input:unknown)=>{
     requireTrustedSender(event);

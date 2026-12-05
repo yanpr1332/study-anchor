@@ -9,6 +9,7 @@ import WebExcerptCapture from "./WebExcerptCapture";
 import KnowledgeAIFlashcard from "./KnowledgeAIFlashcard";
 import KnowledgeAIHelper from "./KnowledgeAIHelper";
 import LocalEvaluationLab from "./LocalEvaluationLab";
+import ReviewCardPractice from "./ReviewCardPractice";
 import ReviewCardMaintenance from "./ReviewCardMaintenance";
 import KnowledgeSourceLifecycle from "./KnowledgeSourceLifecycle";
 import RecoveryCenter from "./RecoveryCenter";
@@ -84,7 +85,6 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
   const [sourceOrdinal,setSourceOrdinal]=useState<number|null>(null);
   const [question,setQuestion]=useState("");
   const [answer,setAnswer]=useState("");
-  const [revealed,setRevealed]=useState<string|null>(null);
   const [reviewTask,setReviewTask]=useState<{
     cardId:string;expectedUpdatedAt:string;title:string;dueDate:string;
   }|null>(null);
@@ -273,8 +273,9 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
 
   async function grade(card:KnowledgeReviewCard,rating:ReviewRating):Promise<void>{
     await perform(async()=>{
-      await window.desktop.knowledge.reviewCard(card.id,rating);
-      setRevealed(null);await reload();
+      try{await window.desktop.knowledge.reviewCard(card.id,rating,card.updatedAt);}
+      catch(reason){await reload().catch(()=>{});throw reason;}
+      await reload();
       setNotice("已按你的自评更新下次复习日期；这是离线规则调度，不是 AI/FSRS。");
     });
   }
@@ -283,7 +284,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
     if(!window.confirm(`删除复习卡「${card.question}」？`))return;
     await perform(async()=>{
       await window.desktop.knowledge.removeCard(card.id);
-      setRevealed(null);await reload();
+      await reload();
     });
   }
 
@@ -705,22 +706,8 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
           资料已有新版本：这张卡保留了旧版证据，请核对后再学习。
         </p>}
         <h2>{card.question}</h2>
-        {!revealed || revealed!==card.id?
-          <button className="secondary-button" disabled={busy}
-            onClick={()=>setRevealed(card.id)}>显示参考答案与原文证据</button>:
-          <div className="kb-answer">
-            <strong>你编写的答案</strong><p>{card.answer}</p>
-            <strong>原始证据（导入时保存）
-              {card.sourcePage?` · 来源第 ${card.sourcePage} 页`:""}
-            </strong><blockquote>{card.evidence}</blockquote>
-            <p className="privacy-note">请根据自己的掌握程度评分。一次评分对应一个 UTC 日期，不会因为重复点击重复累计。</p>
-            <div className="button-row kb-rating">
-              <button disabled={busy||card.needsReview} className="secondary-button" onClick={()=>void grade(card,"again")}>重新学</button>
-              <button disabled={busy||card.needsReview} className="secondary-button" onClick={()=>void grade(card,"hard")}>困难</button>
-              <button disabled={busy||card.needsReview} className="primary-button" onClick={()=>void grade(card,"good")}>掌握</button>
-              <button disabled={busy||card.needsReview} className="primary-button" onClick={()=>void grade(card,"easy")}>容易</button>
-            </div>
-          </div>}
+        <ReviewCardPractice key={card.updatedAt+":"+card.needsReview} card={card} busy={busy}
+          onRate={rating=>void grade(card,rating)}/>
         {reviewTask?.cardId===card.id&&!card.needsReview?<form className="task-time-form"
           aria-label="审核复习待办" onSubmit={event=>void confirmReviewTask(event)}>
           <p>这张卡在 {card.nextDue}（UTC）到期。只将下列名称和个人日期加入待办，不复制问题、答案或原文，也不会直接占用日历。</p>

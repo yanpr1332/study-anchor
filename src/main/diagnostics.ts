@@ -1,3 +1,4 @@
+import {REVIEW_CARD_CHANGED} from "../shared/knowledge-model";
 import {MAIL_CALENDAR_ERRORS} from "../shared/mail-calendar-candidate";
 import {TASK_DEPENDENCY_ERRORS} from "../shared/task-dependency-model";
 import {TASK_STATUS_CHANGED} from "../shared/local-model";
@@ -153,6 +154,7 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
     const safe=Object.values(MAIL_CALENDAR_ERRORS).find(known=>known===message);
     if(safe)return safe;
   }
+  if(channel==="knowledge:review-card"&&message===REVIEW_CARD_CHANGED)return REVIEW_CARD_CHANGED;
   if(channel==="tasks:status"&&message===TASK_STATUS_CHANGED)return TASK_STATUS_CHANGED;
   if(channel.startsWith("tasks:dependency-")){
     return Object.values(TASK_DEPENDENCY_ERRORS).find(known=>known===message)??"未能维护前置任务，请重试。";

@@ -6,7 +6,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import {
-  dueDay, nextReviewInterval, parseKnowledgeQuery, parseReviewCardInput,
+  REVIEW_CARD_CHANGED,dueDay, nextReviewInterval, parseKnowledgeQuery, parseReviewCardInput,
   parseReviewCardEdit,parseReviewCardRebind,parseReviewRating, requireKnowledgeId, utcDay,
   type KnowledgeDocument, type KnowledgeSnapshot, type KnowledgeSearchHit, type KnowledgeSearchReport,
   type KnowledgeReviewCard, type ReviewProgress, type ReviewRating, type KnowledgePassage,
@@ -1050,7 +1050,7 @@ export class KnowledgeStore {
     return Number(this.db.prepare("DELETE FROM knowledge_cards WHERE id=?")
       .run(requireKnowledgeId(value)).changes)===1;
   }
-  reviewCard(input:unknown,ratingValue:unknown,now=new Date()):KnowledgeReviewCard{
+  reviewCard(input:unknown,ratingValue:unknown,now=new Date(),expectedUpdatedAt?:string):KnowledgeReviewCard{
     const id=requireKnowledgeId(input),rating=parseReviewRating(ratingValue);
     const existing=this.card(id);
     if(!existing)throw Error("Review card was not found");
@@ -1060,6 +1060,8 @@ export class KnowledgeStore {
     const previous=this.db.prepare(`SELECT rating FROM knowledge_review_attempts
       WHERE card_id=? AND review_day=?`).get(id,today);
     if(previous)return this.card(id)!; // one review/card/day; retries are idempotent.
+    if(expectedUpdatedAt!==undefined&&existing.updatedAt!==expectedUpdatedAt)
+      throw Error(REVIEW_CARD_CHANGED);
     if(existing.nextDue>today)throw Error("This card is not due yet");
     const next=nextReviewInterval(existing.intervalDays,rating);
     this.db.exec("BEGIN IMMEDIATE");
