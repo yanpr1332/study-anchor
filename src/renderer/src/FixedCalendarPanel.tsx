@@ -38,6 +38,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
   const [rangeEndId,setRangeEndId]=useState("");
   const [showHiddenCanvas,setShowHiddenCanvas]=useState(false);
   const [editDay,setEditDay]=useState(day);
+  const [exportDetails,setExportDetails]=useState(false);
   const [preview,setPreview]=useState<ICSPreview|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -186,9 +187,10 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
     });
   }
   async function exportLocal():Promise<void>{
-    if(!window.confirm("导出本机固定课程与已导入事件到 .ics？文件包含活动标题和时间，可能涉及个人课表。不会上传到网络或包含私人任务/邮件。"))return;
+    const fields=exportDetails?"活动标题、时间、地点和备注":"活动标题和时间";
+    if(!window.confirm("导出本机固定课程与已导入事件到 .ics？文件包含"+fields+"，可能涉及个人课表。不会上传到网络或包含私人任务／邮件。"))return;
     await run(async()=>{
-      const result=await window.desktop.calendar.exportICS();
+      const result=await window.desktop.calendar.exportICS(exportDetails);
       setNotice(result.saved?"已导出 "+result.eventCount+" 个固定事件。文件保存在你选择的本地位置。":"已取消导出。");
     });
   }
@@ -279,8 +281,8 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
         <button className="text-button" disabled={busy}
           onClick={()=>void setCanvasVisible(item)}>{item.visible?"隐藏此项":"重新显示"}</button>
       </>:<>
-        {item.source==="manual"&&item.details?.location&&<small>地点：{item.details.location}</small>}
-        {item.source==="manual"&&item.details?.notes&&<details className="fixed-event-notes">
+        {item.details?.location&&<small>地点：{item.details.location}</small>}
+        {item.details?.notes&&<details className="fixed-event-notes">
           <summary>查看本机备注</summary><p>{item.details.notes}</p>
         </details>}
         {item.source==="manual"&&<>
@@ -410,6 +412,8 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
       <button className="secondary-button" disabled={busy||!!preview} onClick={()=>void pickICS()}>选择 ICS 文件并预览</button>
       <button className="secondary-button" disabled={busy} onClick={()=>void exportLocal()}>导出固定日历为 ICS</button>
     </div>
+    <label className="course-switch"><input type="checkbox" checked={exportDetails} disabled={busy}
+      onChange={event=>setExportDetails(event.target.checked)}/>ICS 导出包含地点和备注（默认不包含）</label>
     {preview&&<div className="ai-preview" role="region" aria-label="ICS 导入确认">
       <h3>导入前核对：{preview.filename}</h3>
       <p>共 {preview.events.length} 个待导入事件（每次重复均列为独立日期）。确认在 {new Date(preview.expiresAt).toLocaleString("zh-CN")} 前有效。</p>
@@ -420,6 +424,8 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
       </div>}
       <ul className="fixed-import-events">{preview.events.map((item,i)=><li key={i}>
         <strong>{item.title}</strong> · {item.day} {minuteString(item.startMinute)}–{minuteString(item.startMinute+item.durationMinutes)}
+        {item.details?.location&&<p>地点：{item.details.location}</p>}
+        {item.details?.notes&&<details className="fixed-event-notes"><summary>查看待导入备注</summary><p>{item.details.notes}</p></details>}
       </li>)}</ul>
       <div className="button-row">
         <button className="primary-button" disabled={busy} onClick={()=>void importICS()}>确认导入以上全部事件</button>

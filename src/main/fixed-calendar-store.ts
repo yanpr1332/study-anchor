@@ -16,7 +16,7 @@ import { canvasCalendarSegments,toLocalCanvasSlot,type CanvasCalendarEvent,type 
   type CanvasCalendarSyncResult } from "../shared/canvas-calendar-model";
 import type { CalendarDisplayEvent } from "../shared/canvas-calendar-model";
 import {
-  parseCreateFixedEvent,parseEditFixedEvent,parseEditFixedSeries,
+  parseCreateFixedEvent,parseEditFixedEvent,parseEditFixedSeries,parseFixedDetails,
   validateFixedSlot,validateFixedTitle,weeklyOccurrences,timesOverlap,
   CALENDAR_DB_SCHEMA_VERSION,MAX_FIXED_TERM_WEEKS,MAX_FIXED_DELETE_BATCHES,
   type BusySlot,type DeletedFixedEventBatch,type FixedEvent,type FixedEventDraft,type ICSImportResult,
@@ -31,7 +31,7 @@ function fromRow(row:EventRow):FixedEvent{
   return {id:row.id,sourceUid:row.source_uid,seriesId:row.series_id??null,title:row.title,day:row.day,
     startMinute:row.start_minute,durationMinutes:row.duration_minutes,
     source:row.source,createdAt:row.created_at,
-    ...(row.source==="manual"&&(row.local_location||row.local_notes)
+    ...((row.local_location||row.local_notes)
       ?{details:{location:row.local_location??"",notes:row.local_notes??""}}:{})};
 }
 const MAX_EVENTS=2000;
@@ -1138,6 +1138,7 @@ export class FixedCalendarStore {
     for(const event of events){
       validateFixedSlot(event.day,event.startMinute,event.durationMinutes);
       validateFixedTitle(event.title);
+      if(event.details!==undefined)parseFixedDetails(event.details);
       if(!event.sourceUid || event.sourceUid.length>180)throw Error("Invalid ICS UID");
       if(event.seriesKey!==undefined && event.seriesKey!==null &&
         (typeof event.seriesKey!=="string"||event.seriesKey.length>180||
@@ -1148,11 +1149,13 @@ export class FixedCalendarStore {
     this.db.exec("BEGIN IMMEDIATE");
     try{
       const insert=this.db.prepare(
-        "INSERT INTO fixed_events(id,source_uid,series_id,title,day,start_minute,duration_minutes,source,created_at)"+
-        " VALUES(?,?,?,?,?,?,?,'ics',?)");
-      for(const event of incoming)
+        "INSERT INTO fixed_events(id,source_uid,series_id,title,day,start_minute,duration_minutes,source,created_at,local_location,local_notes)"+
+        " VALUES(?,?,?,?,?,?,?,'ics',?,?,?)");
+      for(const event of incoming){
+        const details=event.details?parseFixedDetails(event.details):null;
         insert.run(randomUUID(),event.sourceUid,event.seriesKey?"ics:"+event.seriesKey:null,
-          event.title,event.day,event.startMinute,event.durationMinutes,now.toISOString());
+          event.title,event.day,event.startMinute,event.durationMinutes,now.toISOString(),details?.location||null,details?.notes||null);
+      }
       this.db.exec("COMMIT");
     }catch(e){this.db.exec("ROLLBACK");throw e;}
     return {added:incoming.length,alreadyPresent:events.length-incoming.length};

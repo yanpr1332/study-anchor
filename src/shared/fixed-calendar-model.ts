@@ -22,7 +22,7 @@ export interface FixedEvent {
   /** Only on local display copies; never included in personal sync or ICS. */
   reminderMinutes?:number[];
 }
-export type FixedEventDraft=Pick<FixedEvent,"title"|"day"|"startMinute"|"durationMinutes"> & {sourceUid:string|null;seriesKey?:string|null};
+export type FixedEventDraft=Pick<FixedEvent,"title"|"day"|"startMinute"|"durationMinutes"> & {sourceUid:string|null;seriesKey?:string|null;details?:FixedEventDetails};
 export const MAX_FIXED_TERM_WEEKS=27;
 export const FIXED_RECURRENCE_PATTERNS=["weekly","odd","even"] as const;
 export type FixedRecurrencePattern=(typeof FIXED_RECURRENCE_PATTERNS)[number];
@@ -81,7 +81,7 @@ export function fixedRecurrenceDates(day:string,weeks:number,firstWeek=1,
   if(slots.some(slot=>!validCivilDay(slot.day)))throw Error("Invalid fixed event date range");
   return slots.filter(slot=>pattern==="weekly"||slot.week%2===(pattern==="odd"?1:0));
 }
-function parseFixedDetails(raw:unknown):FixedEventDetails{
+export function parseFixedDetails(raw:unknown):FixedEventDetails{
   if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid calendar details");
   const input=raw as Record<string,unknown>;
   if(Object.keys(input).sort().join(",")!=="location,notes"||

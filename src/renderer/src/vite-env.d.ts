@@ -249,7 +249,7 @@ declare global {
         previewICS:()=>Promise<ICSPreview|null>;
         confirmICS:(id:string)=>Promise<ICSImportResult>;
         cancelICS:(id:string)=>Promise<{canceled:true}>;
-        exportICS:()=>Promise<ICSExportResult>;
+        exportICS:(includeDetails?:boolean)=>Promise<ICSExportResult>;
       };
       planning: {
         generate: (settings: PlanningSettings) => Promise<PlanProposal>;

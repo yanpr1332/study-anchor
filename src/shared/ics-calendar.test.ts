@@ -36,6 +36,26 @@ describe("strict opt-in local ICS support",()=>{
       {title:"Field trip",day:first.day,startMinute:0,durationMinutes:1440},
     ]);
   });
+  it("keeps location and plain-text notes in each split or recurring slot, and exports them only by choice",()=>{
+    const ics=wrap(evt("lab",":20261111T233000",":20261112T003000",
+      'LOCATION:教室\\, 东楼\\; A\r\nDESCRIPTION;ALTREP="https://example.invalid/details":第一行\\n 第二行\r\n'+
+      "X-ALT-DESC;FMTTYPE=text/html:<p>Ignored</p>\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\n"));
+    const details={location:"教室, 东楼; A",notes:"第一行\n 第二行"};
+    const slots=parseICS(ics);
+    expect(slots.map(row=>row.details)).toEqual([details,details,details,details]);
+    const notes="多行\\；".repeat(40)+"\n末尾";
+    const event:FixedEvent={...slots[0],id:"test",source:"ics",seriesId:null,createdAt:"2026-11-01T00:00:00Z",
+      details:{...details,notes},reminderMinutes:[15]};
+    expect(exportICS([event])).not.toMatch(/LOCATION|DESCRIPTION|VALARM/);
+    const exported=exportICS([event],true);
+    expect(exported).toContain("LOCATION:");
+    expect(exported).not.toMatch(/VALARM|ALTREP|X-ALT-DESC/);
+    expect(parseICS(exported)[0].details).toEqual(event.details);
+    expect(()=>parseICS(wrap(evt("x",":20261111T090000",":20261111T100000",
+      "LOCATION:A\r\nLOCATION;LANGUAGE=zh:B\r\n")))).toThrow("Duplicate ICS property LOCATION");
+    expect(()=>parseICS(wrap(evt("x",":20261111T090000",":20261111T100000",
+      "DESCRIPTION:"+"x".repeat(2001)+"\r\n")))).toThrow("notes");
+  });
   it("rejects unsupported recurrence and time zones, oversized spans and duplicate UIDs without partial import",()=>{
     expect(()=>parseICS(wrap(evt("1",";TZID=Mars/Olympus:20261111T090000",
       ";TZID=Mars/Olympus:20261111T100000")))).toThrow("IANA");

@@ -63,6 +63,20 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
     expect(db.list().map(x=>x.day)).toEqual(["2026-11-04","2026-11-18"]);
   });
 
+  it("stores imported ICS details locally and does not overwrite them on later duplicate import",()=>{
+    const db=calendar(),ics=[
+      "BEGIN:VCALENDAR","VERSION:2.0","BEGIN:VEVENT","UID:details","SUMMARY:Study session",
+      "DTSTART:20261111T090000","DTEND:20261111T100000","LOCATION:Room A",
+      "DESCRIPTION:Private\\nNote","END:VEVENT","END:VCALENDAR",
+    ].join("\r\n");
+    expect(db.import(parseICS(ics),now)).toEqual({added:1,alreadyPresent:0});
+    expect(db.import(parseICS(ics.replace("Room A","Room B")),now)).toEqual({added:0,alreadyPresent:1});
+    expect(db.list()[0]).toMatchObject({source:"ics",details:{location:"Room A",notes:"Private\nNote"}});
+    expect(parseICS(exportICS(db.list(),true))[0].details).toEqual(db.list()[0].details);
+    expect(parseICS(exportICS(db.list()))[0]).not.toHaveProperty("details");
+    expect(db.listManualCalendarSyncOutbox(OWNER_A)).toEqual([]);
+  });
+
   it("prevents partial import if the second day of an overnight event overlaps a confirmed plan",()=>{
     const input=[
       "BEGIN:VCALENDAR","VERSION:2.0","BEGIN:VEVENT","UID:overnight-class","SUMMARY:Late lab",

@@ -1,6 +1,6 @@
 import {dayOffset,validCivilDay} from "./planning-model";
 import {resolveIanaTime} from "./ics-timezone";
-import {validateFixedTitle,validateFixedSlot,type FixedEvent,type FixedEventDraft} from "./fixed-calendar-model";
+import {parseFixedDetails,validateFixedTitle,validateFixedSlot,type FixedEvent,type FixedEventDraft} from "./fixed-calendar-model";
 
 const MAX_ICS_BYTES=512*1024;
 const MAX_ICS_EVENTS=250;
@@ -11,6 +11,14 @@ function decodeText(value:string):string{
 }
 function encodeText(value:string):string{
   return value.replace(/\\/g,"\\\\").replace(/\n/g,"\\n").replace(/,/g,"\\,").replace(/;/g,"\\;");
+}
+function propertySeparator(line:string):number{
+  let quoted=false;
+  for(let i=0;i<line.length;i++){
+    if(line[i]==='"')quoted=!quoted;
+    if(line[i]===":"&&!quoted)return i;
+  }
+  return -1;
 }
 function localStamp(date:Date):{day:string;minute:number}{
   // Civil-day-only storage cannot distinguish the two occurrences of a fall-back clock hour.
@@ -59,6 +67,12 @@ function getField(fields:Map<string,string>,base:string):[string,string]{
   const matches=[...fields].filter(([k])=>k===base||k.startsWith(base+";"));
   if(matches.length!==1)throw Error("ICS event needs exactly one "+base);
   return matches[0];
+}
+function optionalText(fields:Map<string,string>,base:string):string{
+  const matches=[...fields].filter(([key])=>key===base||key.startsWith(base+";"));
+  if(matches.length>1)throw Error("Duplicate ICS property "+base);
+  // Never resolve ALTREP or vendor HTML; preserve only literal TEXT.
+  return matches.length?decodeText(matches[0][1]):"";
 }
 function makeSlots(uid:string,title:string,sk:string,sv:string,ek:string,ev:string):FixedEventDraft[]{
   const a=parseStamp(sv,sk),b=parseStamp(ev,ek);
@@ -171,11 +185,13 @@ function parseEvent(fields:Map<string,string>,exclusions:ReadonlyArray<[string,s
   const uid=getField(fields,"UID")[1];
   if(!uid||uid.length>180||/[^\x21-\x7e]/.test(uid))throw Error("Invalid ICS UID");
   const title=validateFixedTitle(decodeText(getField(fields,"SUMMARY")[1]));
+  const details=parseFixedDetails({location:optionalText(fields,"LOCATION"),notes:optionalText(fields,"DESCRIPTION")});
+  const addDetails=(slot:FixedEventDraft)=>details.location||details.notes?{...slot,details}:slot;
   const [sk,sv]=getField(fields,"DTSTART"),[ek,ev]=getField(fields,"DTEND");
   const recurrence=fields.get("RRULE");
   if(!recurrence){
     if(exclusions.length||additions.length)throw Error("ICS EXDATE/RDATE requires a finite weekly RRULE");
-    return makeSlots(uid,title,sk,sv,ek,ev);
+    return makeSlots(uid,title,sk,sv,ek,ev).map(addDetails);
   }
   const excluded=recurrenceDates("EXDATE",exclusions,sk,sv);
   const dates=recurrenceDates("RDATE",additions,sk,sv);
@@ -239,7 +255,7 @@ function parseEvent(fields:Map<string,string>,exclusions:ReadonlyArray<[string,s
       ek,shiftRawDate(ev,futureEnd)).map(row=>({...row,seriesKey:uid})));
     if(slots.length>MAX_ICS_EVENTS)throw Error("Too many ICS events (maximum 250 day slots)");
   }
-  return slots;
+  return slots.map(addDetails);
 }
 
 /** All-or-nothing preview. Only finite weekly COUNT/UNTIL recurrence and IANA zones are supported. */
@@ -290,7 +306,7 @@ export function parseICS(text:string):FixedEventDraft[]{
     }
     if(line.startsWith("BEGIN:")||line.startsWith("END:"))
       throw Error("ICS component is not supported (VEVENT only)");
-    const sep=line.indexOf(":");
+    const sep=propertySeparator(line);
     if(sep<1)throw Error("Malformed ICS property");
     if(fields){
       const key=line.slice(0,sep).replace(/^[^;]+/,name=>name.toUpperCase()),value=line.slice(sep+1);
@@ -316,7 +332,7 @@ function formatMinute(minute:number):string{
     String(minute%60).padStart(2,"0")+"00";
 }
 /** Deterministic local floating-time ICS; no remote account data or HTML. */
-export function exportICS(events:ReadonlyArray<FixedEvent>):string{
+export function exportICS(events:ReadonlyArray<FixedEvent>,includeDetails=false):string{
   if(events.length>5000)throw Error("Too many calendar events to export");
   const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Agent-to-Entrepreneurship//Local Calendar//EN","CALSCALE:GREGORIAN"];
   const stamp=new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}/,"");
@@ -324,6 +340,11 @@ export function exportICS(events:ReadonlyArray<FixedEvent>):string{
     const slot=validateFixedSlot(event.day,event.startMinute,event.durationMinutes);
     lines.push("BEGIN:VEVENT","UID:"+event.id+"@ate.local","DTSTAMP:"+stamp,
       "SUMMARY:"+encodeText(validateFixedTitle(event.title)));
+    if(includeDetails&&event.details){
+      const details=parseFixedDetails(event.details);
+      if(details.location)lines.push("LOCATION:"+encodeText(details.location));
+      if(details.notes)lines.push("DESCRIPTION:"+encodeText(details.notes));
+    }
     if(slot.startMinute===0&&slot.durationMinutes===1440){
       lines.push("DTSTART;VALUE=DATE:"+formatDate(slot.day),
         "DTEND;VALUE=DATE:"+formatDate(dayOffset(slot.day,1)));
