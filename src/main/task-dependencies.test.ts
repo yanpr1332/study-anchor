@@ -53,7 +53,7 @@ it("blocks new plans and stale application until prerequisites complete, but doe
     expect(()=>p.createManualBlock({taskId:a.id,day:prefs.startDate,startMinute:1080,durationMinutes:45},db.listTasks(),now))
       .toThrow("unmet dependencies");
     expect(()=>p.proposeFromAI(prefs,db.listTasks(),[{taskId:a.id,day:prefs.startDate,startMinute:1080}],now))
-      .toThrow("unknown or duplicate task");
+      .toThrow("unknown or unavailable task");
     db.updateTask({id:b.id,completed:true});
     expect(db.listTaskDependencies(a.id)[0].state).toBe("ready");
     expect(db.listTasks().filter(isActionableTask).map(x=>x.id)).toEqual([a.id]);

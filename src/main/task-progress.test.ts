@@ -81,7 +81,7 @@ it("keeps deferred and cancelled out of new planning, rejects an ineligible old 
     expect(()=>p.createManualBlock({taskId:b.id,day:prefs.startDate,startMinute:1170,durationMinutes:45},db.listTasks(),now))
       .toThrow("incomplete task");
     expect(()=>p.proposeFromAI(prefs,db.listTasks(),[{taskId:b.id,day:prefs.startDate,startMinute:1170}],now))
-      .toThrow("unknown or duplicate task");
+      .toThrow("unknown or unavailable task");
     move(db,b.id,"todo","deferred");
     expect(p.propose(prefs,db.listTasks(),now).blocks[0]?.taskId).toBe(b.id);
   }finally{p.close();db.close();}

@@ -64,6 +64,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
   const [editProjectPurpose,setEditProjectPurpose]=useState("");
   const [grantDuration,setGrantDuration]=useState<"1d"|"7d"|"30d"|"never">("7d");
   const [chosen,setChosen]=useState<string[]>([]);
+  const [planMinutes,setPlanMinutes]=useState(45);
   const [planStart,setPlanStart]=useState(()=>new Date().toLocaleDateString("en-CA"));
   const [previewMode,setPreviewMode]=useState<"chat"|"plan"|"knowledge"|"context">("chat");
   const [planDraft,setPlanDraft]=useState<AIPlanSuggestion[]|null>(null);
@@ -447,7 +448,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
       const next=await window.desktop.ai.planPrepare({
         projectId:activeProjectId,taskIds:chosen,
         settings:{startDate:planStart,days:7,dailyStart:"18:00",
-          dailyEnd:"21:00",minutesPerTask:45},
+          dailyEnd:"21:00",minutesPerTask:planMinutes},
       });
       setPlanNames(Object.fromEntries(eligible.map(t=>[t.id,t.title])));
       setPreview(next);setPreviewMode("plan");
@@ -939,10 +940,16 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
     <section className="panel ai-draft-panel">
       <div className="eyebrow">OPT-IN STRUCTURED PLANNING DRAFT</div>
       <h2>AI 学习时间草稿（不自动应用）</h2>
-      <p className="privacy-note">只选择你愿意外传的任务。预览会完整展示实际发送内容；AI 结果只做格式与范围验证，不作为已确认时间块，也不自动查询课表。请不要勾选包含敏感信息的标题。</p>
+      <p className="privacy-note">只选择你愿意外传的任务。预览会完整展示实际发送内容；AI 结果会在本机核验时长、截止日期和日程冲突，不会自动写入日历。课表不会发送给模型。请不要勾选包含敏感信息的标题。</p>
       <label>建议开始日期（连续七天）
         <input type="date" value={planStart} min={new Date().toLocaleDateString("en-CA")}
           disabled={busy||sending||!!preview} onChange={event=>setPlanStart(event.target.value)}/>
+      </label>
+      <label>本次每项任务计划的总时长（可拆分）
+        <select value={planMinutes} disabled={busy||sending||!!preview}
+          onChange={event=>setPlanMinutes(Number(event.target.value))}>
+          {[15,30,45,60,75,90,105,120].map(n=><option key={n} value={n}>{n} 分钟</option>)}
+        </select>
       </label>
       <p className="privacy-note">当前项目：{activeProject?.name??"未选择"} · 已选 {chosen.length}/8 项。
         只有分别授予本地读取和模型服务端点发送权限的任务才可加入本次请求。</p>
@@ -956,7 +963,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
             <strong>{planNames[block.taskId]}</strong> · {block.day} {block.start} · {block.minutes} 分钟
             <p>{block.reason}</p>
           </li>)}</ul>}
-        <p className="privacy-note">当前仅供阅读，不会静默创建任务、修改截止日期或写入计划；使用现有离线学习规划界面执行已验证的选择性应用流程。</p>
+        <p className="privacy-note">当前仅供阅读，不会静默创建任务、修改截止日期或写入计划；前往「学习规划」审核；同一任务的分段需一起确认。</p>
       </div>}
     </section>
   </section>;

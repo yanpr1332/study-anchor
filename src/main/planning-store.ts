@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import type { LocalTask } from "../shared/local-model";
 import { isActionableTask,parseTaskId } from "../shared/local-model";
-import type { AIPlanSlot } from "../shared/ai-plan-model";
+import { isAIPlanDuration, MAX_AI_PLAN_SLOTS, type AIPlanSlot } from "../shared/ai-plan-model";
 import {timesOverlap,type BusySlot} from "../shared/fixed-calendar-model";
 import {
   dayOffset, eligiblePlanningTasks, parsePlanApply, parsePlanningSettings, parseMinute,
@@ -213,43 +213,49 @@ export class PlanningStore {
     rawSettings:unknown, selectedTasks:LocalTask[], slots:AIPlanSlot[],now=new Date(),
   ):PlanProposal{
     const settings=parsePlanningSettings(rawSettings);
-    if(!Array.isArray(slots) || slots.length<1 || slots.length>8)
+    if(!Array.isArray(slots) || slots.length>MAX_AI_PLAN_SLOTS)
       throw Error("AI returned an invalid number of schedule blocks");
     const today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,"0"),
       String(now.getDate()).padStart(2,"0")].join("-");
     if(settings.startDate<today)throw Error("Planning window is already in the past");
     const taskMap=new Map(selectedTasks.filter(isActionableTask).map(t=>[t.id,t]));
-    const known=new Set<string>();
+    const totals=new Map<string,number>();
     const already=this.listCommitted();
     const fixed=this.fixedBusy();
     const planned:PlanBlock[]=[];
     const lastDay=dayOffset(settings.startDate,settings.days-1);
     const start=parseMinute(settings.dailyStart),end=parseMinute(settings.dailyEnd);
     for(const item of slots){
-      if(!item || typeof item.taskId!=="string" || !taskMap.has(item.taskId) ||
-         known.has(item.taskId))throw Error("AI referenced an unknown or duplicate task");
+      if(!item || typeof item.taskId!=="string" || !taskMap.has(item.taskId))
+        throw Error("AI referenced an unknown or unavailable task");
+      const durationMinutes=item.durationMinutes===undefined?settings.minutesPerTask:item.durationMinutes;
+      if(!isAIPlanDuration(durationMinutes))throw Error("AI returned an invalid segment duration");
+      const total=(totals.get(item.taskId)??0)+durationMinutes;
+      if(total>settings.minutesPerTask)throw Error("AI returned duplicate or excessive time for a task");
       if(!validCivilDay(item.day) || item.day<settings.startDate || item.day>lastDay ||
          !Number.isSafeInteger(item.startMinute) || item.startMinute%15!==0 ||
-         item.startMinute<start || item.startMinute+settings.minutesPerTask>end)
+         item.startMinute<start || item.startMinute+durationMinutes>end)
         throw Error("AI suggested a time outside the selected planning window");
       const task=taskMap.get(item.taskId)!;
       if(task.dueDate && item.day>task.dueDate)throw Error("AI suggested a slot after a task deadline");
       if(already.some(block=>block.taskId===task.id))
         throw Error("AI tried to schedule a task that was already planned");
-      const proposed={day:item.day,startMinute:item.startMinute,durationMinutes:settings.minutesPerTask};
+      const proposed={day:item.day,startMinute:item.startMinute,durationMinutes};
       if([...already,...planned].some(block=>overlaps(proposed,block)) ||
          fixed.some(block=>timesOverlap(proposed,block)))
         throw Error("AI suggested overlapping schedule blocks or fixed classes");
-      known.add(task.id);
+      totals.set(task.id,total);
       planned.push({
         id:randomUUID(),taskId:task.id,taskTitle:task.title,
         taskUpdatedAt:task.updatedAt,taskDueDate:task.dueDate,
-        day:item.day,startMinute:item.startMinute,durationMinutes:settings.minutesPerTask,
-        rationale:"AI 建议：仅根据你明确选择的任务与规划时间窗生成；请核对真实课程和其他日程",
+        ...proposed,
+        rationale:`AI 建议：该任务本次共 ${settings.minutesPerTask} 分钟；仅使用你明确选择的任务及规划时间窗，请核对日程`,
         state:"proposed",batchId:null,
       });
     }
-    const skipped=selectedTasks.filter(t=>!known.has(t.id))
+    if([...totals.values()].some(total=>total!==settings.minutesPerTask))
+      throw Error("AI returned an incomplete duration for a task");
+    const skipped=selectedTasks.filter(t=>!totals.has(t.id))
       .map(t=>({taskId:t.id,reason:"AI 未为此任务提供符合规则的安排"}));
     const proposal:PlanProposal={
       id:randomUUID(),createdAt:now.toISOString(),settings,blocks:planned,skipped,
