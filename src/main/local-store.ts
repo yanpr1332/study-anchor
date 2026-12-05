@@ -13,6 +13,7 @@ import {buildFocusInsights,requireFocusTimeZone,type FocusInsightRow}
   from "./focus-insights";
 import {parseRewardCreate,parseRewardEdit,parseRewardRedeem,virtualFocusLevel}
   from "./focus-rewards";
+import type {ReviewTaskResult} from "../shared/review-task-model";
 import {validCivilDay} from "../shared/planning-model";
 import type { CanvasAssignment, CanvasImportResult, CanvasSyncResult } from "../shared/canvas-model";
 import type { MailCandidateAction, MailCandidateChoiceResult, MailCandidateDecision } from "../shared/mail-candidates";
@@ -433,6 +434,14 @@ export class LocalStore {
         if(!columns.some(column=>column.name==="remote_due_at"))
           this.db.exec("ALTER TABLE canvas_assignment_links ADD COLUMN remote_due_at TEXT");
         // Historic rows contain only the local date. Never guess the official time.
+      }
+      if(version<=19){
+        this.db.exec(`CREATE TABLE IF NOT EXISTS review_task_receipts(
+          card_id TEXT NOT NULL,
+          review_count INTEGER NOT NULL CHECK(review_count>=0),
+          task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+          PRIMARY KEY(card_id,review_count)
+        )`);
       }
       this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
       this.db.exec("COMMIT");
@@ -1238,6 +1247,27 @@ export class LocalStore {
       VALUES (?, ?, ?, ?, ?, 0, ?, ?)
     `).run(id, draft.title, draft.description, draft.dueDate, draft.priority, now, now);
     return this.findTask(id)!;
+  }
+
+  /** One accepted task per review cycle; task and dedup receipt commit together. */
+  createReviewTask(cardId:string,reviewCount:number,title:string,dueDate:string,now:Date):ReviewTaskResult {
+    const draft=parseCreateTask({title,dueDate});
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const existing=this.db.prepare("SELECT task_id FROM review_task_receipts WHERE card_id=? AND review_count=?")
+        .get(cardId,reviewCount) as {task_id:string}|undefined;
+      if(existing){
+        this.db.exec("COMMIT");
+        return {taskId:existing.task_id,created:false};
+      }
+      const taskId=randomUUID(),stamp=now.toISOString();
+      this.db.prepare(`INSERT INTO tasks(id,title,description,due_date,priority,completed,created_at,updated_at)
+        VALUES(?,?,?,?,?,0,?,?)`).run(taskId,draft.title,draft.description,draft.dueDate,draft.priority,stamp,stamp);
+      this.db.prepare("INSERT INTO review_task_receipts(card_id,review_count,task_id) VALUES(?,?,?)")
+        .run(cardId,reviewCount,taskId);
+      this.db.exec("COMMIT");
+      return {taskId,created:true};
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
 
   updateTask(input: unknown): LocalTask {

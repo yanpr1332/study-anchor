@@ -860,6 +860,14 @@ export class KnowledgeStore {
     return row?fromCard(row):null;
   }
 
+  requireDueReviewCard(cardId:string,expectedUpdatedAt:string,now=new Date()):KnowledgeReviewCard {
+    const card=this.card(requireKnowledgeId(cardId));
+    if(!card||card.updatedAt!==expectedUpdatedAt||card.nextDue>utcDay(now))
+      throw Error("复习卡已改变、不再到期或已删除，请刷新后重试。");
+    if(card.needsReview)throw Error("请先核对更新后的原文证据。");
+    return card;
+  }
+
   createCard(input:unknown,now=new Date()):KnowledgeReviewCard{
     const data=parseReviewCardInput(input);
     const doc=this.getDocument(data.documentId);

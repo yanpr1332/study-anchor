@@ -44,6 +44,7 @@ export const IPC_CHANNELS = {
   knowledgeRemoveCard: "knowledge:remove-card",
   knowledgeReviewCard: "knowledge:review-card",
   knowledgeReviewProgress: "knowledge:review-progress",
+  knowledgeReviewTask: "knowledge:review-task",
   backupCreate: "backup:create",
   backupInspect: "backup:inspect",
   backupRestore: "backup:restore",

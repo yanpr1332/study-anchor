@@ -44,6 +44,7 @@ import { CampusMailService } from "./connectors/mail-service";
 import { classifyMailSubject, parseMailCandidateChoice } from "../shared/mail-candidates";
 import type { MailCandidate } from "../shared/mail-candidates";
 import { KnowledgeStore } from "./knowledge-store";
+import {confirmReviewTask} from "./review-task";
 import {KnowledgeOfflineModels} from "./knowledge-offline-models";
 import {inspectNeuralRuntime} from "./knowledge-neural-runtime";
 import {FocusGuardController} from "./focus-guard";
@@ -1035,6 +1036,10 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.knowledgeReviewCard, (event,id:unknown,rating:unknown) => {
     requireTrustedSender(event);
     return knowledge().reviewCard(id,rating);
+  });
+  handle(IPC_CHANNELS.knowledgeReviewTask,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return confirmReviewTask(input,knowledge(),localStore());
   });
   handle(IPC_CHANNELS.knowledgeReviewProgress, event => {
     requireTrustedSender(event);

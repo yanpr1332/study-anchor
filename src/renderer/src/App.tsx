@@ -963,7 +963,7 @@ export default function App() {
           </div>
 
           {page === "knowledge" && <KnowledgeBase searchHit={searchHit?.kind==="knowledge"?searchHit:undefined}
-            refreshSignal={knowledgeRefreshSignal}/>}
+            refreshSignal={knowledgeRefreshSignal} onTasksChanged={refresh}/>}
           {page === "ai" && <StudyPlanner onChanged={refreshPlanning} />}
           {page === "assistant" && <AIWorkspace onTaskCreated={task=>{
             setTasks(items=>[...items.filter(item=>item.id!==task.id),task]);

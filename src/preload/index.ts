@@ -1,3 +1,4 @@
+import type {ReviewTaskConfirm,ReviewTaskResult} from "../shared/review-task-model";
 import type {MailCalendarAcceptance,MailCalendarRequest} from "../shared/mail-calendar-candidate";
 import type {TaskDependency,TaskDependencyMutation} from "../shared/task-dependency-model";
 import type {TaskStatusUpdate} from "../shared/local-model";
@@ -428,6 +429,8 @@ const desktopApi = Object.freeze({
     removeCard: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeRemoveCard,id) as Promise<boolean>,
     reviewCard: (id: string, rating: ReviewRating) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewCard,id,rating) as Promise<KnowledgeReviewCard>,
+    confirmReviewTask:(input:ReviewTaskConfirm)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewTask,input) as Promise<ReviewTaskResult>,
     progress: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewProgress) as Promise<ReviewProgress>,
   }),
   backup: Object.freeze({
