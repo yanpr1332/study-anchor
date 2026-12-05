@@ -42,6 +42,7 @@ import type {
   KnowledgeNeuralRuntimeStatus,
   KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchMode, KnowledgeSearchReport,
   KnowledgeBatchImportResult, KnowledgeSourceAuditEntry,
+  KnowledgeSourceRelinkRequest, KnowledgeSourceRelinkResult,
   KnowledgeSourceRefreshRequest, KnowledgeSourceRefreshResult,
   KnowledgeReviewCard, ReviewCardInput, ReviewCardEditInput, ReviewCardRebindInput,
   ReviewCardEvidenceHistory, ReviewRating, ReviewProgress, BackupResult, KnowledgePassage, KnowledgeEmbeddingStatus, KnowledgeEvaluationReport, KnowledgeEvidenceExportResult, KnowledgeEvidenceCatalogPage, KnowledgeLocalLabels, KnowledgeLabelsSaveResult,
@@ -277,6 +278,7 @@ declare global {
         passage: (id: string, ordinal: number) => Promise<KnowledgePassage>;
         importFile: () => Promise<{document:KnowledgeDocument;changed:boolean}|null>;
         importBatch: () => Promise<KnowledgeBatchImportResult|null>;
+        relinkSource:(input:KnowledgeSourceRelinkRequest)=>Promise<KnowledgeSourceRelinkResult>;
         auditSources: (ids:string[]) => Promise<KnowledgeSourceAuditEntry[]>;
         refreshSources: (consent:boolean,items:KnowledgeSourceRefreshRequest[]) => Promise<KnowledgeSourceRefreshResult>;
         delete: (id: string) => Promise<boolean>;

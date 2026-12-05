@@ -46,6 +46,7 @@ import type {
   KnowledgeNeuralRuntimeStatus,
   KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchMode, KnowledgeSearchReport,
   KnowledgeBatchImportResult, KnowledgeSourceAuditEntry,
+  KnowledgeSourceRelinkRequest, KnowledgeSourceRelinkResult,
   KnowledgeSourceRefreshRequest, KnowledgeSourceRefreshResult,
   KnowledgeReviewCard, ReviewCardInput, ReviewCardEditInput, ReviewCardRebindInput,
   ReviewCardEvidenceHistory, ReviewRating, ReviewProgress, BackupResult, KnowledgePassage, KnowledgeEmbeddingStatus, KnowledgeEvaluationReport, KnowledgeEvidenceExportResult, KnowledgeEvidenceCatalogPage, KnowledgeLocalLabels, KnowledgeLabelsSaveResult,
@@ -400,6 +401,8 @@ const desktopApi = Object.freeze({
     importFile: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeImport) as Promise<{document:KnowledgeDocument;changed:boolean}|null>,
     importBatch: () =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeBatchImport) as Promise<KnowledgeBatchImportResult|null>,
+    relinkSource:(input:KnowledgeSourceRelinkRequest)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeRelinkSource,input) as Promise<KnowledgeSourceRelinkResult>,
     auditSources: (ids:string[]) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeAuditSources,ids) as Promise<KnowledgeSourceAuditEntry[]>,
     refreshSources: (consent:boolean,items:KnowledgeSourceRefreshRequest[]) =>

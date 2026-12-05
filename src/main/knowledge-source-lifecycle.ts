@@ -6,7 +6,7 @@ import type {SelectedKnowledgePdf} from "./pdf-extract";
 import type {KnowledgeStore} from "./knowledge-store";
 import {requireKnowledgeId,type KnowledgeBatchImportResult,
   type KnowledgeSourceAuditEntry,type KnowledgeSourceRefreshRequest,
-  type KnowledgeSourceRefreshResult} from "../shared/knowledge-model";
+  type KnowledgeSourceRelinkResult,type KnowledgeSourceRefreshResult} from "../shared/knowledge-model";
 
 export const MAX_KNOWLEDGE_BATCH_FILES=20;
 type Source=SelectedKnowledgeText|SelectedKnowledgePdf;
@@ -79,6 +79,35 @@ export async function importPickedKnowledgeFiles(
   return {selected:paths.length,items};
 }
 
+/** The user chooses the replacement in a native dialog, never by IPC path.
+ * This restores provenance only; matching content retains its original index,
+ * citations, links, profile data, and revision. */
+export async function relinkPickedKnowledgeSource(
+  store:KnowledgeStore,input:unknown,pick:()=>Promise<string|null>,
+  reader:KnowledgeFileReader=readSelectedKnowledgeFile,
+):Promise<KnowledgeSourceRelinkResult>{
+  if(!input||typeof input!=="object"||Array.isArray(input))throw Error("无效的资料定位请求。");
+  const raw=input as Record<string,unknown>;
+  if(Object.keys(raw).sort().join(",")!=="documentId,expectedRevision"||
+    typeof raw.expectedRevision!=="number"||!Number.isSafeInteger(raw.expectedRevision)||raw.expectedRevision<1)
+    throw Error("无效的资料定位请求。");
+  const doc=store.getDocument(requireKnowledgeId(raw.documentId));
+  if(isOwnedNoteSource(doc.sourcePath))throw Error("本机笔记没有外部源文件。");
+  if(doc.revision!==raw.expectedRevision)throw Error("资料已有新版本，请重新检查。");
+  const path=await pick();
+  if(!path)return "cancelled";
+  const [selected]=requireNativeSelection([path]);
+  let replacement:Source;
+  try{replacement=await reader(selected);}
+  catch(error){throw Error(safeReason(error));}
+  if(replacement.format!==doc.format||sourceDigest(replacement)!==doc.contentHash)
+    throw Error("所选文件的格式或内容与当前快照不一致，原有资料未更改。");
+  const current=store.getDocument(doc.id);
+  if(current.sourcePath!==doc.sourcePath||current.revision!==doc.revision||current.contentHash!==doc.contentHash)
+    throw Error("资料在定位期间已变化，请重新检查后再试。");
+  return store.relinkVerifiedSource(doc,replacement.sourcePath);
+}
+
 /** Only explicitly selected previously imported document IDs can be scanned.
  * This is a read-only operation: it does NOT change SQLite, cards, or vectors. */
 export async function auditKnowledgeSources(
@@ -99,7 +128,7 @@ export async function auditKnowledgeSources(
       const source=await reader(doc.sourcePath);
       validateExistingSource(source,doc);
       const latest=store.getDocument(id);
-      if(latest.revision!==doc.revision||latest.contentHash!==doc.contentHash){
+      if(latest.sourcePath!==doc.sourcePath||latest.revision!==doc.revision||latest.contentHash!==doc.contentHash){
         entry.status="stale";
       }else{
         const hash=sourceDigest(source);
@@ -160,7 +189,7 @@ export async function refreshAuditedKnowledgeSources(
       if(sourceDigest(source)!==request.observedHash)
         throw Error("Source changed after audit");
       const current=store.getDocument(request.documentId);
-      if(current.revision!==request.expectedRevision||
+      if(current.sourcePath!==doc.sourcePath||current.revision!==request.expectedRevision||
         current.contentHash!==doc.contentHash)
         throw Error("Document changed during refresh");
       const result=importSource(store,source);

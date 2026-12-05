@@ -54,7 +54,7 @@ import {FocusGuardController} from "./focus-guard";
 import {getForegroundApplication} from "./focus-foreground";
 import { PlanningStore } from "./planning-store";
 import { readSelectedKnowledgeFile } from "./knowledge-import";
-import {importPickedKnowledgeFiles,auditKnowledgeSources,refreshAuditedKnowledgeSources}
+import {importPickedKnowledgeFiles,auditKnowledgeSources,refreshAuditedKnowledgeSources,relinkPickedKnowledgeSource}
   from "./knowledge-source-lifecycle";
 import { createLocalBackup, backupBeforeMigration } from "./local-backup";
 import {inspectRecoveryFolder,recoverToNewProfile} from "./profile-recovery";
@@ -949,6 +949,20 @@ function registerIpcHandlers(): void {
     });
     if(selection.canceled||!selection.filePaths.length)return null;
     return importPickedKnowledgeFiles(knowledge(),selection.filePaths);
+  });
+  handle(IPC_CHANNELS.knowledgeRelinkSource,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Source relink requires a trusted window");
+    return relinkPickedKnowledgeSource(knowledge(),input,async()=>{
+      const selection=await dialog.showOpenDialog(owner,{
+        title:"选择移动或改名后内容相同的原文件",
+        properties:["openFile"],
+        filters:[{name:"PDF / Markdown / HTML / LaTeX / TXT",
+          extensions:["pdf","md","markdown","html","htm","tex","latex","txt"]}],
+      });
+      return !selection.canceled&&!owner.isDestroyed()?selection.filePaths[0]??null:null;
+    });
   });
   handle(IPC_CHANNELS.knowledgeAuditSources,(event,ids:unknown)=>{
     requireTrustedSender(event);
