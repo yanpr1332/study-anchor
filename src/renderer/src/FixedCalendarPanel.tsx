@@ -426,6 +426,6 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
         <button className="secondary-button" disabled={busy} onClick={()=>void cancelImport()}>取消预览</button>
       </div>
     </div>}
-    <p className="privacy-note">ICS 导出仅包含人工/ICS 固定事项，不包含 Canvas 或任务。ICS 支持单日事件、UTC/本地浮动时间、IANA TZID 时区以及有限周重复（COUNT 1–250、BYDAY、INTERVAL 1–8，最多两年），可用与 DTSTART 时间格式一致的 EXDATE 跳过有限周重复中的指定场次。重新导入不会删除此前已导入的事项。夏令时跳时或歧义时刻、UNTIL、跨夜课程及其他不支持的复杂规则会整文件拒绝，避免错误安排。手动重复课程可按范围批量修改或整组删除，ICS 仍可编辑单次或删除原有系列；旧版本独立课程仍需单条操作。导出使用设备本地浮动时间，不覆盖已有文件。</p>
+    <p className="privacy-note">ICS 导出仅包含人工/ICS 固定事项，不包含 Canvas 或任务。ICS 支持单日事件、UTC/本地浮动时间、IANA TZID 时区以及有限周重复（COUNT 或 UNTIL，支持 BYDAY、INTERVAL 1–8，最多 250 次且不超过两年），可用与 DTSTART 时间格式一致的 EXDATE 跳过有限周重复中的指定场次。重新导入不会删除此前已导入的事项。夏令时跳时或歧义时刻、跨夜课程及其他不支持的复杂规则会整文件拒绝，避免错误安排。手动重复课程可按范围批量修改或整组删除，ICS 仍可编辑单次或删除原有系列；旧版本独立课程仍需单条操作。导出使用设备本地浮动时间，不覆盖已有文件。</p>
   </section>;
 }

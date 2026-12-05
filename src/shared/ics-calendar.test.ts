@@ -102,6 +102,48 @@ describe("strict opt-in local ICS support",()=>{
     expect(()=>parseICS(wrap(excluded+excluded+sameDay))).toThrow("Duplicate ICS UID");
     expect(()=>parseICS(wrap(excluded))).toThrow("No valid ICS events");
   });
+  it("includes exact floating UNTIL and applies EXDATE without extending the series",()=>{
+    const rule="RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261118T090000\r\n";
+    const series=evt("floating",":20261109T090000",":20261109T100000",
+      rule+"EXDATE:20261111T090000\r\n");
+    expect(parseICS(wrap(series)).map(x=>x.sourceUid)).toEqual([
+      "floating#20261109","floating#20261116","floating#20261118",
+    ]);
+    expect(parseICS(wrap(series.replace("20261118T090000","20261118T085959")))
+      .map(x=>x.sourceUid)).toEqual(["floating#20261109","floating#20261116"]);
+  });
+  it("supports DATE UNTIL for all-day and UTC UNTIL for exact UTC recurrence",()=>{
+    const result=parseICS(wrap(evt("day",";VALUE=DATE:20261109",";VALUE=DATE:20261110",
+      "RRULE:FREQ=WEEKLY;INTERVAL=2;UNTIL=20261207\r\n")+
+      evt("utc",":20261109T090000Z",":20261109T100000Z",
+      "RRULE:FREQ=WEEKLY;UNTIL=20261116T090000Z\r\n")));
+    expect(result.map(x=>x.sourceUid)).toEqual([
+      "day#20261109","day#20261123","day#20261207","utc#20261109","utc#20261116",
+    ]);
+  });
+  it("uses UTC cutoff instants for a TZID with DST and a different UTC date",()=>{
+    const series=evt("west",";TZID=America/Los_Angeles:20260302T220000",
+      ";TZID=America/Los_Angeles:20260302T230000",
+      "RRULE:FREQ=WEEKLY;UNTIL=20260310T050000Z\r\n");
+    expect(parseICS(wrap(series)).map(x=>x.sourceUid)).toEqual([
+      "west#20260302","west#20260309",
+    ]);
+    expect(parseICS(wrap(series.replace("20260310T050000Z","20260310T045959Z")))
+      .map(x=>x.sourceUid)).toEqual(["west#20260302"]);
+  });
+  it("rejects mixed bounds, unsupported limits and exclusions beyond UNTIL",()=>{
+    for(const [extra,error] of [
+      ["COUNT=3;UNTIL=20261130T090000","exactly one"],
+      ["UNTIL=20261102T090000","earlier"],
+      ["UNTIL=20301109T090000","two-year"],
+      ["UNTIL=20261116T090000\r\nEXDATE:20261123T090000","does not match"],
+      ["UNTIL=20261130T096000","UNTIL"],
+    ])expect(()=>parseICS(wrap(evt("bad",":20261109T090000",":20261109T100000",
+      "RRULE:FREQ=WEEKLY;"+extra+"\r\n")))).toThrow(error);
+    expect(()=>parseICS(wrap(evt("wide",":20261109T090000",":20261109T100000",
+      "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;UNTIL=20271109T090000\r\n"))))
+      .toThrow("maximum 250");
+  });
   it("anchors INTERVAL recurrence to Monday weeks, even with a midweek DTSTART",()=>{
     const events=parseICS(wrap(evt("midweek",":20261111T090000",":20261111T100000",
       "RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=MO,WE\r\n")));
@@ -139,7 +181,7 @@ describe("strict opt-in local ICS support",()=>{
     expect(()=>parseICS(wrap(evt("bad",":20261109T090000",":20261109T100000",
       "RRULE:FREQ=MONTHLY;COUNT=3\r\n")))).toThrow("Unsupported");
     expect(()=>parseICS(wrap(evt("until",":20261109T090000",":20261109T100000",
-      "RRULE:FREQ=WEEKLY;UNTIL=20270101T000000Z\r\n")))).toThrow("Unsupported");
+      "RRULE:FREQ=WEEKLY;UNTIL=20270101T000000Z\r\n")))).toThrow("UNTIL");
     expect(()=>parseICS(wrap(evt("long",":20261109T090000",":20261109T100000",
       "RRULE:FREQ=WEEKLY;COUNT=250;INTERVAL=8\r\n")))).toThrow("two-year");
     expect(()=>parseICS(wrap(evt("mismatch",":20261109T090000Z",":20261109T100000")))

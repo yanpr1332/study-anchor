@@ -118,6 +118,36 @@ function exclusionDates(lines:ReadonlyArray<[string,string]>,startKey:string,sta
   }
   return dates;
 }
+/** RFC 5545: an inclusive UNTIL uses the DTSTART value type; TZID needs UTC. */
+function recurrenceCutoff(until:string,startKey:string,start:string):{day:string;includes:(stamp:string)=>boolean}{
+  const zone=/;TZID=([^;]+)$/i.exec(startKey)?.[1];
+  const allDay=startKey.toUpperCase()==="DTSTART;VALUE=DATE";
+  if(allDay){
+    if(!/^\d{8}$/.test(until))throw Error("ICS UNTIL must use DATE for an all-day recurrence");
+    return {day:rawDay(until),includes:stamp=>stamp<=until};
+  }
+  const stamp=/^(\d{8})T([01]\d|2[0-3])([0-5]\d)([0-5]\d)(Z?)$/.exec(until);
+  if(!stamp||Boolean(stamp[5])!==Boolean(zone||start.endsWith("Z")))
+    throw Error("ICS UNTIL must use UTC for a zoned recurrence or match a floating DTSTART");
+  const day=rawDay(until);
+  if(!zone)return {day,includes:stamp=>stamp<=until};
+  const [,,hour,minute,second]=stamp;
+  const utc=new Date(day+"T"+hour+":"+minute+":"+second+"Z");
+  // Bound by the source calendar's date, then compare exact instants on
+  // that date so an offset change cannot move the inclusive boundary.
+  const format=new Intl.DateTimeFormat("en-US",{timeZone:zone,calendar:"iso8601",
+    numberingSystem:"latn",year:"numeric",month:"2-digit",day:"2-digit"});
+  const fields=Object.fromEntries(format.formatToParts(utc).map(part=>[part.type,part.value]));
+  const sourceDay=[fields.year.padStart(4,"0"),fields.month,fields.day].join("-");
+  if(!validCivilDay(sourceDay))throw Error("Invalid source date for ICS UNTIL");
+  return {day:sourceDay,includes:next=>{
+    const date=rawDay(next);
+    if(date!==sourceDay)return date<sourceDay;
+    const local=resolveIanaTime(Number(next.slice(0,4)),Number(next.slice(4,6)),Number(next.slice(6,8)),
+      Number(next.slice(9,11)),Number(next.slice(11,13)),0,zone);
+    return local.getTime()<=utc.getTime();
+  }};
+}
 function parseEvent(fields:Map<string,string>,exclusions:ReadonlyArray<[string,string]>):FixedEventDraft[]{
   for(const key of fields.keys()){
     const name=key.split(";")[0];
@@ -144,13 +174,21 @@ function parseEvent(fields:Map<string,string>,exclusions:ReadonlyArray<[string,s
     if(!kv||rule.has(kv[1]))throw Error("Unsupported ICS recurrence rule");
     rule.set(kv[1],kv[2]);
   }
-  if([...rule.keys()].some(key=>!["FREQ","COUNT","INTERVAL","BYDAY"].includes(key))||
+  if([...rule.keys()].some(key=>!["FREQ","COUNT","UNTIL","INTERVAL","BYDAY"].includes(key))||
     rule.get("FREQ")!=="WEEKLY")throw Error("Unsupported ICS recurrence rule");
-  const count=Number(rule.get("COUNT")),interval=Number(rule.get("INTERVAL")??"1");
-  if(!Number.isSafeInteger(count)||count<1||count>250||
+  const countRaw=rule.get("COUNT"),until=rule.get("UNTIL");
+  if((countRaw===undefined)===(until===undefined))
+    throw Error("ICS weekly recurrence requires exactly one COUNT or UNTIL");
+  const count=countRaw===undefined?null:Number(countRaw);
+  const interval=Number(rule.get("INTERVAL")??"1");
+  if((count!==null&&(!Number.isSafeInteger(count)||count<1||count>MAX_ICS_EVENTS))||
     !Number.isSafeInteger(interval)||interval<1||interval>8)
-    throw Error("ICS weekly recurrence requires COUNT (1–250), interval 1–8");
+    throw Error("ICS weekly recurrence requires COUNT (1–250) or UNTIL, interval 1–8");
   const initial=rawDay(sv),endOrigin=rawDay(ev);
+  const cutoff=until===undefined?null:recurrenceCutoff(until,sk,sv);
+  if(cutoff!==null&&!cutoff.includes(sv))throw Error("ICS UNTIL is earlier than DTSTART");
+  if(cutoff!==null&&cutoff.day>dayOffset(initial,730))
+    throw Error("ICS recurring series exceeds a two-year import window");
   const originalWeekday=new Date(initial+"T00:00:00Z").getUTCDay();
   const days=(rule.get("BYDAY")??Object.keys(weekdays).find(x=>weekdays[x]===originalWeekday)!).
     split(",");
@@ -162,23 +200,26 @@ function parseEvent(fields:Map<string,string>,exclusions:ReadonlyArray<[string,s
     Date.parse(initial+"T00:00:00Z"))/86400000);
   const output:FixedEventDraft[]=[];
   let occurrences=0;
-  for(let delta=0;delta<=730&&occurrences<count;delta++){
+  for(let delta=0;delta<=730&&(count===null||occurrences<count);delta++){
     const date=dayOffset(initial,delta),weekday=new Date(date+"T00:00:00Z").getUTCDay();
     if(Math.floor((delta+startWeekOffset)/7)%interval!==0||!eventDays.has(weekday))continue;
-    occurrences++; // RFC 5545 COUNT describes the rule before EXDATE subtraction.
+    const futureStart=shiftRawDate(sv,date);
+    if(cutoff!==null&&!cutoff.includes(futureStart))break;
+    occurrences++; // COUNT and the cap apply before EXDATE subtraction.
+    if(occurrences>MAX_ICS_EVENTS)throw Error("Too many ICS events (maximum 250 per series before exclusions)");
     if(excluded.delete(date))continue;
     const futureEnd=dayOffset(date,rawEndOffset);
     const sourceUid=uid+"#"+date.replace(/-/g,"");
-    const next=makeSlot(sourceUid,title,sk,shiftRawDate(sv,date),
+    const next=makeSlot(sourceUid,title,sk,futureStart,
       ek,shiftRawDate(ev,futureEnd));
     output.push({...next,seriesKey:uid});
   }
-  if(occurrences!==count)throw Error("ICS recurring series exceeds a two-year import window");
+  if(count!==null&&occurrences!==count)throw Error("ICS recurring series exceeds a two-year import window");
   if(excluded.size)throw Error("ICS EXDATE does not match an occurrence in the finite weekly series");
   return output;
 }
 
-/** All-or-nothing preview. Only finite weekly COUNT recurrence and IANA zones are supported. */
+/** All-or-nothing preview. Only finite weekly COUNT/UNTIL recurrence and IANA zones are supported. */
 export function parseICS(text:string):FixedEventDraft[]{
   if(typeof text!=="string"||new TextEncoder().encode(text).byteLength>MAX_ICS_BYTES||
      /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text))
