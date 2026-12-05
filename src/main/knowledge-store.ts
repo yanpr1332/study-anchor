@@ -314,6 +314,23 @@ export class KnowledgeStore {
       body:row.body};
   }
 
+  /** Main-only: caller verified the native-picked file has the same format and hash. */
+  relinkVerifiedSource(from:KnowledgeSnapshot,to:string):"relinked"|"unchanged"{
+    if(isOwnedNoteSource(from.sourcePath)||isOwnedNoteSource(to))
+      throw Error("本机笔记没有外部源文件。");
+    if(from.sourcePath===to)return "unchanged";
+    const changed=this.db.prepare(`UPDATE knowledge_documents SET source_path=?
+      WHERE id=? AND source_path=? AND revision=? AND content_hash=?
+      AND NOT EXISTS (SELECT 1 FROM knowledge_documents WHERE source_path=?)`)
+      .run(to,from.id,from.sourcePath,from.revision,from.contentHash,to);
+    if(changed.changes!==1){
+      if(this.db.prepare("SELECT 1 FROM knowledge_documents WHERE source_path=?").get(to))
+        throw Error("该路径已被知识库中的资料使用，不会合并或覆盖资料。");
+      throw Error("资料在定位期间已变化，请重新检查后再试。");
+    }
+    return "relinked";
+  }
+
   /** Changes only app-owned plain-text notes, never the external source of an import. */
   editLocalNote(input:unknown,now=new Date()):{document:KnowledgeDocument;changed:boolean}{
     if(!input||typeof input!=="object"||Array.isArray(input))

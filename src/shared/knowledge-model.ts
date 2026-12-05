@@ -33,6 +33,11 @@ export interface KnowledgeSourceAuditEntry {
   /** SHA-256 of the exact disk material checked, used only to prevent racey refresh. */
   observedHash?:string;
 }
+export interface KnowledgeSourceRelinkRequest {
+  documentId:string;
+  expectedRevision:number;
+}
+export type KnowledgeSourceRelinkResult="relinked"|"unchanged"|"cancelled";
 export interface KnowledgeSourceRefreshRequest {
   documentId:string;
   expectedRevision:number;

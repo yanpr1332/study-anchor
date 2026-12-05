@@ -25,6 +25,7 @@ export const IPC_CHANNELS = {
   knowledgePassage: "knowledge:passage",
   knowledgeImport: "knowledge:import",
   knowledgeBatchImport: "knowledge:batch-import",
+  knowledgeRelinkSource:"knowledge:source-relink",
   knowledgeAuditSources: "knowledge:source-audit",
   knowledgeRefreshSources: "knowledge:source-refresh",
   knowledgeDelete: "knowledge:delete",
