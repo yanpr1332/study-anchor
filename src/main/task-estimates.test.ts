@@ -74,7 +74,7 @@ it("uses task estimates only in new offline candidates, preserving capacity, def
     expect(preview.blocks.map(b=>[b.taskId,b.startMinute,b.durationMinutes])).toEqual([
       [known.id,1095,90],[fallback.id,1185,45],
     ]);
-    expect(preview.skipped).toEqual([{taskId:oversized.id,reason:expect.stringContaining("超过每日")}]);
+    expect(preview.skipped).toEqual([{taskId:oversized.id,reason:expect.stringContaining("可用时间不足")}]);
     const first=preview.blocks[0];
     expect(p.apply({proposalId:preview.id,blockIds:[first.id],edits:[]},tasks,now).blocks[0].durationMinutes).toBe(90);
     db.updateTaskEstimate({taskId:known.id,minutes:null,expectedMinutes:90});

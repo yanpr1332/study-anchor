@@ -1,6 +1,8 @@
 import type { LocalTask } from "./local-model";
 import { isActiveTask,parseTaskId } from "./local-model";
 
+export const MAX_PLAN_SELECTION=64;
+
 export interface PlanningSettings {
   startDate: string;
   days: number;
@@ -142,10 +144,10 @@ export function parsePlanApply(value:unknown):ApplyPlanRequest {
   const x=value as Record<string,unknown>;
   if(Object.keys(x).sort().join(",")!=="blockIds,edits,proposalId" ||
      typeof x.proposalId!=="string" || !/^[0-9a-f-]{36}$/i.test(x.proposalId) ||
-     !Array.isArray(x.blockIds) || x.blockIds.length<1 || x.blockIds.length>64 ||
+     !Array.isArray(x.blockIds) || x.blockIds.length<1 || x.blockIds.length>MAX_PLAN_SELECTION ||
      !x.blockIds.every(id=>typeof id==="string" && /^[0-9a-f-]{36}$/i.test(id)) ||
      new Set(x.blockIds).size!==x.blockIds.length ||
-     !Array.isArray(x.edits) || x.edits.length>64)throw Error("Invalid plan selection");
+     !Array.isArray(x.edits) || x.edits.length>MAX_PLAN_SELECTION)throw Error("Invalid plan selection");
   const edits=x.edits.map(edit=>{
     if(!edit || typeof edit!=="object" || Array.isArray(edit))
       throw Error("Invalid plan edit");
