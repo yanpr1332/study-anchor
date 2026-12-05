@@ -40,8 +40,8 @@ interface CardRow {
 function fromDocument(row: DocumentRow):KnowledgeDocument {
   return {
     id:row.id,title:row.title,format:row.format==="text"?
-      /.(?:html?|tex|latex)$/i.test(row.source_path)?
-        /.html?$/i.test(row.source_path)?"html":"latex":"text":row.format,
+      /\.docx$/i.test(row.source_path)?"docx":/\.(?:html?|tex|latex)$/i.test(row.source_path)?
+        /\.html?$/i.test(row.source_path)?"html":"latex":"text":row.format,
     contentHash:row.content_hash,byteLength:row.byte_length,chunkCount:row.chunk_count,
     importedAt:row.imported_at,updatedAt:row.updated_at,revision:row.revision,
     pageCount:row.page_count??null,
@@ -351,16 +351,16 @@ export class KnowledgeStore {
   }
 
   /** Snapshots a native-picked file or a newly created application-owned note. */
-  importText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex";text:string},now=new Date()):
+  importText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx";text:string},now=new Date()):
     {document:KnowledgeDocument;changed:boolean}{
     return this.saveText(source,now);
   }
 
-  private saveText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex";text:string},
+  private saveText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx";text:string},
     now:Date,edit?:{id:string;revision:number}):{document:KnowledgeDocument;changed:boolean}{
     if(typeof source.sourcePath!=="string" || !source.sourcePath ||
        typeof source.title!=="string" || !source.title.trim() ||
-       source.title.length>255 || !["markdown","text","html","latex"].includes(source.format) ||
+       source.title.length>255 || !["markdown","text","html","latex","docx"].includes(source.format) ||
        typeof source.text!=="string" || !source.text.trim())throw Error("Invalid knowledge source");
     const length=Buffer.byteLength(source.text,"utf8");
     if(length>MAX_DOCUMENT_BYTES)throw Error("Document exceeds 2 MiB limit");
@@ -378,8 +378,8 @@ export class KnowledgeStore {
     if(!readable)throw Error("Source contains no indexable readable text");
     const id=previous?.id??randomUUID(),stamp=now.toISOString(),parts=chunks(readable);
     // The old SQLite CHECK allows markdown/text only. Preserve source_path and
-    // original text, and infer HTML/TeX display format from the native-picked extension.
-    const persistedFormat=source.format==="html"||source.format==="latex"?"text":source.format;
+    // original text, and infer HTML/TeX/Word display format from the native-picked extension.
+    const persistedFormat=source.format==="html"||source.format==="latex"||source.format==="docx"?"text":source.format;
     this.db.exec("BEGIN IMMEDIATE");
     try{
       if(previous){

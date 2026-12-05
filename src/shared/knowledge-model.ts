@@ -1,4 +1,4 @@
-export type KnowledgeFormat = "markdown" | "text" | "pdf" | "html" | "latex";
+export type KnowledgeFormat = "markdown" | "text" | "pdf" | "html" | "latex" | "docx";
 export interface KnowledgeDocument {
   id: string;
   title: string;
@@ -40,6 +40,8 @@ export interface KnowledgeSourceAuditEntry {
   status:"changed"|"unchanged"|"missing"|"unreadable"|"stale"|"local-note";
   /** SHA-256 of the exact disk material checked, used only to prevent racey refresh. */
   observedHash?:string;
+  /** Formats indexed from extracted text may not prove original file identity. */
+  relinkUnsupported?:true;
 }
 export interface KnowledgeSourceRelinkRequest {
   documentId:string;

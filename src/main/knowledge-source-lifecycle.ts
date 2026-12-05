@@ -93,6 +93,7 @@ export async function relinkPickedKnowledgeSource(
     throw Error("无效的资料定位请求。");
   const doc=store.getDocument(requireKnowledgeId(raw.documentId));
   if(isOwnedNoteSource(doc.sourcePath))throw Error("本机笔记没有外部源文件。");
+  if(doc.format==="docx")throw Error("Word 快照仅包含抽取正文，不能校验原文件完全一致。请从新位置另行导入。");
   if(doc.revision!==raw.expectedRevision)throw Error("资料已有新版本，请重新检查。");
   const path=await pick();
   if(!path)return "cancelled";
@@ -119,6 +120,7 @@ export async function auditKnowledgeSources(
     const doc=store.getDocument(id); // An arbitrary path cannot be provided.
     const entry:KnowledgeSourceAuditEntry={
       documentId:doc.id,title:doc.title,revision:doc.revision,status:"unreadable",
+      ...(doc.format==="docx"?{relinkUnsupported:true}:{}),
     };
     if(isOwnedNoteSource(doc.sourcePath)){
       results.push({...entry,status:"local-note"});
