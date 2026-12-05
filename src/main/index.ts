@@ -1,5 +1,7 @@
 import {MarkdownFolderImport} from "./knowledge-folder-import";
 import {exportCorrectedTranscript,exportKnowledgeText} from "./knowledge-text-export";
+import {asrLanguage,transcribeLocalWav,whisperConfig} from "./local-transcription";
+import type {AsrResult} from "../shared/local-transcription-model";
 import {exportTaskCSV} from "../shared/task-csv";
 import {personalDeadlineInstant} from "../shared/task-reminder-model";
 import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task-attachment-model";
@@ -130,6 +132,7 @@ function report(code:DiagnosticCode,operation:"app"|"storage"|"canvas"|"mail"|"a
   diagnostics?.record(code,operation);
 }
 let mainWindow: BrowserWindow | null = null;
+let activeAsr:{owner:WebContents;controller:AbortController}|null=null;
 let quitting=false;
 const desktopTray=new DesktopTrayController(process.platform==="win32"||process.platform==="darwin",{
   createTray:(choose,quit)=>{
@@ -934,6 +937,54 @@ function registerIpcHandlers(): void {
         return !result.canceled&&!owner.isDestroyed()?result.filePath??null:null;
       },
     });
+  });
+  handle(IPC_CHANNELS.knowledgeTranscribeWav,async(event,input:unknown):Promise<AsrResult>=>{
+    requireTrustedSender(event);
+    const language=asrLanguage(input);
+    const config=whisperConfig(process.env);
+    if(!config)throw Error("尚未配置本机 whisper.cpp。请按仓库的本机转写说明配置后重启应用。");
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Local transcription requires a trusted window");
+    if(activeAsr)throw Error("已有一份音频正在处理。");
+    const controller=new AbortController(),signal=controller.signal;
+    const abort=()=>controller.abort();
+    activeAsr={owner:event.sender,controller};
+    owner.once("closed",abort);
+    try{
+      const selection=await dialog.showOpenDialog(owner,{
+        title:"选择有权处理的本机 WAV 录音（不上传）",properties:["openFile"],
+        filters:[{name:"WAV 录音",extensions:["wav"]}],
+      });
+      if(signal.aborted||owner.isDestroyed()||selection.canceled||selection.filePaths.length!==1)return "cancelled";
+      const transcript=await transcribeLocalWav(selection.filePaths[0],config,language,signal);
+      if(signal.aborted||owner.isDestroyed())return "cancelled";
+      const destination=await dialog.showSaveDialog(owner,{
+        title:"另存机器转写草稿（请核对正文与时间码）",defaultPath:"transcript-draft.srt",
+        filters:[{name:"SRT 字幕",extensions:["srt"]}],
+      });
+      if(signal.aborted||owner.isDestroyed()||destination.canceled||!destination.filePath)return "cancelled";
+      if(extname(destination.filePath).toLowerCase()!==".srt")throw Error("转写草稿必须保存为 .srt。");
+      try{await writeFile(destination.filePath,transcript,{encoding:"utf8",flag:"wx",mode:0o600});}
+      catch(reason){
+        if((reason as NodeJS.ErrnoException).code==="EEXIST")throw Error("转写不会覆盖文件，请选择新文件名。");
+        throw Error("无法保存转写草稿，请检查目录是否可写。");
+      }
+      return "saved";
+    }catch(reason){
+      if(signal.aborted)return "cancelled";
+      if(reason instanceof Error&&((reason as NodeJS.ErrnoException).code||reason.name==="TypeError"))
+        throw Error("无法读取指定的录音、引擎、模型或转写文件。请检查本机配置及文件权限。");
+      throw reason;
+    }finally{
+      owner.removeListener("closed",abort);
+      if(activeAsr?.controller===controller)activeAsr=null;
+    }
+  });
+  handle(IPC_CHANNELS.knowledgeCancelTranscription,event=>{
+    requireTrustedSender(event);
+    if(activeAsr?.owner!==event.sender)return false;
+    activeAsr.controller.abort();
+    return true;
   });
   handle(IPC_CHANNELS.knowledgePassage,(event,id:unknown,ordinal:unknown)=>{
     requireTrustedSender(event);

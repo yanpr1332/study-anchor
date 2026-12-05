@@ -3,6 +3,7 @@ import KnowledgeGraph from "./KnowledgeGraph";
 import SafeKnowledgePreview from "./SafeKnowledgePreview";
 import TranscriptCorrectionEditor from "./TranscriptCorrectionEditor";
 import TranscriptMediaPlayer from "./TranscriptMediaPlayer";
+import LocalTranscription from "./LocalTranscription";
 import KnowledgeAIFlashcard from "./KnowledgeAIFlashcard";
 import KnowledgeAIHelper from "./KnowledgeAIHelper";
 import LocalEvaluationLab from "./LocalEvaluationLab";
@@ -390,8 +391,8 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
     </div>
     <div className="connector-warning" role="note">
       <strong>本地优先：</strong>支持明确选择的 UTF-8 Markdown、HTML、LaTeX、TXT、SRT 和 VTT（2 MiB），以及有可选文字的 PDF、DOCX 和 PPTX。预览仅支持安全标签和常用 MathML 公式，
-      不执行 HTML 脚本、远程资源或 TeX 命令。完整 TeX 编译、复杂宏包、图片 PDF OCR、
-      以及直接从录音生成转写尚未实现。离线阅读和搜索不会上传资料；
+      不执行 HTML 脚本、远程资源或 TeX 命令。完整 TeX 编译、复杂宏包和图片 PDF OCR 尚未实现。
+      配置本机引擎后可从 WAV 生成机器转写草稿。离线阅读和搜索不会上传资料；
       只有你在下方逐段核对并明确确认时，才会进行可计费的单次 AI 解释。
     </div>
     {error&&<div className="error-banner" role="alert"><span>{error}</span>
@@ -417,6 +418,8 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
     </div>
 
     <RecoveryCenter/>
+    <LocalTranscription disabled={busy} perform={perform}
+      onSaved={()=>setNotice("已另存 SRT 转写草稿。可以导入校对并用配套录音核对时间。")}/>
 
     {activeTab==="library"&&<>
       <form className="kb-search" onSubmit={event=>void find(event)}>
