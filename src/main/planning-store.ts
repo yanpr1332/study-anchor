@@ -8,7 +8,7 @@ import { isAIPlanDuration, MAX_AI_PLAN_SLOTS, type AIPlanSlot } from "../shared/
 import {timesOverlap,type BusySlot} from "../shared/fixed-calendar-model";
 import {
   dayOffset, eligiblePlanningTasks, parsePlanApply, parsePlanningSettings, parseMinute, planningRestSlot,
-  parseManualBlockInput, parseCommittedBlockEdit,
+  parseManualBlockInput, parseCommittedBlockEdit, minuteString,
   validCivilDay, MAX_PLAN_SELECTION,
   type PlanBlock, type PlanningSettings, type ScheduleSlot, type PlanProposal, type AppliedPlanBatch,
 } from "../shared/planning-model";
@@ -169,9 +169,11 @@ export class PlanningStore {
       const gaps:ScheduleSlot[]=[];
       for(let i=0;i<settings.days;i++){
         const day=dayOffset(settings.startDate,i);
-        if(beyondDeadline(day,task.dueDate,settings.startDate))break;
+        if(beyondDeadline(day,task.dueDate,settings.startDate)||
+          (task.dueMinute!==undefined&&task.dueDate&&day>task.dueDate))break;
         const busy=(busyByDay.get(day)??[]).sort((a,b)=>a.startMinute-b.startMinute);
-        gaps.push(...freePlanningSlots(day,start,end,busy));
+        const limit=day===task.dueDate&&task.dueMinute!==undefined?Math.min(end,task.dueMinute):end;
+        gaps.push(...freePlanningSlots(day,start,limit,busy));
       }
       const contiguous=gaps.find(gap=>gap.durationMinutes>=durationMinutes);
       const slots:ScheduleSlot[]=[];
@@ -193,7 +195,7 @@ export class PlanningStore {
       const rationale=(task.dueDate
         ? task.dueDate<settings.startDate
           ? `任务已超过截止日 ${task.dueDate}，在窗口内补安排`
-          : `按任务截止日 ${task.dueDate} 排序`
+          : `按任务截止 ${task.dueDate}${task.dueMinute!==undefined?" "+minuteString(task.dueMinute):""} 排序`
         : "任务没有截止日期；安排在窗口内的空闲时间")+
         (estimate===null?"；采用规划默认时长":"；采用本机任务预计耗时")+
         (slots.length>1?`；分 ${slots.length} 段，共 ${durationMinutes} 分钟`:"");
@@ -243,7 +245,8 @@ export class PlanningStore {
          item.startMinute<start || item.startMinute+durationMinutes>end)
         throw Error("AI suggested a time outside the selected planning window");
       const task=taskMap.get(item.taskId)!;
-      if(task.dueDate && item.day>task.dueDate)throw Error("AI suggested a slot after a task deadline");
+      if(task.dueDate&&(item.day>task.dueDate||(item.day===task.dueDate&&task.dueMinute!==undefined&&
+        item.startMinute+durationMinutes>task.dueMinute)))throw Error("AI suggested a slot after a task deadline");
       if(already.some(block=>block.taskId===task.id))
         throw Error("AI tried to schedule a task that was already planned");
       const proposed={day:item.day,startMinute:item.startMinute,durationMinutes};
@@ -331,8 +334,10 @@ export class PlanningStore {
       if(!current || !isActionableTask(current) ||
         current.updatedAt!==b.taskUpdatedAt || current.dueDate!==b.taskDueDate)
         throw Error("A task changed since preview; regenerate the plan before applying");
-      if(beyondDeadline(b.day,current.dueDate,proposal.settings.startDate))
-        throw Error("不能把时间块移到任务截止日之后。");
+      if(beyondDeadline(b.day,current.dueDate,proposal.settings.startDate)||
+        (current.dueDate&&current.dueMinute!==undefined&&
+        (b.day>current.dueDate||(b.day===current.dueDate&&b.startMinute+b.durationMinutes>current.dueMinute))))
+        throw Error("不能把时间块移到任务截止日期或时刻之后。");
       if(existing.some(x=>x.taskId===b.taskId))
         throw Error("A task has already been scheduled");
       if([...existing,...chosen.filter(x=>x.id!==b.id)].some(x=>overlaps(x,b)) ||

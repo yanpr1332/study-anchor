@@ -250,7 +250,7 @@ export class AIProjectContextCoordinator{
   }
 
   /** This is a user action, not an AI tool. Writes only a new local personal task. */
-  async createTask(raw:unknown,confirm:(draft:Readonly<Required<CreateTaskInput>>)=>Promise<boolean>):Promise<LocalTask|null>{
+  async createTask(raw:unknown,confirm:(draft:Readonly<Required<Omit<CreateTaskInput,"dueMinute">>>)=>Promise<boolean>):Promise<LocalTask|null>{
     const input=parseContextTaskCreate(raw),drafts=this.drafts;
     const save=this.dependencies.createLocalTask;
     if(!save)throw Error("Local task creation is unavailable");

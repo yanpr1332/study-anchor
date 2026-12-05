@@ -39,6 +39,14 @@ describe("DASH-07 local notification snapshot",()=>{
     expect(JSON.stringify(feed)).not.toContain("private task notes");
     expect(n.snapshot({...data,canvasScope:null},clock).items.map(x=>x.title)).not.toContain("ok-canvas");
   });
+  it("shows a precise personal deadline as overdue after the local minute on the same day",()=>{
+    const n=new NotificationCenter();
+    const data=inputs({tasks:()=>[task("precise",{dueMinute:720}),task("date only")]});
+    expect(n.snapshot(data,new Date(2026,11,3,11,59)).items.map(x=>x.detail))
+      .toEqual(["今天截止 · 2026-12-03 12:00","今天截止 · 2026-12-03"]);
+    expect(n.snapshot(data,clock).items.map(x=>x.detail))
+      .toEqual(["已逾期 · 2026-12-03 12:00","今天截止 · 2026-12-03"]);
+  });
   it("never reads mail without an active account, filters foreign/old/future records and returns no message ID",()=>{
     const n=new NotificationCenter(), read=vi.fn(()=>[
       mail(1),mail(2,"other@example.test"),mail(3,account,"2020-03-01T00:00:00Z"),

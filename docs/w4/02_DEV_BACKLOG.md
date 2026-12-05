@@ -66,6 +66,7 @@
 | PRD CAL-07 | 固定事项可选系统提醒及实际投递状态，独立保留应用内提醒（[91](../w5/91_P0_DESKTOP_REMINDER_STATUS.md)） | 模拟系统交付验证；安装后原生系统通知另验 |
 | CAN-001 / CAN-002 / CAN-004 / CAN-006 / CAN-007 | 已完成（开发者本机 Personal Token 模式） | 无真实 Token 验收 |
 | PRD CAL-03 / CAL-05 | 本机单独保留及显示 Canvas 官方截止时刻（[92](../w5/92_P0_CANVAS_DEADLINE_TIMESTAMPS.md)），同日变化也刷新并保留个人日期 | 自动化验证；真实账号和原生窗口另验 |
+| PRD CAL-05 / CAL-06 | 个人任务可选本机截止时刻，同日候选及确认校验这一约束（[96](../w5/96_P0_PERSONAL_DEADLINE_MINUTES.md)） | SQLite、规划与通知自动化；原生窗口和真实模型另验 |
 | CAN-003 / CAN-008 | **未实现**（OAuth 多用户、Developer Key 申请） | 阻塞：外部审批 |
 | MAIL-001 ~ MAIL-007 | 已完成（IMAP 邮件头只读、纯文本 SMTP、逐次确认） | 无真实邮箱验收 |
 | MAIL-008 / MAIL-009 / MAIL-010 | 已有一次性确认/关键词规则；ALPHA-CLOSE-01 增加单次用户选定邮件头→真实 AI 请求两步确认→严格 JSON 候选→人工校对后事务性建任务（见 [52](../w5/52_ALPHA_CLOSE_01_MAIL_AI_REVIEW.md)） | 双平台 CI/真实邮箱与 API Key 待分别验收 |
