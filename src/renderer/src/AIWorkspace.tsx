@@ -5,6 +5,9 @@ import {
   type AIAnswer, type AIPreview, type AIStatus,
 } from "../../shared/ai-model";
 import "./AIContextTasks.css";
+import {localDateKey} from "./calendar";
+import {dayOffset} from "../../shared/planning-model";
+import type {GoalDraft,GoalMilestone} from "../../shared/ai-goal-model";
 import AIContextTaskCandidate from "./AIContextTaskCandidate";
 import { isActionableTask,type LocalTask } from "../../shared/local-model";
 import type {KnowledgeDocument} from "../../shared/knowledge-model";
@@ -66,9 +69,21 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
   const [chosen,setChosen]=useState<string[]>([]);
   const [planMinutes,setPlanMinutes]=useState(45);
   const [planStart,setPlanStart]=useState(()=>new Date().toLocaleDateString("en-CA"));
-  const [previewMode,setPreviewMode]=useState<"chat"|"plan"|"knowledge"|"context">("chat");
+  const [previewMode,setPreviewMode]=useState<"chat"|"plan"|"goal"|"knowledge"|"context">("chat");
   const [planDraft,setPlanDraft]=useState<AIPlanSuggestion[]|null>(null);
   const [planNames,setPlanNames]=useState<Record<string,string>>({});
+  const [goal,setGoal]=useState("");
+  const [goalDeadline,setGoalDeadline]=useState(()=>dayOffset(localDateKey(new Date()),21));
+  const [goalHours,setGoalHours]=useState(5);
+  const [goalDraft,setGoalDraft]=useState<GoalDraft|null>(null);
+  const [goalReview,setGoalReview]=useState<(GoalMilestone&{selected:boolean})[]>([]);
+  useEffect(()=>{
+    if(preview&&previewMode==="goal")
+      document.getElementById("ai-outbound-preview")?.scrollIntoView?.({block:"center"});
+  },[preview,previewMode]);
+  useEffect(()=>{
+    if(goalDraft)document.getElementById("ai-goal-draft")?.scrollIntoView?.({block:"start"});
+  },[goalDraft]);
 
 
   const activeProject=projects.find(item=>item.id===activeProjectId&&!item.archivedAt)??null;
@@ -132,6 +147,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
   async function cancelActivePreview():Promise<void>{
     if(!preview)return;
     if(previewMode==="plan")await window.desktop.ai.planCancel();
+    else if(previewMode==="goal")await window.desktop.ai.goal.cancel();
     else if(previewMode==="knowledge")await window.desktop.ai.knowledge.cancel();
     else if(previewMode==="context")await window.desktop.ai.context.cancel();
     else setStatus(await window.desktop.ai.cancel());
@@ -186,8 +202,8 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
 
   async function switchProject(id:string):Promise<void>{
     if(id===activeProjectId||busy||sending)return;
-    try{await cancelActivePreview();await window.desktop.ai.context.cancel();}catch(e){setError(describeError(e));return;}
-    setPlanDraft(null);setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setKnowledgeAnswer(null);
+    try{await cancelActivePreview();await window.desktop.ai.context.cancel();await window.desktop.ai.goal.cancel();}catch(e){setError(describeError(e));return;}
+    setGoalDraft(null);setGoalReview([]);setPlanDraft(null);setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setKnowledgeAnswer(null);
     setActiveProjectId(id);
   }
 
@@ -382,9 +398,9 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
         projectId:activeProject.id,action:"planning.propose",
         enabled,expiresAt:enabled?expiryFromDuration():null,
       });
-      if(preview&&previewMode==="plan")await cancelActivePreview();
+      if(preview&&(previewMode==="plan"||previewMode==="goal"))await cancelActivePreview();
       await reloadProjectDetails(activeProject.id);
-      if(!enabled){setChosen([]);setPlanDraft(null);}
+      if(!enabled){await window.desktop.ai.goal.cancel();setGoalDraft(null);setGoalReview([]);setChosen([]);setPlanDraft(null);}
       setNotice(enabled?"已允许此项目生成待审查的学习计划草稿。":"已撤销此项目生成学习计划草稿的权限。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
@@ -399,7 +415,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
         apiKey,model,provider,endpoint:provider==="compatible"?endpoint:null,
       });
       setStatus(next);
-      setPreview(null);
+      setPreview(null);setGoalDraft(null);setGoalReview([]);
       setNotice("API Key 已加密保存在此设备，并优先于环境变量。尚未发起付费测试请求，密钥可用性将在首次确认提问时验证。");
     }catch(e){setError(describeError(e));}
     finally{setApiKey("");setBusy(false);}
@@ -412,7 +428,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
     try{
       const next=await window.desktop.ai.disconnect();
       setStatus(next);
-      setPreview(null);setQuestion("");setAnswers([]);setPlanDraft(null);
+      setPreview(null);setQuestion("");setAnswers([]);setPlanDraft(null);setGoalDraft(null);setGoalReview([]);
       setNotice(next.keySource==="environment"
         ?"本机加密 Key 已清除，当前已切换为 OPENAI_API_KEY 环境变量。每日请求次数不会重置。"
         :"本机加密 Key 已清除，AI 已断开。每日请求次数不会重置。");
@@ -457,15 +473,51 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
     finally{setBusy(false);}
   }
 
+  async function prepareGoal(event:FormEvent<HTMLFormElement>):Promise<void>{
+    event.preventDefault();
+    if(busy||sending||preview||!activeProjectId)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const next=await window.desktop.ai.goal.prepare({
+        projectId:activeProjectId,goal,deadline:goalDeadline,weeklyHours:goalHours,
+      });
+      setGoalDraft(null);setGoalReview([]);
+      setPreview(next);setPreviewMode("goal");
+    }catch(e){setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+
+  function patchGoal(id:string,patch:Partial<GoalMilestone&{selected:boolean}>):void{
+    setGoalReview(rows=>rows.map(row=>row.id===id?{...row,...patch}:row));
+  }
+
+  async function saveGoal(event:FormEvent<HTMLFormElement>):Promise<void>{
+    event.preventDefault();
+    if(busy||sending||preview||!goalDraft||goalDraft.projectId!==activeProjectId)return;
+    const items=goalReview.filter(m=>m.selected).map(({id,title,dueDate})=>({id,title,dueDate}));
+    if(!items.length)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const batch=await window.desktop.ai.goal.apply({draftId:goalDraft.id,items});
+      setGoalDraft(null);setGoalReview([]);
+      for(const task of batch)onTaskCreated(task);
+      setNotice(`已将 ${batch.length} 个阶段加入个人待办。可去「学习规划」另行选择时间，不会覆盖已确认安排。`);
+    }catch(e){setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+
+  async function discardGoal():Promise<void>{
+    if(busy||sending||preview)return;
+    setBusy(true);setError("");
+    try{await window.desktop.ai.goal.cancel();setGoalDraft(null);setGoalReview([]);}
+    catch(e){setError(describeError(e));}
+    finally{setBusy(false);}
+  }
+
   async function discard():Promise<void>{
     if(sending)return;
     setBusy(true);
-    try{
-      if(previewMode==="plan")await window.desktop.ai.planCancel();
-      else if(previewMode==="knowledge")await window.desktop.ai.knowledge.cancel();
-    else if(previewMode==="context")await window.desktop.ai.context.cancel();
-      else setStatus(await window.desktop.ai.cancel());
-      setPreview(null);
+    try{await cancelActivePreview();
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
   }
@@ -485,6 +537,10 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
         });
         setPlanDraft(result);
         setNotice("项目授权已在发送前复核；AI 草稿已通过主进程时间窗、截止日期和冲突校验，尚未应用到正式日历。");
+      }else if(previewMode==="goal"){
+        const result=await window.desktop.ai.goal.confirm(accepted.approvalId);
+        setGoalDraft(result);setGoalReview(result.milestones.map(m=>({...m,selected:true})));
+        setNotice("里程碑建议已就绪。可编辑或取消勾选；尚未创建待办。");
       }else if(previewMode==="knowledge"){
         const result=await window.desktop.ai.knowledge.confirm(accepted.approvalId);
         setKnowledgeAnswer(result);
@@ -504,7 +560,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
     }catch(e){setError(describeError(e));}
     finally{
       setPreview(null);setSending(false);
-      if((previewMode==="plan"||previewMode==="knowledge"||previewMode==="context")&&activeProjectId)
+      if((previewMode==="plan"||previewMode==="goal"||previewMode==="knowledge"||previewMode==="context")&&activeProjectId)
         void reloadProjectDetails(activeProjectId).catch(e=>setError(describeError(e)));
       void window.desktop.ai.status().then(setStatus).catch(()=>{});
     }
@@ -514,6 +570,9 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
     try{
       if(previewMode==="plan"){
         await window.desktop.ai.planCancel();
+        setStatus(await window.desktop.ai.status());
+      }else if(previewMode==="goal"){
+        await window.desktop.ai.goal.cancel();
         setStatus(await window.desktop.ai.status());
       }else if(previewMode==="knowledge"){
         await window.desktop.ai.knowledge.cancel();
@@ -631,7 +690,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
             <small>输入 token：{item.answer.usage.inputTokens??"未提供"} · 输出 token：{item.answer.usage.outputTokens??"未提供"}</small>
           </article>
         )}</div>}
-        {preview ? <div className="ai-preview" role="region" aria-label="付费 AI 请求确认">
+        {preview ? <div className="ai-preview" id="ai-outbound-preview" role="region" aria-label="付费 AI 请求确认">
           <strong className="review-stage-label">待确认 · 发送前最后核对</strong>
           <p>将向 <strong>{preview.endpointLabel}</strong>（{preview.provider}）发送以下文字，模型为 <strong>{preview.model}</strong>：</p>
           <div className="ai-question-preview">{preview.prompt}</div>
@@ -936,6 +995,47 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
           创建本机 AI 项目空间
         </button>
       </form>
+    </section>
+    <section className="panel ai-draft-panel">
+      <div className="eyebrow">OPT-IN GOAL MILESTONES</div>
+      <h2>长期学习目标</h2>
+      <p className="privacy-note">当前项目：{activeProject?.name??"未选择"}。只发送你在此输入的目标、期限和每周可用时间，不读取任务、课表或文档。需要项目的规划草稿权限。</p>
+      <form className="ai-config-form" onSubmit={event=>void prepareGoal(event)}>
+        <label>目标<textarea value={goal} maxLength={400} required rows={3}
+          disabled={busy||sending||!!preview} onChange={event=>setGoal(event.target.value)}
+          placeholder="例如：三周内复习完植物育种学并完成两次自测"/></label>
+        <label>目标截止日<input type="date" value={goalDeadline} required
+          min={dayOffset(localDateKey(new Date()),7)} max={dayOffset(localDateKey(new Date()),180)}
+          disabled={busy||sending||!!preview} onChange={event=>setGoalDeadline(event.target.value)}/></label>
+        <label>每周可用小时<input type="number" value={goalHours} min={1} max={80} required
+          disabled={busy||sending||!!preview} onChange={event=>setGoalHours(Number(event.target.value))}/></label>
+        <button type="submit" className="primary-button" disabled={busy||sending||!!preview||
+          !goal.trim()||!status.connected||status.remainingToday===0||!activeProject||!planningAction?.enabled}>
+          预览目标拆解请求
+        </button>
+      </form>
+      {goalDraft&&goalDraft.projectId===activeProjectId&&<form className="ai-config-form" onSubmit={e=>void saveGoal(e)}
+        id="ai-goal-draft" aria-label="审核长期目标里程碑">
+        <h3>审核里程碑</h3>
+        <p className="privacy-note">草稿仅在本次会话内有效。确认只创建选中的个人待办，不会占用日历。</p>
+        {goalReview.map((m,index)=><fieldset key={m.id} disabled={busy||sending||!!preview}>
+          <legend>第 {index+1} 阶段</legend>
+          <label><input type="checkbox" checked={m.selected}
+            onChange={event=>patchGoal(m.id,{selected:event.target.checked})}/>加入待办</label>
+          <label>任务名称<input value={m.title} required={m.selected} maxLength={120} disabled={!m.selected}
+            onChange={event=>patchGoal(m.id,{title:event.target.value})}/></label>
+          <label>截止日期<input type="date" value={m.dueDate} required={m.selected} disabled={!m.selected}
+            min={localDateKey(new Date())} max={goalDraft.deadline}
+            onChange={event=>patchGoal(m.id,{dueDate:event.target.value})}/></label>
+          <p>{m.reason}</p>
+        </fieldset>)}
+        <div className="button-row">
+          <button className="primary-button" type="submit" disabled={busy||sending||!!preview||
+            !planningAction?.enabled||!goalReview.some(m=>m.selected)}>确认创建所选待办</button>
+          <button className="secondary-button" type="button" disabled={busy||sending||!!preview}
+            onClick={()=>void discardGoal()}>放弃草稿</button>
+        </div>
+      </form>}
     </section>
     <section className="panel ai-draft-panel">
       <div className="eyebrow">OPT-IN STRUCTURED PLANNING DRAFT</div>

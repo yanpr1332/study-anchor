@@ -59,6 +59,7 @@ import {parseRecoveryConfirmation} from "../shared/recovery-model";
 import { AIKeyVault } from "./ai/ai-vault";
 import { AIUsageLedger } from "./ai/ai-usage";
 import { AIService } from "./ai/ai-service";
+import {AIGoalPlanner} from "./ai/ai-goal-planner";
 import { AIPlanningCoordinator } from "./ai/ai-planner";
 import {AIProjectKnowledgeCoordinator} from "./ai/ai-project-knowledge";
 import {AIProjectStore} from "./ai/ai-project-store";
@@ -180,6 +181,11 @@ function fixedCalendar():FixedCalendarStore{
 }
 let aiService: AIService | null = null;
 let aiPlanning: AIPlanningCoordinator | null = null;
+let aiGoals:AIGoalPlanner|null=null;
+function goalPlanner():AIGoalPlanner{
+  if(!aiGoals)throw Error("目标规划不可用。");
+  return aiGoals;
+}
 function aiPlanner():AIPlanningCoordinator{
   if(!aiPlanning)throw new Error("AI planning is not initialized");
   return aiPlanning;
@@ -671,6 +677,24 @@ function registerIpcHandlers(): void {
     assistant().cancelScope("project-plan");
     return {cancelled:true as const};
   });
+  handle(IPC_CHANNELS.aiGoalPrepare,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return goalPlanner().prepare(input);
+  });
+  handle(IPC_CHANNELS.aiGoalConfirm,(event,approvalId:unknown)=>{
+    requireTrustedSender(event);
+    return goalPlanner().confirm(approvalId);
+  });
+  handle(IPC_CHANNELS.aiGoalApply,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    if(quitting)throw Error("Application is quitting");
+    return goalPlanner().apply(input);
+  });
+  handle(IPC_CHANNELS.aiGoalCancel,event=>{
+    requireTrustedSender(event);
+    goalPlanner().cancel();
+    return {cancelled:true as const};
+  });
   handle(IPC_CHANNELS.aiProjectKnowledgePrepare,async(event,input:unknown)=>{
     requireTrustedSender(event);
     return projectKnowledge().prepare(input);
@@ -773,6 +797,7 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     mailAIService?.cancel();
     aiPlanning?.cancel();
+    aiGoals?.cancel();
     aiProjectKnowledge?.cancel();
     aiContext?.cancel();
     return assistant().connect(input);
@@ -781,6 +806,7 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     mailAIService?.cancel();
     aiPlanning?.cancel();
+    aiGoals?.cancel();
     aiProjectKnowledge?.cancel();
     aiContext?.cancel();
     return assistant().disconnect();
@@ -1779,6 +1805,7 @@ app.whenReady().then(async () => {
       aiPlanning = new AIPlanningCoordinator(
         aiService,planningStore,()=>localStore().listTasks(),aiProjectStore,
       );
+      aiGoals=new AIGoalPlanner(aiService,aiProjectStore,localStore());
       aiContext=new AIProjectContextCoordinator(aiService,aiProjectStore,contextSources,()=>new Date(),{
         readMailBody:record=>campusMail().readApprovedBody(record),
         createLocalTask:draft=>localStore().createTask(draft),
@@ -1790,7 +1817,7 @@ app.whenReady().then(async () => {
         (query,documentIds)=>localModels().search(query,documentIds),
       );
     }catch{
-      aiProjectStore=null;aiPlanning=null;aiProjectKnowledge=null;aiContext=null;
+      aiProjectStore=null;aiPlanning=null;aiProjectKnowledge=null;aiContext=null;aiGoals=null;
       // A broken optional project registry must not block offline modules.
       report("STORAGE_OPEN_FAILED","storage");
     }
@@ -1883,6 +1910,7 @@ app.on("before-quit", (event) => {
   canvasSync = null;
   // Sync promises may be finishing; the coordinator aborts before further writes.
   aiPlanning?.cancel();
+  aiGoals?.cancel();aiGoals=null;
   aiService?.cancel();
   aiPlanning = null;
   aiContext?.cancel();aiContext=null;

@@ -1,3 +1,4 @@
+import type {GoalApplyInput,GoalDraft,GoalInput} from "../shared/ai-goal-model";
 import type {ReviewTaskConfirm,ReviewTaskResult} from "../shared/review-task-model";
 import type {MailCalendarAcceptance,MailCalendarRequest} from "../shared/mail-calendar-candidate";
 import type {TaskDependency,TaskDependencyMutation} from "../shared/task-dependency-model";
@@ -284,6 +285,12 @@ const desktopApi = Object.freeze({
     confirm: (approvalId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiConfirm,approvalId) as Promise<AIAnswer>,
     cancel: () => ipcRenderer.invoke(IPC_CHANNELS.aiCancel) as Promise<AIStatus>,
+    goal:{
+      prepare:(input:GoalInput)=>ipcRenderer.invoke(IPC_CHANNELS.aiGoalPrepare,input) as Promise<AIPreview>,
+      confirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiGoalConfirm,id) as Promise<GoalDraft>,
+      apply:(input:GoalApplyInput)=>ipcRenderer.invoke(IPC_CHANNELS.aiGoalApply,input) as Promise<LocalTask[]>,
+      cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.aiGoalCancel) as Promise<{cancelled:true}>,
+    },
     planPrepare: (selection: AIPlanPrepareInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiPlanPrepare,selection) as Promise<AIPreview>,
     planConfirm: (approvalId: string) =>

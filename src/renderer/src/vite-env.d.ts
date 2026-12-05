@@ -1,3 +1,4 @@
+import type {GoalApplyInput,GoalDraft,GoalInput} from "../../shared/ai-goal-model";
 import type {MailCalendarAcceptance,MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import type {TaskDependency,TaskDependencyMutation} from "../../shared/task-dependency-model";
 import type {TaskStatusUpdate} from "../../shared/local-model";
@@ -195,6 +196,12 @@ declare global {
         prepare: (prompt: string) => Promise<AIPreview>;
         confirm: (approvalId: string) => Promise<AIAnswer>;
         cancel: () => Promise<AIStatus>;
+        goal:{
+          prepare:(input:GoalInput)=>Promise<AIPreview>;
+          confirm:(id:string)=>Promise<GoalDraft>;
+          apply:(input:GoalApplyInput)=>Promise<LocalTask[]>;
+          cancel:()=>Promise<{cancelled:true}>;
+        };
         planPrepare: (selection: AIPlanPrepareInput) => Promise<AIPreview>;
         planConfirm: (approvalId: string) => Promise<AIPlanAccepted>;
         planCancel:()=>Promise<{cancelled:true}>;

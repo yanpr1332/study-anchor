@@ -1249,6 +1249,24 @@ export class LocalStore {
     return this.findTask(id)!;
   }
 
+  /** One user-approved goal batch; all edited milestones commit or none do. */
+  createTaskBatch(inputs:readonly unknown[],now=new Date()):LocalTask[]{
+    if(inputs.length<1||inputs.length>5)throw Error("Invalid milestone task count");
+    const drafts=inputs.map(parseCreateTask),stamp=now.toISOString();
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const insert=this.db.prepare(`INSERT INTO tasks(id,title,description,due_date,priority,completed,created_at,updated_at)
+        VALUES(?,?,?,?,?,0,?,?)`);
+      const rows=drafts.map(draft=>{
+        const id=randomUUID();
+        insert.run(id,draft.title,draft.description,draft.dueDate,draft.priority,stamp,stamp);
+        return this.findTask(id)!;
+      });
+      this.db.exec("COMMIT");
+      return rows;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+
   /** One accepted task per review cycle; task and dedup receipt commit together. */
   createReviewTask(cardId:string,reviewCount:number,title:string,dueDate:string,now:Date):ReviewTaskResult {
     const draft=parseCreateTask({title,dueDate});
