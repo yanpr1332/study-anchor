@@ -1,3 +1,4 @@
+import {localICSContinuationAliases} from "../shared/ics-calendar";
 import {MAIL_CALENDAR_ERRORS,parseMailCalendarDraft,type MailCalendarAcceptance} from "../shared/mail-calendar-candidate";
 import type {MailCalendarIdentity} from "./mail-candidate-identity";
 import { randomUUID } from "node:crypto";
@@ -1130,8 +1131,9 @@ export class FixedCalendarStore {
   /** Import exactly the previewed snapshot; dedup by UID, never overwrite local edits. */
   import(events:ReadonlyArray<FixedEventDraft>,now=new Date()):ICSImportResult{
     if(!Array.isArray(events)||events.length===0||events.length>250)throw Error("Invalid ICS preview");
-    const known=new Set(this.list().flatMap(e=>e.sourceUid
-      ? [e.sourceUid,e.id+"@ate.local"] : [e.id+"@ate.local"]));
+    const current=this.list();
+    const known=new Set([...current.flatMap(e=>e.sourceUid
+      ? [e.sourceUid,e.id+"@ate.local"] : [e.id+"@ate.local"]),...localICSContinuationAliases(current)]);
     const incoming=events.filter(e=>!known.has(e.sourceUid??""));
     if(new Set(events.map(e=>e.sourceUid)).size!==events.length)
       throw Error("Duplicate event UID in calendar import");

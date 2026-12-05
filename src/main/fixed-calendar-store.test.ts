@@ -77,6 +77,47 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
     expect(db.listManualCalendarSyncOutbox(OWNER_A)).toEqual([]);
   });
 
+  it("round-trips intact grouped overnight and multi-day occurrences without exposing provider IDs or duplicating slots",()=>{
+    const db=calendar(),other=calendar(),input=[
+      "BEGIN:VCALENDAR","VERSION:2.0",
+      "BEGIN:VEVENT","UID:private-provider@example.invalid","SUMMARY:Late lab","DTSTART:20261111T233000",
+      "DTEND:20261112T003000","RRULE:FREQ=WEEKLY;COUNT=2","END:VEVENT",
+      "BEGIN:VEVENT","UID:private-field-trip@example.invalid","SUMMARY:Field trip",
+      "DTSTART;VALUE=DATE:20261120","DTEND;VALUE=DATE:20261123","END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    expect(db.import(parseICS(input),now).added).toBe(7);
+    const exported=exportICS(db.list());
+    expect(exported.match(/BEGIN:VEVENT/g)).toHaveLength(3);
+    expect(exported).toContain("DTEND:20261112T003000");
+    expect(exported).toContain("DTEND;VALUE=DATE:20261123");
+    expect(exported).not.toContain("example.invalid");
+    const preview=parseICS(exported);
+    expect(db.import(preview,now)).toEqual({added:0,alreadyPresent:7});
+    expect(other.import(preview,now)).toEqual({added:7,alreadyPresent:0});
+    expect(other.busySlots()).toEqual(db.busySlots());
+  });
+
+  it("does not rebuild deleted intervals or merge edited or unrelated adjacent records",()=>{
+    const db=calendar(),input=[
+      "BEGIN:VCALENDAR","VERSION:2.0",
+      "BEGIN:VEVENT","UID:overnight","SUMMARY:Lab","DTSTART:20261111T233000","DTEND:20261112T003000","END:VEVENT",
+      "BEGIN:VEVENT","UID:trip","SUMMARY:Trip","DTSTART;VALUE=DATE:20261120","DTEND;VALUE=DATE:20261123","END:VEVENT",
+      "BEGIN:VEVENT","UID:other","SUMMARY:Trip","DTSTART;VALUE=DATE:20261123","DTEND;VALUE=DATE:20261124","END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    db.import(parseICS(input),now);
+    const rows=db.list(),second=rows.find(x=>x.day==="2026-11-12")!;
+    db.edit({id:second.id,title:"Edited",day:second.day,startMinute:0,durationMinutes:30});
+    // Exclude a middle slice as though it was removed; the remaining dates
+    // must not be stretched to fill it or joined to the independent event.
+    const current=db.list().filter(x=>x.day!=="2026-11-21");
+    const exported=exportICS(current);
+    expect(exported.match(/BEGIN:VEVENT/g)).toHaveLength(5);
+    expect(parseICS(exported).map(x=>[x.day,x.title])).toEqual(
+      current.map(x=>[x.day,x.title]));
+  });
+
   it("prevents partial import if the second day of an overnight event overlaps a confirmed plan",()=>{
     const input=[
       "BEGIN:VCALENDAR","VERSION:2.0","BEGIN:VEVENT","UID:overnight-class","SUMMARY:Late lab",

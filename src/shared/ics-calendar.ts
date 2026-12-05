@@ -331,27 +331,86 @@ function formatMinute(minute:number):string{
   return String(Math.floor(minute/60)).padStart(2,"0")+
     String(minute%60).padStart(2,"0")+"00";
 }
+const exportUid=(event:FixedEvent)=>event.id+"@ate.local";
+const originKey=(seriesId:string,uid:string)=>JSON.stringify([seriesId,uid]);
+function continuation(event:FixedEvent):{seriesId:string;uid:string;index:number}|null{
+  if(event.source!=="ics"||!event.seriesId?.startsWith("ics:")||!event.sourceUid)return null;
+  // makeSlots reserves a single hex index (at most 13 continuations).
+  const m=/^ ([1-9a-d])([!-~]+)$/u.exec(event.sourceUid);
+  if(!m)return null;
+  return {seriesId:event.seriesId,uid:m[2],index:Number.parseInt(m[1],16)};
+}
+function originalStarts(events:ReadonlyArray<FixedEvent>):Map<string,FixedEvent>{
+  const heads=new Map<string,FixedEvent>();
+  for(const event of events)
+    if(event.source==="ics"&&event.seriesId?.startsWith("ics:")&&event.sourceUid&&/^[!-~]+$/u.test(event.sourceUid))
+      heads.set(originKey(event.seriesId,event.sourceUid),event);
+  return heads;
+}
+
+/** Recognize re-imported self exports without exposing original external UIDs. */
+export function localICSContinuationAliases(events:ReadonlyArray<FixedEvent>):string[]{
+  const heads=originalStarts(events),aliases:string[]=[];
+  for(const event of events){
+    const part=continuation(event);
+    const first=part?heads.get(originKey(part.seriesId,part.uid)):null;
+    if(first&&part)aliases.push(" "+part.index.toString(16)+exportUid(first));
+  }
+  return aliases;
+}
+
+type ExportOccurrence={event:FixedEvent;ending:FixedEvent;allDay:boolean};
+function exportOccurrences(events:ReadonlyArray<FixedEvent>):ExportOccurrence[]{
+  const heads=originalStarts(events),parts=new Map<string,Array<{event:FixedEvent;index:number}>>();
+  for(const event of events){
+    validateFixedSlot(event.day,event.startMinute,event.durationMinutes);
+    const part=continuation(event);
+    if(!part)continue;
+    const key=originKey(part.seriesId,part.uid);
+    if(!heads.has(key))continue;
+    const group=parts.get(key)??[];
+    group.push({event,index:part.index});parts.set(key,group);
+  }
+  const grouped=new Map<string,ExportOccurrence>(),consumed=new Set<string>();
+  for(const [key,group] of parts){
+    const first=heads.get(key)!;
+    group.sort((a,b)=>a.index-b.index);
+    const slices=[first,...group.map(x=>x.event)],ending=slices.at(-1)!;
+    const detailsKey=(x:FixedEvent)=>JSON.stringify([x.details?.location??"",x.details?.notes??""]);
+    if(!group.every(({event,index},i)=>index===i+1&&event.day===dayOffset(first.day,index)&&
+      event.startMinute===0&&event.title===first.title&&detailsKey(event)===detailsKey(first)))continue;
+    const allDay=slices.every(x=>x.startMinute===0&&x.durationMinutes===1440);
+    const timed=slices.length===2&&first.startMinute>0&&first.startMinute+first.durationMinutes===1440&&
+      first.durationMinutes+ending.durationMinutes<=1440;
+    if(!allDay&&!timed)continue;
+    grouped.set(first.id,{event:first,ending,allDay});
+    for(const slice of slices.slice(1))consumed.add(slice.id);
+  }
+  return events.flatMap(event=>consumed.has(event.id)?[]:[grouped.get(event.id)??{
+    event,ending:event,allDay:event.startMinute===0&&event.durationMinutes===1440,
+  }]);
+}
+
 /** Deterministic local floating-time ICS; no remote account data or HTML. */
 export function exportICS(events:ReadonlyArray<FixedEvent>,includeDetails=false):string{
   if(events.length>5000)throw Error("Too many calendar events to export");
   const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Agent-to-Entrepreneurship//Local Calendar//EN","CALSCALE:GREGORIAN"];
   const stamp=new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}/,"");
-  for(const event of events){
-    const slot=validateFixedSlot(event.day,event.startMinute,event.durationMinutes);
-    lines.push("BEGIN:VEVENT","UID:"+event.id+"@ate.local","DTSTAMP:"+stamp,
+  for(const {event,ending,allDay} of exportOccurrences(events)){
+    lines.push("BEGIN:VEVENT","UID:"+exportUid(event),"DTSTAMP:"+stamp,
       "SUMMARY:"+encodeText(validateFixedTitle(event.title)));
     if(includeDetails&&event.details){
       const details=parseFixedDetails(event.details);
       if(details.location)lines.push("LOCATION:"+encodeText(details.location));
       if(details.notes)lines.push("DESCRIPTION:"+encodeText(details.notes));
     }
-    if(slot.startMinute===0&&slot.durationMinutes===1440){
-      lines.push("DTSTART;VALUE=DATE:"+formatDate(slot.day),
-        "DTEND;VALUE=DATE:"+formatDate(dayOffset(slot.day,1)));
+    if(allDay){
+      lines.push("DTSTART;VALUE=DATE:"+formatDate(event.day),
+        "DTEND;VALUE=DATE:"+formatDate(dayOffset(ending.day,1)));
     }else{
-      const end=slot.startMinute+slot.durationMinutes;
-      lines.push("DTSTART:"+formatDate(slot.day)+"T"+formatMinute(slot.startMinute),
-        "DTEND:"+formatDate(end===1440?dayOffset(slot.day,1):slot.day)+"T"+formatMinute(end===1440?0:end));
+      const end=ending.startMinute+ending.durationMinutes;
+      lines.push("DTSTART:"+formatDate(event.day)+"T"+formatMinute(event.startMinute),
+        "DTEND:"+formatDate(end===1440?dayOffset(ending.day,1):ending.day)+"T"+formatMinute(end===1440?0:end));
     }
     lines.push("END:VEVENT");
   }
