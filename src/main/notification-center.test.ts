@@ -47,6 +47,41 @@ describe("DASH-07 local notification snapshot",()=>{
     expect(n.snapshot(data,clock).items.map(x=>x.detail))
       .toEqual(["已逾期 · 2026-12-03 12:00","今天截止 · 2026-12-03"]);
   });
+  it("uses a verified official instant and coalesces the matching date-only deadline",()=>{
+    const center=new NotificationCenter();
+    const official=new Date(2026,11,3,12,0,30,250);
+    const canvas={...source,officialDueAt:official.toISOString()};
+    const data=inputs({
+      tasks:()=>[task("assignment",{source:canvas}),task("cancelled",{source:canvas,localProgress:"cancelled"})],
+      canvasScope:{origin,accountId:7,courseIds:new Set([3])},
+    });
+    const before=center.snapshot(data,new Date(official.getTime()-1)).items;
+    expect(before.map(x=>x.detail)).toEqual(["今天官方截止 · 2026-12-03 12:00:30.250 · Canvas（上次同步，本机时间）"]);
+    const after=center.snapshot(data,official).items;
+    expect(after.map(x=>x.detail)).toEqual(["已过官方截止 · 2026-12-03 12:00:30.250 · Canvas（上次同步，本机时间）"]);
+    expect(after[0].id).toBe(before[0].id);
+    expect(after[0].target).toMatchObject({kind:"record",hit:{kind:"tasks",id:"assignment"}});
+    expect(center.snapshot({...data,canvasScope:null},official).items).toEqual([]);
+    expect(center.snapshot({...data,canvasScope:{origin,accountId:7,courseIds:new Set()}},official).items).toEqual([]);
+  });
+
+  it("does not invent an official time and keeps explicit same-day personal times distinct",()=>{
+    const center=new NotificationCenter();
+    const data=inputs({
+      tasks:()=>[
+        task("both",{source:{...source,officialDueAt:new Date(2026,11,3,10).toISOString()},dueMinute:780}),
+        task("legacy",{source:{...source,officialDueAt:"2026-12-03"}}),
+        task("invalid",{source:{...source,officialDueAt:"2026-11-31T17:00:00.000Z"}}),
+      ],
+      canvasScope:{origin,accountId:7,courseIds:new Set([3])},
+    });
+    const list=center.snapshot(data,clock).items;
+    expect(list.map(x=>x.detail)).toEqual([
+      "已过官方截止 · 2026-12-03 10:00 · Canvas（上次同步，本机时间）",
+      "今天截止 · 2026-12-03 13:00 · 个人","今天截止 · 2026-12-03","今天截止 · 2026-12-03",
+    ]);
+    expect(new Set(list.map(x=>x.id)).size).toBe(4);
+  });
   it("never reads mail without an active account, filters foreign/old/future records and returns no message ID",()=>{
     const n=new NotificationCenter(), read=vi.fn(()=>[
       mail(1),mail(2,"other@example.test"),mail(3,account,"2020-03-01T00:00:00Z"),

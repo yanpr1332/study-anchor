@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalStore } from "./local-store";
+import { NotificationCenter } from "./notification-center";
 import type { CanvasAssignment } from "../shared/canvas-model";
 
 const stores: LocalStore[] = [];
@@ -52,6 +53,27 @@ describe("Canvas assignment import into local task authority", () => {
     db.syncImportedCanvasAssignments(origin,12,base.courseId,[{...base,dueAt:null}]);
     expect(db.listTasks()[0].source).not.toHaveProperty("officialDueAt");
     expect(db.listTasks()[0].dueDate).toBe("2026-11-30");
+  });
+
+  it("updates the official notification after a same-day sync without resetting the personal notice",()=>{
+    const db=memory(),center=new NotificationCenter();
+    const original=new Date(2026,10,25,10).toISOString(),next=new Date(2026,10,25,12).toISOString();
+    const {taskId}=db.importCanvasAssignment(origin,12,{...base,dueAt:original});
+    db.updateTask({id:taskId,dueDate:"2026-11-27"});
+    const feed=()=>center.snapshot({
+      tasks:()=>db.listTasks(),canvasScope:{origin,accountId:12,courseIds:new Set([base.courseId])},
+      mailAccount:null,mail:()=>[],mailError:null,canvasError:null,cloudScope:null,
+    },new Date(2026,10,25,11)).items;
+    const [oldOfficial,personal]=feed();
+    expect(oldOfficial.detail).toContain("已过官方截止");
+    expect(personal.detail).toBe("即将截止 · 2026-11-27 · 个人");
+    db.syncImportedCanvasAssignments(origin,12,base.courseId,[{...base,dueAt:next}]);
+    const [newOfficial,unchangedPersonal]=feed();
+    expect(newOfficial.detail).toContain("今天官方截止 · 2026-11-25 12:00");
+    expect(newOfficial.id).not.toBe(oldOfficial.id);
+    expect(unchangedPersonal.id).toBe(personal.id);
+    db.syncImportedCanvasAssignments(origin,12,base.courseId,[{...base,dueAt:null}]);
+    expect(feed().map(x=>x.id)).toEqual([personal.id]);
   });
 
   it("does not present date-only, time-zone-free or invalid input as an official instant",()=>{
