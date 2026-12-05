@@ -12,6 +12,7 @@ function loadPrefs():NoticePrefs{
 const DESKTOP_STATUS:Record<DesktopReminderStatus["phase"],string>={
   unsupported:"当前环境不支持系统提醒。",
   off:"本次运行未开启系统提醒。",
+  muted:"系统提醒已开启，但当前免打扰，不发送弹窗。",
   ready:"已开启，等待下一条提醒。系统通知权限尚未确认。",
   sending:"已请求系统显示提醒，正在等结果。",
   shown:"上次提醒由系统报告已显示。",
@@ -72,6 +73,8 @@ export default function NotificationCenter({enabled,isOpen,onOpenChange,onNaviga
   const [unreadOnly,setUnreadOnly]=useState(false);
   const [busy,setBusy]=useState(false);
   const [togglingDesktop,setTogglingDesktop]=useState(false);
+  const [quietReady,setQuietReady]=useState(false);
+  const [quietSaving,setQuietSaving]=useState(false);
   const [desktopError,setDesktopError]=useState("");
   const [error,setError]=useState("");
   prefsRef.current=prefs;
@@ -106,8 +109,31 @@ export default function NotificationCenter({enabled,isOpen,onOpenChange,onNaviga
     return ()=>{if(el?.open)el.close();};
   },[isOpen,refresh]);
 
+  useEffect(()=>{
+    let current=true;
+    setQuietReady(false);
+    if(enabled)void window.desktop.setDesktopReminderQuiet(prefsRef.current?.quiet??false)
+      .then(()=>{if(current){setQuietReady(true);void refresh();}})
+      .catch(()=>{if(current)setDesktopError("未能同步免打扰设置，请在通知中心重试。");});
+    return ()=>{current=false;};
+  },[enabled,refresh]);
+
+  async function toggleQuiet(next:boolean){
+    if(quietSaving||togglingDesktop)return;
+    setQuietSaving(true);setDesktopError("");
+    try{
+      const status=await window.desktop.setDesktopReminderQuiet(next);
+      update({...(prefsRef.current??prefs),quiet:next});
+      setQuietReady(true);
+      generation.current++;
+      setFeed(previous=>previous?{...previous,desktopReminder:status}:previous);
+      await refresh();
+    }catch{setDesktopError("未能切换免打扰，已保留原设置。");}
+    finally{setQuietSaving(false);}
+  }
+
   async function toggleDesktop(next:boolean){
-    if(togglingDesktop)return;
+    if(togglingDesktop||quietSaving||!quietReady)return;
     setTogglingDesktop(true);setDesktopError("");
     try{
       const status=await window.desktop.setDesktopReminder(next);
@@ -149,7 +175,7 @@ export default function NotificationCenter({enabled,isOpen,onOpenChange,onNaviga
     <button type="button" className="small-button notice-bell" aria-haspopup="dialog"
       disabled={!enabled} onClick={()=>onOpenChange(true)}>
       通知{!prefs.quiet&&unread>0&&<span className="notice-count" aria-label={unread+" 条未读"}>{unread}</span>}
-      {prefs.quiet&&<span className="notice-muted">角标已隐藏</span>}
+      {prefs.quiet&&<span className="notice-muted">免打扰</span>}
     </button>
     {isOpen&&<dialog className="notice-dialog" ref={dialog} aria-labelledby="notice-heading"
       onCancel={event=>{event.preventDefault();if(!checking.current)close();}}>
@@ -159,7 +185,8 @@ export default function NotificationCenter({enabled,isOpen,onOpenChange,onNaviga
       <p>标为已读只影响这个面板，不会把邮件标为已读。</p>
       <div className="notice-actions">
         <label><input type="checkbox" checked={prefs.quiet}
-          onChange={event=>update({...prefs,quiet:event.target.checked})}/>隐藏未读角标</label>
+          disabled={quietSaving||togglingDesktop}
+          onChange={event=>void toggleQuiet(event.target.checked)}/>免打扰（暂停系统提醒并隐藏未读角标）</label>
         <label><input type="checkbox" checked={unreadOnly}
           onChange={event=>setUnreadOnly(event.target.checked)}/>只显示未读</label>
         <button type="button" className="small-button" disabled={!unread||busy}
@@ -170,7 +197,7 @@ export default function NotificationCenter({enabled,isOpen,onOpenChange,onNaviga
       {error&&<p role="alert">{error}</p>}
       {!feed&&!error&&<p role="status">正在读取本机提醒…</p>}
       <DesktopReminderSettings status={feed?.desktopReminder??null}
-        busy={togglingDesktop} onChange={next=>void toggleDesktop(next)}/>
+        busy={togglingDesktop||quietSaving||!quietReady} onChange={next=>void toggleDesktop(next)}/>
       {desktopError&&<p role="alert">{desktopError}</p>}
       {feed&&<NoticeGroups feed={feed} prefs={prefs} unreadOnly={unreadOnly} busy={busy}
         onRead={id=>read([id])} onOpen={item=>void go(item)}/>}

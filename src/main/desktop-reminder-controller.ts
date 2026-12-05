@@ -19,6 +19,7 @@ function localDay(now:Date):string {
 /** Opt-in for a single run, no data sent to the OS except static generic text. */
 export class DesktopReminderController {
   private enabled=false;
+  private quiet=false;
   private scannedAt=0;
   private requestedAt=0;
   private phase:DesktopReminderPhase="ready";
@@ -30,7 +31,7 @@ export class DesktopReminderController {
   status():DesktopReminderStatus {
     let supported=false;
     try{supported=this.host.isSupported();}catch{/* Capability not available. */}
-    const phase=!supported?"unsupported":!this.enabled?"off":
+    const phase=!supported?"unsupported":!this.enabled?"off":this.quiet?"muted":
       this.phase==="sending"&&this.now().getTime()-this.requestedAt>=CONFIRMATION_MS?"unconfirmed":this.phase;
     return {enabled:supported&&this.enabled,phase};
   }
@@ -46,8 +47,21 @@ export class DesktopReminderController {
     return this.status();
   }
 
+  setQuiet(raw:unknown):DesktopReminderStatus {
+    if(typeof raw!=="boolean")throw Error("Desktop reminder quiet mode must be a boolean");
+    if(this.quiet!==raw){
+      this.quiet=raw;
+      this.attempt++;
+      this.dismissCurrent();
+      this.phase="ready";
+      // Resume from now; quiet-mode reminders remain in the in-app feed.
+      this.scannedAt=this.now().getTime();
+    }
+    return this.status();
+  }
+
   tick():void {
-    if(!this.enabled||this.status().phase==="unsupported")return;
+    if(this.quiet||!this.enabled||this.status().phase==="unsupported")return;
     const now=this.now(),stamp=now.getTime(),last=this.scannedAt;
     if(!Number.isFinite(stamp)||stamp<=last)return;
     this.scannedAt=stamp;

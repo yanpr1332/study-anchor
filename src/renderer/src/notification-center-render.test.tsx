@@ -21,7 +21,7 @@ describe("local notification center surface",()=>{
     const html=renderToStaticMarkup(<NotificationCenter enabled isOpen refreshSignal={0}
       onOpenChange={()=>{}} onNavigate={()=>{}}/>);
     expect(html).toContain('aria-labelledby="notice-heading"');
-    expect(html).toContain("隐藏未读角标");
+    expect(html).toContain("免打扰（暂停系统提醒并隐藏未读角标）");
     expect(html).toContain("全部标为已读");
     expect(html).toContain("不会把邮件标为已读");
   });
@@ -37,6 +37,7 @@ describe("local notification center surface",()=>{
   it("renders actual OS delivery states without implying that permission was granted",()=>{
     for(const [phase,message] of [
       ["ready","系统通知权限尚未确认"],
+      ["muted","当前免打扰，不发送弹窗"],
       ["failed","投递失败"],
       ["unsupported","当前环境不支持"],
       ["unconfirmed","系统未确认"],

@@ -8,7 +8,7 @@ export type NoticeTarget=
 export interface LocalNotice {
   id:string;kind:NoticeKind;title:string;detail:string;target:NoticeTarget;
 }
-export type DesktopReminderPhase="unsupported"|"off"|"ready"|"sending"|"shown"|"failed"|"unconfirmed"|"scan-failed";
+export type DesktopReminderPhase="unsupported"|"off"|"muted"|"ready"|"sending"|"shown"|"failed"|"unconfirmed"|"scan-failed";
 export interface DesktopReminderStatus {enabled:boolean;phase:DesktopReminderPhase}
 export type NoticeFeed={
   items:LocalNotice[];unavailable:NoticeKind[];capped:boolean;

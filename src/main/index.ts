@@ -387,6 +387,11 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return desktopTray.take();
   });
+  handle(IPC_CHANNELS.appDesktopReminderSetQuiet,(event,quiet:unknown)=>{
+    requireTrustedSender(event);
+    if(quitting)throw Error("Application is quitting");
+    return desktopReminder.setQuiet(quiet);
+  });
   handle(IPC_CHANNELS.appDesktopReminderSetEnabled,(event,enabled:unknown)=>{
     requireTrustedSender(event);
     if(quitting)throw Error("Application is quitting");

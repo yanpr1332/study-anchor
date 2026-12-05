@@ -94,6 +94,7 @@ const desktopApi = Object.freeze({
     },
   }),
   notifications: () => ipcRenderer.invoke(IPC_CHANNELS.appNotifications) as Promise<NoticeFeed>,
+  setDesktopReminderQuiet:(quiet:boolean)=>ipcRenderer.invoke(IPC_CHANNELS.appDesktopReminderSetQuiet,quiet) as Promise<DesktopReminderStatus>,
   setDesktopReminder:(enabled:boolean)=>ipcRenderer.invoke(IPC_CHANNELS.appDesktopReminderSetEnabled,enabled) as Promise<DesktopReminderStatus>,
   quickCapture: (input:QuickCaptureInput) => ipcRenderer.invoke(IPC_CHANNELS.appQuickCapture,input) as Promise<QuickCaptureResult>,
   searchLocal: (query:string) => ipcRenderer.invoke(IPC_CHANNELS.appSearch,query) as Promise<GlobalSearchResult>,
