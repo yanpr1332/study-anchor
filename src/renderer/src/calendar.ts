@@ -31,6 +31,16 @@ export function formatDueDate(key: string | null): string {
   return `${year}年${Number(month)}月${Number(day)}日`;
 }
 
+/** Keep the external assignment instant distinct from the personal day. */
+export function formatCanvasDeadline(iso:string|undefined):string|null {
+  if(!iso)return null;
+  const date=new Date(iso);
+  if(!Number.isFinite(date.getTime()))return null;
+  const hh=String(date.getHours()).padStart(2,"0"),mm=String(date.getMinutes()).padStart(2,"0");
+  const seconds=date.getSeconds(),ss=seconds?":"+String(seconds).padStart(2,"0"):"";
+  return `Canvas 截止（上次同步）· ${localDateKey(date)} ${hh}:${mm}${ss}（本机时间）`;
+}
+
 /** Explicitly label the selected civil day; today is a separate marker. */
 export function formatCalendarSelection(key: string): string {
   const [year, month, day] = key.split("-").map(Number);

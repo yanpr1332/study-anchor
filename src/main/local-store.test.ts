@@ -509,6 +509,17 @@ describe("local-first SQLite store", () => {
           completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1)),
           created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         );
+        -- The v4 profile also already had Canvas assignment links from v2/v3.
+        CREATE TABLE canvas_assignment_links (
+          instance_origin TEXT NOT NULL, account_id INTEGER NOT NULL,
+          course_id INTEGER NOT NULL, assignment_id INTEGER NOT NULL,
+          task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+          remote_title TEXT NOT NULL, remote_due_date TEXT, source_url TEXT,
+          last_synced_at TEXT NOT NULL, missing INTEGER NOT NULL DEFAULT 0,
+          visible INTEGER NOT NULL DEFAULT 1, hidden_at TEXT, retention_expires_at TEXT,
+          override_title INTEGER NOT NULL DEFAULT 0, override_due INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(instance_origin,account_id,course_id,assignment_id)
+        );
         CREATE TABLE mail_candidate_reviews (
           account TEXT NOT NULL, uid_validity INTEGER NOT NULL CHECK(uid_validity>0),
           uid INTEGER NOT NULL CHECK(uid>0), decision TEXT NOT NULL CHECK(decision IN ('ignored','accepted')),
@@ -528,6 +539,7 @@ describe("local-first SQLite store", () => {
       `);
       old.close();
       const next = new LocalStore(file);
+      expect(next.listTasks()).toEqual([]);
       expect(next.listFocusSessions()[0]).toMatchObject({
         title:"专注学习",timeSource:"estimated",points:25,
       });

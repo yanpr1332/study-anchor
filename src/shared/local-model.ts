@@ -39,6 +39,8 @@ export interface CanvasTaskSource {
   assignmentId: number;
   sourceUrl: string | null;
   lastSyncedAt: string;
+  /** Last observed official instant. Independent of the personal due date. */
+  officialDueAt?: string;
 }
 
 export interface LocalTask {
@@ -77,7 +79,7 @@ export interface UpdateTaskInput {
   completed?: boolean;
 }
 
-export const LOCAL_DB_SCHEMA_VERSION=18;
+export const LOCAL_DB_SCHEMA_VERSION=19;
 export type FocusEarlyExit="manual"|"protection";
 export type FocusOutcome="completed"|FocusEarlyExit|"unknown";
 export interface FocusCompletionInput {

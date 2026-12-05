@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import type { FocusSession, FocusSummary, LocalTask, TaskPriority,
   FocusGuardMode,FocusGuardListMode,FocusGuardStatus,FocusEarlyExit } from "../../shared/local-model";
 import {TASK_STATUS_LABELS,isActionableTask,taskStatus,type TaskStatus} from "../../shared/local-model";
-import { formatCalendarSelection, formatDueDate, localDateKey, monthCells } from "./calendar";
+import { formatCalendarSelection, formatCanvasDeadline, formatDueDate, localDateKey, monthCells } from "./calendar";
 import { parseFocusMinutes } from "./focus-duration";
 import { focusCalendarSegments } from "./focus-calendar";
 import FocusInsightsPanel from "./FocusInsightsPanel";
@@ -352,6 +352,7 @@ function TaskRow({
           {task.hasUnmetDependencies&&!task.completed&&<span className="muted-tag">前置任务未就绪</span>}
           <span className={`priority ${task.priority}`}>{task.priority === "high" ? "高优先级" : task.priority === "normal" ? "普通" : "低优先级"}</span>
         </div>
+        {task.source?.officialDueAt&&<p className="source-mark">{formatCanvasDeadline(task.source.officialDueAt)}</p>}
         {task.source && <p className="source-mark">Canvas 来源：${task.source.instanceUrl} · 课程 ${task.source.courseId} · 作业 ${task.source.assignmentId}</p>}
         {task.description && <p>{task.description}</p>}
         {!task.visible && <p className="hidden-expiry">已隐藏 · 本机保留至 {task.retentionExpiresAt ? new Date(task.retentionExpiresAt).toLocaleDateString("zh-CN") : "尚未设置"}</p>}
@@ -895,7 +896,8 @@ export default function App() {
                   <form onSubmit={(event) => void saveTask(event)}>
                     <label>任务名称<input required maxLength={120} autoComplete="off" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：完成项目报告" /></label>
                     <label>备注<textarea rows={4} maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="补充信息（可选）" /></label>
-                    <label>截止日期<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>
+                    <label>{editedTask?.source?"个人截止日期":"截止日期"}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>
+                    {editedTask?.source?.officialDueAt&&<p className="privacy-note">{formatCanvasDeadline(editedTask.source.officialDueAt)}。编辑个人日期不会更改 Canvas 截止时间。</p>}
                     <label>优先级<select value={priority} onChange={(event) => setPriority(event.target.value as TaskPriority)}><option value="low">低</option><option value="normal">普通</option><option value="high">高</option></select></label>
                     <button className="primary-button full-width" disabled={busy || runtime !== "connected"} type="submit">{busy ? "保存中…" : editingId ? "保存修改" : "创建任务"}</button>
                     {editingId && <button className="secondary-button full-width" type="button" onClick={resetTaskForm}>取消编辑</button>}

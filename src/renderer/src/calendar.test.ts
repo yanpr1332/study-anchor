@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCalendarSelection, formatDueDate, localDateKey, monthCells } from "./calendar";
+import { formatCanvasDeadline, formatCalendarSelection, formatDueDate, localDateKey, monthCells } from "./calendar";
 
 describe("local calendar", () => {
   it("formats local civil dates without UTC day shifts", () => {
@@ -19,4 +19,12 @@ describe("local calendar", () => {
     expect(dates[0].key).toBe("2026-10-26");
     expect(dates.some((date) => date.key === "2026-11-25" && date.currentMonth)).toBe(true);
   });
+});
+
+it("formats an official Canvas instant in device-local time without guessing a missing time",()=>{
+  const iso=new Date(2026,10,25,20,5).toISOString();
+  expect(formatCanvasDeadline(iso)).toBe("Canvas 截止（上次同步）· 2026-11-25 20:05（本机时间）");
+  expect(formatCanvasDeadline(new Date(2026,10,25,23,59,59).toISOString())).toContain("23:59:59");
+  expect(formatCanvasDeadline(undefined)).toBeNull();
+  expect(formatCanvasDeadline("not a timestamp")).toBeNull();
 });
