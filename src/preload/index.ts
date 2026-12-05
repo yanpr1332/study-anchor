@@ -462,8 +462,8 @@ const desktopApi = Object.freeze({
     cardEvidenceHistory: (id:string) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeCardEvidenceHistory,id) as Promise<ReviewCardEvidenceHistory[]>,
     removeCard: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeRemoveCard,id) as Promise<boolean>,
-    reviewCard: (id: string, rating: ReviewRating) =>
-      ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewCard,id,rating) as Promise<KnowledgeReviewCard>,
+    reviewCard: (id: string, rating: ReviewRating, expectedUpdatedAt:string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewCard,id,rating,expectedUpdatedAt) as Promise<KnowledgeReviewCard>,
     confirmReviewTask:(input:ReviewTaskConfirm)=>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewTask,input) as Promise<ReviewTaskResult>,
     progress: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewProgress) as Promise<ReviewProgress>,

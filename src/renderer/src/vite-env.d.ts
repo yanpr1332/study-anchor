@@ -313,7 +313,7 @@ declare global {
         rebindCard: (input:ReviewCardRebindInput) => Promise<KnowledgeReviewCard>;
         cardEvidenceHistory: (id:string) => Promise<ReviewCardEvidenceHistory[]>;
         removeCard: (id: string) => Promise<boolean>;
-        reviewCard: (id: string, rating: ReviewRating) => Promise<KnowledgeReviewCard>;
+        reviewCard: (id: string, rating: ReviewRating, expectedUpdatedAt:string) => Promise<KnowledgeReviewCard>;
         confirmReviewTask:(input:import("../../shared/review-task-model").ReviewTaskConfirm)=>
           Promise<import("../../shared/review-task-model").ReviewTaskResult>;
         progress: () => Promise<ReviewProgress>;

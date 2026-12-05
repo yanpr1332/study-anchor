@@ -157,6 +157,7 @@ export interface KnowledgePassage {
   pageNumber: number | null;
   body: string;
 }
+export const REVIEW_CARD_CHANGED="卡片已更新，请重新核对题目和答案后再评分。";
 export type ReviewRating = "again" | "hard" | "good" | "easy";
 export interface KnowledgeReviewCard {
   id: string;

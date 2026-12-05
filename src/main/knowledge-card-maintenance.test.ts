@@ -57,6 +57,18 @@ describe("KB-006 review cards, editing and explicit evidence re-confirmation",()
     expect(store.listCards()[0].question).toBe("What strand?");
   });
 
+  it("does not record a rating against a question edited after the learner opened it",()=>{
+    const {store}=fixture();
+    const source=store.importText(md("DNA polymerase template strand.")).document;
+    const card=store.createCard({documentId:source.id,sourceOrdinal:0,
+      question:"Old question",answer:"Old answer"},NOW);
+    const revised=store.editCard(edit(card.id,card.updatedAt,"New question","New answer"),NEXT);
+    expect(()=>store.reviewCard(card.id,"good",NEXT,card.updatedAt)).toThrow("卡片已更新");
+    expect(store.progress(NEXT)).toMatchObject({due:1,reviewedToday:0});
+    expect(store.reviewCard(card.id,"good",NEXT,revised.updatedAt)).toMatchObject({reviewCount:1});
+    expect(store.reviewCard(card.id,"easy",NEXT,revised.updatedAt)).toMatchObject({reviewCount:1});
+  });
+
   it("rejects invalid/malicious shapes and source confirmation without explicit consent",()=>{
     const {store}=fixture();
     const doc=store.importText(md("Energy conversion in mitochondria.")).document;
