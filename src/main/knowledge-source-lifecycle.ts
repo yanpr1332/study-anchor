@@ -93,6 +93,7 @@ export async function relinkPickedKnowledgeSource(
     typeof raw.expectedRevision!=="number"||!Number.isSafeInteger(raw.expectedRevision)||raw.expectedRevision<1)
     throw Error("无效的资料定位请求。");
   const doc=store.getDocument(requireKnowledgeId(raw.documentId));
+  if(doc.sourceKind==="web-excerpt")throw Error("网页摘录没有外部文件，不会访问网页。");
   if(isOwnedNoteSource(doc.sourcePath))throw Error("本机笔记没有外部源文件。");
   if(doc.format==="ocr-image"||doc.format==="ocr-pdf")throw Error("扫描件已移动。请从新位置重新进行本机识别。");
   if(doc.format==="docx")throw Error("Word 快照仅包含抽取正文，不能校验原文件完全一致。请从新位置另行导入。");
@@ -125,6 +126,10 @@ export async function auditKnowledgeSources(
       ...(doc.format==="docx"||doc.format==="ocr-image"||doc.format==="ocr-pdf"?{relinkUnsupported:true}:{}),
       ...(doc.format==="ocr-image"||doc.format==="ocr-pdf"?{refreshUnsupported:true}:{}),
     };
+    if(doc.sourceKind==="web-excerpt"){
+      results.push({...entry,status:"web-excerpt"});
+      continue;
+    }
     if(isOwnedNoteSource(doc.sourcePath)){
       results.push({...entry,status:"local-note"});
       continue;
@@ -184,6 +189,10 @@ export async function refreshAuditedKnowledgeSources(
     try{
       const doc=store.getDocument(request.documentId);
       title=doc.title;
+      if(doc.sourceKind==="web-excerpt"){
+        items.push({documentId:doc.id,title,status:"failed",reason:"网页摘录是本机快照，不访问原网页"});
+        continue;
+      }
       if(isOwnedNoteSource(doc.sourcePath)){
         items.push({documentId:doc.id,title,status:"failed",reason:"本机笔记没有外部源文件"});
         continue;

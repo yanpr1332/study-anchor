@@ -28,6 +28,7 @@ export const IPC_CHANNELS = {
   knowledgeOcrImage:"knowledge:ocr-image",
   knowledgeCancelOcr:"knowledge:cancel-ocr",
   knowledgePreviewOcrImage:"knowledge:preview-ocr-image",
+  knowledgeImportWebExcerpt:"knowledge:import-web-excerpt",
   knowledgePassage: "knowledge:passage",
   knowledgeImport: "knowledge:import",
   knowledgeFolderPreview:"knowledge:folder-preview",

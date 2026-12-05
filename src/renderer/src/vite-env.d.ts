@@ -285,6 +285,7 @@ declare global {
         previewOcrImage:(source:string|{id:string;pageNumber:number})=>Promise<string|null>;
         get: (id: string) => Promise<KnowledgeSnapshot>;
         passage: (id: string, ordinal: number) => Promise<KnowledgePassage>;
+        importWebExcerpt:(input:import("../../shared/web-excerpt").WebExcerptInput)=>Promise<{document:KnowledgeDocument;changed:boolean}>;
         importFile: () => Promise<{document:KnowledgeDocument;changed:boolean}|null>;
         importBatch: () => Promise<KnowledgeBatchImportResult|null>;
         previewFolder:()=>Promise<KnowledgeFolderPreview|null>;

@@ -14,6 +14,7 @@ const auditLabel:Record<KnowledgeSourceAuditEntry["status"],string>={
   unreadable:"当前无法安全读取（已导入快照保留）",
   stale:"检查时资料已更新，请重新检查",
   "local-note":"本机笔记，无外部源文件",
+  "web-excerpt":"本机网页摘录，不访问原网页",
 };
 
 export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
