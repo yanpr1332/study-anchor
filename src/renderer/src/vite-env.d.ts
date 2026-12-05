@@ -85,6 +85,7 @@ declare global {
       notifications: () => Promise<import("../../shared/notification-center-model").NoticeFeed>;
       setDesktopReminderQuiet:(quiet:boolean)=>Promise<import("../../shared/notification-center-model").DesktopReminderStatus>;
       setDesktopReminder:(enabled:boolean)=>Promise<import("../../shared/notification-center-model").DesktopReminderStatus>;
+      setPersonalDesktopReminder:(enabled:boolean)=>Promise<import("../../shared/notification-center-model").DesktopReminderStatus>;
       quickCapture: (input:import("../../shared/quick-capture-model").QuickCaptureInput) =>
         Promise<import("../../shared/quick-capture-model").QuickCaptureResult>;
       searchLocal: (query:string) => Promise<import("../../shared/global-search-model").GlobalSearchResult>;

@@ -5,11 +5,13 @@ import {dayOffset} from "../shared/planning-model";
 export const DESKTOP_REMINDER_POLL_MS=15_000;
 const MAX_DELAY_MS=90_000;
 const CONFIRMATION_MS=10_000;
-type Outcome="shown"|"failed";
+export type DesktopReminderOutcome="shown"|"failed";
+export type DesktopReminderCandidate=Pick<FixedReminderCandidate,"day"|"startMinute"|"minutes">;
 interface ReminderHost {
   isSupported:()=>boolean;
-  candidates:(first:string,last:string)=>readonly FixedReminderCandidate[];
-  showGeneric:(report:(outcome:Outcome)=>void)=>()=>void;
+  candidates:(first:string,last:string)=>readonly DesktopReminderCandidate[];
+  resolveDeadline?:(day:string,minute:number)=>number|null;
+  showGeneric:(report:(outcome:DesktopReminderOutcome)=>void)=>()=>void;
 }
 function localDay(now:Date):string {
   return [now.getFullYear(),String(now.getMonth()+1).padStart(2,"0"),
@@ -71,7 +73,7 @@ export class DesktopReminderController {
     let due=false;
     try {
       due=this.host.candidates(day,dayOffset(day,2)).some(rule=>{
-        const start=fixedReminderStart(rule.day,rule.startMinute);
+        const start=(this.host.resolveDeadline??fixedReminderStart)(rule.day,rule.startMinute);
         return start!==null&&start-rule.minutes*60_000>last&&
           fixedReminderState(start,rule.minutes,stamp)==="due";
       });

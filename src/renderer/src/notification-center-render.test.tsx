@@ -50,3 +50,12 @@ describe("local notification center surface",()=>{
     }
   });
 });
+
+
+it("labels personal-system consent separately from fixed-event system consent",()=>{
+  const html=renderToStaticMarkup(<DesktopReminderSettings source="个人任务" busy={false}
+    status={{enabled:false,phase:"off"}} onChange={()=>{}}/>);
+  expect(html).toContain("本次运行启用个人任务系统提醒");
+  expect(html).not.toContain("固定事项");
+  expect(html).not.toContain('checked=""');
+});

@@ -112,6 +112,24 @@ describe("personal local deadline time",()=>{
     expect(()=>db.updateTask({id:taskId,reminderMinutes:[30]})).toThrow("Canvas");
   });
 
+  it("projects only bounded active personal timings to the native reminder scheduler",()=>{
+    const db=local();
+    const task=db.createTask({title:"Private title",description:"Private notes",dueDate:today,dueMinute:1439,reminderMinutes:[60,15]});
+    db.createTask({title:"No reminder",dueDate:today,dueMinute:1200});
+    db.createTask({title:"Out of range",dueDate:"2026-12-12",dueMinute:1200,reminderMinutes:[30]});
+    db.importCanvasAssignment("https://canvas.example.test",1,{
+      id:1,courseId:2,name:"Canvas task",dueAt:"2026-12-06T11:30:00Z",htmlUrl:null,pointsPossible:null,
+    });
+    const get=()=>db.listPersonalReminderCandidates(today,"2026-12-07");
+    expect(get()).toEqual([{day:today,startMinute:1439,minutes:15},{day:today,startMinute:1439,minutes:60}]);
+    db.setTaskStatus({id:task.id,status:"in_progress",expectedStatus:"todo"});
+    expect(get()).toHaveLength(2);
+    db.setTaskStatus({id:task.id,status:"deferred",expectedStatus:"in_progress"});
+    expect(get()).toEqual([]);
+    db.setTaskStatus({id:task.id,status:"completed",expectedStatus:"deferred"});
+    expect(get()).toEqual([]);
+  });
+
   it("uses same-day deadline ordering and rejects edited, stale and AI slots beyond the minute",()=>{
     const db=local(),p=planner();
     const untimed=db.createTask({title:"Untimed",priority:"high",dueDate:today});

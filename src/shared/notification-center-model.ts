@@ -13,6 +13,7 @@ export interface DesktopReminderStatus {enabled:boolean;phase:DesktopReminderPha
 export type NoticeFeed={
   items:LocalNotice[];unavailable:NoticeKind[];capped:boolean;
   desktopReminder?:DesktopReminderStatus;
+  personalDesktopReminder?:DesktopReminderStatus;
 };
 
 export const NOTICE_PREF_KEY="study-anchor.notification-center/1";

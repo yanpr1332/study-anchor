@@ -1,3 +1,4 @@
+import {personalDeadlineInstant} from "../shared/task-reminder-model";
 import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task-attachment-model";
 import {readPickedTaskAttachment,saveTaskAttachmentCopy} from "./task-attachment-files";
 import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
@@ -67,7 +68,7 @@ import {AIProjectContextCoordinator,contextSnapshots} from "./ai/ai-project-cont
 import {globalSearch} from "./global-search";
 import {quickCapture} from "./quick-capture";
 import {NotificationCenter} from "./notification-center";
-import {DesktopReminderController,DESKTOP_REMINDER_POLL_MS} from "./desktop-reminder-controller";
+import {DesktopReminderController,DESKTOP_REMINDER_POLL_MS,type DesktopReminderOutcome} from "./desktop-reminder-controller";
 import {DesktopTrayController} from "./desktop-tray-controller";
 import {TRAY_WINDOWS_1X,TRAY_WINDOWS_2X,TRAY_MAC_1X,TRAY_MAC_2X} from "./desktop-tray-icon";
 import {parseAIProjectSourceGrant} from "../shared/ai-project-model";
@@ -282,23 +283,33 @@ function purgeSignedInTeamHistory():void{
   }
 }
 const notificationCenter=new NotificationCenter();
+const nativeReminderSupported=()=>
+  (process.platform==="win32"||process.platform==="darwin")&&Notification.isSupported();
+function showGenericReminder(kind:"fixed"|"personal",reportOutcome:(outcome:DesktopReminderOutcome)=>void):()=>void{
+  const notice=new Notification({
+    title:"Study Anchor",
+    body:kind==="fixed"?"有固定事项即将开始。打开 Study Anchor 的通知中心查看。":
+      "有个人任务即将截止。打开 Study Anchor 的通知中心查看。",
+    silent:true,
+  });
+  notice.once("show",()=>reportOutcome("shown"));
+  notice.once("failed",()=>reportOutcome("failed"));
+  notice.show();
+  return ()=>{
+    notice.removeAllListeners();
+    notice.close();
+  };
+}
 const desktopReminder=new DesktopReminderController({
-  isSupported:()=>(process.platform==="win32"||process.platform==="darwin")&&Notification.isSupported(),
+  isSupported:nativeReminderSupported,
   candidates:(first,last)=>fixedCalendar().listReminderCandidates(first,last),
-  showGeneric:reportOutcome=>{
-    const notice=new Notification({
-      title:"Study Anchor",
-      body:"有固定事项即将开始。打开 Study Anchor 的通知中心查看。",
-      silent:true,
-    });
-    notice.once("show",()=>reportOutcome("shown"));
-    notice.once("failed",()=>reportOutcome("failed"));
-    notice.show();
-    return ()=>{
-      notice.removeAllListeners();
-      notice.close();
-    };
-  },
+  showGeneric:report=>showGenericReminder("fixed",report),
+});
+const personalDesktopReminder=new DesktopReminderController({
+  isSupported:nativeReminderSupported,
+  candidates:(first,last)=>localStore().listPersonalReminderCandidates(first,last),
+  resolveDeadline:personalDeadlineInstant,
+  showGeneric:report=>showGenericReminder("personal",report),
 });
 let desktopReminderTimer:ReturnType<typeof setInterval>|null=null;
 function cloudNoticeScope():string|null{
@@ -390,12 +401,19 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.appDesktopReminderSetQuiet,(event,quiet:unknown)=>{
     requireTrustedSender(event);
     if(quitting)throw Error("Application is quitting");
-    return desktopReminder.setQuiet(quiet);
+    const status=desktopReminder.setQuiet(quiet);
+    personalDesktopReminder.setQuiet(quiet);
+    return status;
   });
   handle(IPC_CHANNELS.appDesktopReminderSetEnabled,(event,enabled:unknown)=>{
     requireTrustedSender(event);
     if(quitting)throw Error("Application is quitting");
     return desktopReminder.setEnabled(enabled);
+  });
+  handle(IPC_CHANNELS.appPersonalDesktopReminderSetEnabled,(event,enabled:unknown)=>{
+    requireTrustedSender(event);
+    if(quitting)throw Error("Application is quitting");
+    return personalDesktopReminder.setEnabled(enabled);
   });
   handle(IPC_CHANNELS.appNotifications,(event)=>{
     requireTrustedSender(event);
@@ -412,7 +430,7 @@ function registerIpcHandlers(): void {
         ?{scope:JSON.stringify([canvasIdentity.origin,canvasIdentity.accountId]),at:canvas.lastAttempt}:null,
       cloudScope:cloudNoticeScope(),
     });
-    return {...feed,desktopReminder:desktopReminder.status()};
+    return {...feed,desktopReminder:desktopReminder.status(),personalDesktopReminder:personalDesktopReminder.status()};
   });
   handle(IPC_CHANNELS.appQuickCapture,(event,input:unknown)=>{
     requireTrustedSender(event);
@@ -1861,7 +1879,7 @@ app.whenReady().then(async () => {
   if(process.platform==="win32"&&app.isPackaged)app.setAppUserModelId("org.studyanchor.desktop");
   registerIpcHandlers();
   createWindow();
-  desktopReminderTimer=setInterval(()=>desktopReminder.tick(),DESKTOP_REMINDER_POLL_MS);
+  desktopReminderTimer=setInterval(()=>{desktopReminder.tick();personalDesktopReminder.tick();},DESKTOP_REMINDER_POLL_MS);
   desktopReminderTimer.unref();
   report("APP_READY","app");
   coordinator().start(() => BrowserWindow.getAllWindows().length > 0);
@@ -1883,6 +1901,7 @@ app.on("before-quit", (event) => {
   quitting=true;
   if(desktopReminderTimer){clearInterval(desktopReminderTimer);desktopReminderTimer=null;}
   desktopReminder.close();
+  personalDesktopReminder.close();
   desktopTray.close();
   // Always relinquish focus-window elevation even if sync shutdown waits.
   focusGuard.close();
