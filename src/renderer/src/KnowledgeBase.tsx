@@ -165,6 +165,15 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
     return ()=>{active=false;};
   },[searchHit]);
 
+  function exportSelectedText(){
+    if(!selected)return;
+    const {id,revision}=selected;
+    void perform(async()=>{
+      const result=await window.desktop.knowledge.exportText({id,expectedRevision:revision});
+      if(result.saved)setNotice("已导出当前文本快照。原资料未修改。");
+    });
+  }
+
   async function importFile():Promise<void>{
     await perform(async()=>{
       const imported=await window.desktop.knowledge.importFile();
@@ -558,6 +567,10 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
                 onClick={()=>void deleteDocument()}>从知识库移除</button></div>
             <p className="privacy-note">{selected.sourceKind==="local-note"?"本机笔记，无外部源文件":"本机来源："+selected.sourcePath}
               {" · 文本快照版本 "+selected.revision}</p>
+            {(selected.format==="markdown"||selected.format==="text")&&<button className="small-button"
+              disabled={busy} type="button" onClick={exportSelectedText}>
+              另存 {selected.format==="markdown"?"Markdown":"TXT"} 快照
+            </button>}
             {passage?.pageNumber&&<p className="kb-page-citation">
               当前定位：PDF 第 {passage.pageNumber} 页 · 片段 #{passage.ordinal+1} · 第 {passage.revision} 版
             </p>}

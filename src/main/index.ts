@@ -1,3 +1,4 @@
+import {exportKnowledgeText} from "./knowledge-text-export";
 import {exportTaskCSV} from "../shared/task-csv";
 import {personalDeadlineInstant} from "../shared/task-reminder-model";
 import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task-attachment-model";
@@ -898,6 +899,21 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.knowledgeGet, (event,id:unknown) => {
     requireTrustedSender(event);
     return knowledge().getDocument(id);
+  });
+  handle(IPC_CHANNELS.knowledgeExportText,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Knowledge export requires a trusted window");
+    return exportKnowledgeText(input,{
+      get:id=>knowledge().getDocument(id),
+      pick:async({defaultPath,extension})=>{
+        const result=await dialog.showSaveDialog(owner,{
+          title:"另存资料的本机文本快照（不含附件或复习卡）",defaultPath,
+          filters:[{name:extension==="md"?"Markdown":"UTF-8 文本",extensions:extension==="md"?["md","markdown"]:["txt"]}],
+        });
+        return !result.canceled&&!owner.isDestroyed()?result.filePath??null:null;
+      },
+    });
   });
   handle(IPC_CHANNELS.knowledgePassage,(event,id:unknown,ordinal:unknown)=>{
     requireTrustedSender(event);

@@ -270,6 +270,7 @@ declare global {
         createEdge: (input:GraphEdgeInput) => Promise<GraphEdge>;
         deleteEdge: (id:string) => Promise<boolean>;
         documents: () => Promise<KnowledgeDocument[]>;
+        exportText:(input:{id:string;expectedRevision:number})=>Promise<{saved:boolean}>;
         get: (id: string) => Promise<KnowledgeSnapshot>;
         passage: (id: string, ordinal: number) => Promise<KnowledgePassage>;
         importFile: () => Promise<{document:KnowledgeDocument;changed:boolean}|null>;
