@@ -1,4 +1,5 @@
-import type {AIReviewPrepare,AIReviewDraft,AIReviewSave} from "../shared/knowledge-ai-card";
+import type {ReviewMistake,ReviewMistakeSave} from "../shared/review-mistake-model";
+import type {AIReviewSelection,AIReviewDraft,AIReviewSave} from "../shared/knowledge-ai-card";
 import type {TaskCSVImportResult,TaskCSVExportResult} from "../shared/task-csv";
 import type {GoalApplyInput,GoalDraft,GoalInput} from "../shared/ai-goal-model";
 import type {ReviewTaskConfirm,ReviewTaskResult} from "../shared/review-task-model";
@@ -294,7 +295,7 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.aiConfirm,approvalId) as Promise<AIAnswer>,
     cancel: () => ipcRenderer.invoke(IPC_CHANNELS.aiCancel) as Promise<AIStatus>,
     reviewCard:Object.freeze({
-      prepare:(input:AIReviewPrepare)=>ipcRenderer.invoke(IPC_CHANNELS.aiReviewCardPrepare,input) as Promise<AIPreview>,
+      prepare:(input:AIReviewSelection)=>ipcRenderer.invoke(IPC_CHANNELS.aiReviewCardPrepare,input) as Promise<AIPreview>,
       confirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiReviewCardConfirm,id) as Promise<AIReviewDraft>,
       save:(input:AIReviewSave)=>ipcRenderer.invoke(IPC_CHANNELS.aiReviewCardSave,input) as Promise<KnowledgeReviewCard>,
       cancel:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiReviewCardCancel,id) as Promise<{cancelled:true}>,
@@ -471,6 +472,10 @@ const desktopApi = Object.freeze({
     removeCard: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeRemoveCard,id) as Promise<boolean>,
     reviewCard: (id: string, rating: ReviewRating, expectedUpdatedAt:string) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewCard,id,rating,expectedUpdatedAt) as Promise<KnowledgeReviewCard>,
+    reviewMistakes:()=>ipcRenderer.invoke(IPC_CHANNELS.knowledgeMistakes) as Promise<ReviewMistake[]>,
+    saveReviewMistake:(input:ReviewMistakeSave)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeMistakeSave,input) as Promise<ReviewMistake>,
+    removeReviewMistake:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.knowledgeMistakeRemove,id) as Promise<boolean>,
     confirmReviewTask:(input:ReviewTaskConfirm)=>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewTask,input) as Promise<ReviewTaskResult>,
     progress: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewProgress) as Promise<ReviewProgress>,

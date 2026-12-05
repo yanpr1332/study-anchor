@@ -8,6 +8,7 @@ import {AIService} from "./ai-service";
 import {AIUsageLedger} from "./ai-usage";
 import {AIKeyVault} from "./ai-vault";
 import {AIReviewCards} from "./ai-review-cards";
+import {REVIEW_MISTAKE_ERRORS} from "../../shared/review-mistake-model";
 import {AI_REVIEW_ERRORS} from "../../shared/knowledge-ai-card";
 import type {AIAnswer,AIPrivateSettings} from "../../shared/ai-model";
 
@@ -107,4 +108,29 @@ describe("main-owned AI review card approvals",()=>{
       .toThrow(AI_REVIEW_ERRORS.expired);
     expect(f.store.listCards()).toEqual([]);
   });
+  it("previews only the actively chosen mistake and source; duplicate questions and deleted records block save",async()=>{
+    const f=await setup(),base=f.store.createCard({documentId:f.request.documentId,sourceOrdinal:0,
+      question:"OLD-QUESTION: please distinguish a planet",answer:modelDraft.answer,distractors:modelDraft.distractors},stamp);
+    const wrong=f.store.saveReviewMistake({cardId:base.id,expectedUpdatedAt:base.updatedAt,wrongChoice:"水星"},stamp);
+    f.store.saveReviewMistake({cardId:base.id,expectedUpdatedAt:base.updatedAt,wrongChoice:"木星"},stamp);
+    const preview=f.coordinator.prepare({mistakeId:wrong.id,kind:"choice"});
+    expect(preview.prompt).toContain('"误选":"水星"');
+    expect(preview.prompt).toContain(base.question);
+    for(const absent of ["木星",wrong.id,base.id,"OTHER-DOCUMENT-PRIVATE"])
+      expect(preview.prompt).not.toContain(absent);
+    expect(f.ask).not.toHaveBeenCalled();
+    const draft=await f.coordinator.confirm(preview.approvalId);
+    expect(()=>f.coordinator.save({...f.save(draft.id),question:base.question.toUpperCase()+"?"}))
+      .toThrow(REVIEW_MISTAKE_ERRORS.repeated);
+    const saved=f.coordinator.save(f.save(draft.id));
+    expect(saved.id).not.toBe(base.id);
+    expect(saved.evidence).toBe(quote);
+
+    const next=f.coordinator.prepare({mistakeId:wrong.id,kind:"choice"});
+    f.store.removeReviewMistake(wrong.id);
+    await expect(f.coordinator.confirm(next.approvalId)).rejects.toThrow(REVIEW_MISTAKE_ERRORS.unavailable);
+    expect(f.ask).toHaveBeenCalledTimes(1);
+    expect(f.store.listCards()).toHaveLength(2);
+  });
+
 });

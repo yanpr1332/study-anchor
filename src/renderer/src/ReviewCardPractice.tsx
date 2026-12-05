@@ -23,12 +23,16 @@ interface Props{
   card:KnowledgeReviewCard;
   busy:boolean;
   onRate:(rating:ReviewRating)=>void;
+  onSaveMistake?:(response:string)=>Promise<void>;
 }
 
 /** Free text stays in this component. Only the explicit mastery rating crosses IPC. */
-export default function ReviewCardPractice({card,busy,onRate}:Props){
+export default function ReviewCardPractice({card,busy,onRate,onSaveMistake}:Props){
   const [stage,setStage]=useState<ReviewStage>({kind:"closed"});
   const [draft,setDraft]=useState("");
+  const [savingMistake,setSavingMistake]=useState(false);
+  const [savedMistake,setSavedMistake]=useState<string|null>(null);
+  const [mistakeError,setMistakeError]=useState("");
   const instructions=useId();
   const open=useRef<HTMLButtonElement>(null);
   const field=useRef<HTMLTextAreaElement>(null);
@@ -46,7 +50,7 @@ export default function ReviewCardPractice({card,busy,onRate}:Props){
   },[stage.kind]);
 
   function close():void{
-    setDraft("");
+    setDraft("");setMistakeError("");
     restoreFocus.current=true;
     setStage({kind:"closed"});
   }
@@ -104,6 +108,14 @@ export default function ReviewCardPractice({card,busy,onRate}:Props){
     </div>
   </form>;
 
+  const lock=busy||savingMistake;
+  async function saveMistake(response:string):Promise<void>{
+    if(lock||card.needsReview||!onSaveMistake)return;
+    setSavingMistake(true);setMistakeError("");
+    try{await onSaveMistake(response);setSavedMistake(response);}
+    catch(error){setMistakeError(error instanceof Error?error.message:"这条错题未保存。");}
+    finally{setSavingMistake(false);}
+  }
   return <section className="kb-answer" aria-label="作答反馈">
     <h3 ref={feedback} tabIndex={-1}>{stage.correct!==undefined?(stage.correct?"答对了":"答错了"):
       stage.response===null?"复习参考":"对照作答与证据"}</h3>
@@ -118,12 +130,19 @@ export default function ReviewCardPractice({card,busy,onRate}:Props){
       stage.response===null?"请根据自己的掌握程度评分。":
         "请对照参考答案和原文，判断是否抓住了要点；用词不同不一定错。这里不做自动判分。"}
       {" "}系统按自评安排下次复习，每天每张卡只记录一次（UTC）。</p>
+    {stage.correct===false&&stage.response!==null&&onSaveMistake&&<div>
+      {savedMistake===stage.response?<p role="status">已保存到本机错题本。</p>:
+        <button type="button" className="secondary-button" disabled={lock||card.needsReview}
+          onClick={()=>void saveMistake(stage.response!)}>保存这条错题</button>}
+      <p className="privacy-note">只在点击保存后记录这次误选。不上传，也不更改复习日期。</p>
+      {mistakeError&&<p role="alert">{mistakeError}</p>}
+    </div>}
     <div className="button-row kb-rating">
-      <button type="button" disabled={busy||card.needsReview} className={stage.correct===false?"primary-button":"secondary-button"} onClick={()=>onRate("again")}>重新学</button>
-      <button type="button" disabled={busy||card.needsReview} className="secondary-button" onClick={()=>onRate("hard")}>困难</button>
-      <button type="button" disabled={busy||card.needsReview} className={stage.correct===false?"secondary-button":"primary-button"} onClick={()=>onRate("good")}>掌握</button>
-      <button type="button" disabled={busy||card.needsReview} className="secondary-button" onClick={()=>onRate("easy")}>容易</button>
-      <button type="button" disabled={busy} className="text-button" onClick={close}>结束对照</button>
+      <button type="button" disabled={lock||card.needsReview} className={stage.correct===false?"primary-button":"secondary-button"} onClick={()=>onRate("again")}>重新学</button>
+      <button type="button" disabled={lock||card.needsReview} className="secondary-button" onClick={()=>onRate("hard")}>困难</button>
+      <button type="button" disabled={lock||card.needsReview} className={stage.correct===false?"secondary-button":"primary-button"} onClick={()=>onRate("good")}>掌握</button>
+      <button type="button" disabled={lock||card.needsReview} className="secondary-button" onClick={()=>onRate("easy")}>容易</button>
+      <button type="button" disabled={lock} className="text-button" onClick={close}>结束对照</button>
     </div>
   </section>;
 }

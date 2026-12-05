@@ -1,4 +1,5 @@
-import type {AIReviewPrepare,AIReviewDraft,AIReviewSave} from "../../shared/knowledge-ai-card";
+import type {ReviewMistake,ReviewMistakeSave} from "../../shared/review-mistake-model";
+import type {AIReviewSelection,AIReviewDraft,AIReviewSave} from "../../shared/knowledge-ai-card";
 import type {GoalApplyInput,GoalDraft,GoalInput} from "../../shared/ai-goal-model";
 import type {MailCalendarAcceptance,MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import type {TaskDependency,TaskDependencyMutation} from "../../shared/task-dependency-model";
@@ -204,7 +205,7 @@ declare global {
         confirm: (approvalId: string) => Promise<AIAnswer>;
         cancel: () => Promise<AIStatus>;
         reviewCard:{
-          prepare:(input:AIReviewPrepare)=>Promise<AIPreview>;
+          prepare:(input:AIReviewSelection)=>Promise<AIPreview>;
           confirm:(id:string)=>Promise<AIReviewDraft>;
           save:(input:AIReviewSave)=>Promise<KnowledgeReviewCard>;
           cancel:(id:string)=>Promise<{cancelled:true}>;
@@ -321,6 +322,9 @@ declare global {
         cardEvidenceHistory: (id:string) => Promise<ReviewCardEvidenceHistory[]>;
         removeCard: (id: string) => Promise<boolean>;
         reviewCard: (id: string, rating: ReviewRating, expectedUpdatedAt:string) => Promise<KnowledgeReviewCard>;
+        reviewMistakes:()=>Promise<ReviewMistake[]>;
+        saveReviewMistake:(input:ReviewMistakeSave)=>Promise<ReviewMistake>;
+        removeReviewMistake:(id:string)=>Promise<boolean>;
         confirmReviewTask:(input:import("../../shared/review-task-model").ReviewTaskConfirm)=>
           Promise<import("../../shared/review-task-model").ReviewTaskResult>;
         progress: () => Promise<ReviewProgress>;
