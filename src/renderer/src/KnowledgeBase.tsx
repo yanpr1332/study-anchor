@@ -572,7 +572,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
           <ul className="kb-document-list">{documents.map(doc=><li key={doc.id}>
             <button className={selected?.id===doc.id?"kb-doc-active":"kb-doc"}
               onClick={()=>void openDocument(doc.id)} disabled={busy}>{doc.title}</button>
-            <small>{doc.sourceKind==="local-note"?"本机笔记":doc.format==="pdf"?"PDF":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
+            <small>{doc.sourceKind==="local-note"?"本机笔记":doc.format==="pdf"?"PDF":doc.format==="docx"?"Word DOCX":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
               {doc.pageCount?` · ${doc.pageCount} 页`:""} · {Math.ceil(doc.byteLength/1024)} KiB · 第 {doc.revision} 版 · {doc.chunkCount} 段</small>
           </li>)}</ul>:
           <p className="empty-state">还没有资料。点击「选择并导入资料」开始建立私有本地知识库。</p>}
@@ -618,7 +618,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
               <button className={readingMode==="preview"?"chip selected":"chip"}
                 type="button" onClick={()=>setReadingMode("preview")}>阅读预览</button>
               <button className={readingMode==="source"?"chip selected":"chip"}
-                type="button" onClick={()=>setReadingMode("source")}>原始源码</button>
+                type="button" onClick={()=>setReadingMode("source")}>{selected.format==="docx"?"提取正文":"原始源码"}</button>
             </div>
             {readingMode==="source"?
               <pre className="kb-source-preview">{selected.text}</pre>:
@@ -628,6 +628,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
                 {passage.pageNumber?" · PDF 第 "+passage.pageNumber+" 页":""} · v{passage.revision}</summary>
               <pre>{currentSource}</pre>
             </details>}
+            {selected.format==="docx"&&<p className="privacy-note">仅显示本机提取的 Word 正文，不包含批注、图片或原文排版。</p>}
             <p className="privacy-note">阅读预览仅解析受限的 Markdown、HTML、LaTeX 结构；
               忽略 HTML 属性和远程资源，未实现的 TeX 命令可能以文本显示。源码与复习卡引用均来自本机快照。</p>
             {passage&&<KnowledgeAIHelper

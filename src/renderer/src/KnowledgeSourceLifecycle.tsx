@@ -139,7 +139,7 @@ export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
   return <section className="panel kb-source-lifecycle">
     <div className="eyebrow">LOCAL SOURCE LIFECYCLE</div>
     <h3>批量导入与原文更新检查</h3>
-    <p className="privacy-note">一次最多从系统文件选择器导入 20 份 PDF、Markdown、HTML、
+    <p className="privacy-note">一次最多从系统文件选择器导入 20 份 PDF、Word DOCX、Markdown、HTML、
       LaTeX 或 TXT；逐份验证格式与体积，失败项不会影响其他文件。仅处理你主动选择的文件，
       不会后台监控或上传资料。</p>
     <div className="button-row">
@@ -212,7 +212,8 @@ export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
         </p>}
         <ul className="kb-review-list">{audit.map(item=><li key={item.documentId}>
           <span>{item.title} · v{item.revision} · {auditLabel[item.status]}</span>
-          {item.status==="missing"&&<button type="button" className="secondary-button" disabled={busy}
+          {item.status==="missing"&&item.relinkUnsupported&&<small> · 请从新位置另行导入 Word 文件。</small>}
+          {item.status==="missing"&&!item.relinkUnsupported&&<button type="button" className="secondary-button" disabled={busy}
             onClick={()=>void relink(item)}>重新定位原文件</button>}
           {item.status==="changed"&&<label>
             <input type="checkbox" disabled={busy}

@@ -929,10 +929,10 @@ function registerIpcHandlers(): void {
     const owner=BrowserWindow.fromWebContents(event.sender);
     if(!owner || owner.isDestroyed())throw new Error("Knowledge import requires a trusted window");
     const selection=await dialog.showOpenDialog(owner,{
-      title:"选择 PDF、Markdown、HTML、LaTeX 或 UTF-8 文本资料",
+      title:"选择 PDF、Word DOCX、Markdown、HTML、LaTeX 或 UTF-8 文本资料",
       properties:["openFile"],
-      filters:[{name:"PDF / Markdown / HTML / LaTeX / TXT",
-        extensions:["pdf","md","markdown","html","htm","tex","latex","txt"]}],
+      filters:[{name:"PDF / Word DOCX / Markdown / HTML / LaTeX / TXT",
+        extensions:["pdf","docx","md","markdown","html","htm","tex","latex","txt"]}],
     });
     if(selection.canceled || !selection.filePaths.length)return null;
     const source=await readSelectedKnowledgeFile(selection.filePaths[0]);
@@ -945,8 +945,8 @@ function registerIpcHandlers(): void {
     const selection=await dialog.showOpenDialog(owner,{
       title:"批量选择本机知识库资料（一次最多 20 份）",
       properties:["openFile","multiSelections"],
-      filters:[{name:"PDF / Markdown / HTML / LaTeX / TXT",
-        extensions:["pdf","md","markdown","html","htm","tex","latex","txt"]}],
+      filters:[{name:"PDF / Word DOCX / Markdown / HTML / LaTeX / TXT",
+        extensions:["pdf","docx","md","markdown","html","htm","tex","latex","txt"]}],
     });
     if(selection.canceled||!selection.filePaths.length)return null;
     return importPickedKnowledgeFiles(knowledge(),selection.filePaths);
