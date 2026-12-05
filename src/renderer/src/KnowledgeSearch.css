@@ -7,3 +7,10 @@
 .kb-model-steps label select { display: block; max-width: 100%; }
 .kb-model-advanced { margin-block: 12px 0; }
 .kb-model-advanced .button-row { margin-block-start: 8px; }
+
+.kb-local-media {
+  display: block;
+  max-width: 100%;
+  width: min(100%, 38rem);
+  max-height: 350px;
+}
