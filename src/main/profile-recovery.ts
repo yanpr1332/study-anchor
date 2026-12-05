@@ -7,6 +7,7 @@ import {
 import {copyFile,readFile} from "node:fs/promises";
 import {basename,dirname,isAbsolute,join,relative,resolve,sep} from "node:path";
 import {DatabaseSync} from "node:sqlite";
+import {KNOWLEDGE_DB_SCHEMA_VERSION} from "../shared/knowledge-model";
 import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
 import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
 import type {RecoveryDatabase,RecoveryResult} from "../shared/recovery-model";
@@ -16,7 +17,7 @@ import type {RecoveryDatabase,RecoveryResult} from "../shared/recovery-model";
 export const RESTORABLE_DATABASES={
   tasks:{source:"tasks.sqlite",destination:"study-anchor-tasks.sqlite",maxVersion:LOCAL_DB_SCHEMA_VERSION},
   mail:{source:"mail.sqlite",destination:"study-anchor-mail.sqlite",maxVersion:0},
-  knowledge:{source:"knowledge.sqlite",destination:"study-anchor-knowledge.sqlite",maxVersion:6},
+  knowledge:{source:"knowledge.sqlite",destination:"study-anchor-knowledge.sqlite",maxVersion:KNOWLEDGE_DB_SCHEMA_VERSION},
   planning:{source:"planning.sqlite",destination:"study-anchor-planning.sqlite",maxVersion:2},
   calendar:{source:"calendar.sqlite",destination:"study-anchor-calendar.sqlite",maxVersion:CALENDAR_DB_SCHEMA_VERSION},
 } as const;

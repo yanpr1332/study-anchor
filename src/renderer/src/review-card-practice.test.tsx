@@ -1,7 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {expect,it} from "vitest";
 import type {KnowledgeReviewCard} from "../../shared/knowledge-model";
-import ReviewCardPractice,{asPracticeResponse,MAX_PRACTICE_RESPONSE} from "./ReviewCardPractice";
+import ReviewCardPractice,{asPracticeResponse,MAX_PRACTICE_RESPONSE,shuffledChoiceOptions} from "./ReviewCardPractice";
 
 const card:KnowledgeReviewCard={
   id:"card",documentId:"doc",documentTitle:"Local source",sourceOrdinal:4,
@@ -29,4 +29,15 @@ it("requires a nonblank, bounded answer and preserves interior text for comparis
   expect(asPracticeResponse("  第一行\n第二行  ")).toBe("第一行\n第二行");
   expect(asPracticeResponse("字".repeat(MAX_PRACTICE_RESPONSE))).toHaveLength(MAX_PRACTICE_RESPONSE);
   expect(asPracticeResponse("字".repeat(MAX_PRACTICE_RESPONSE+1))).toBeNull();
+});
+
+it("opens a true choice question without disclosing the answer before the exercise",()=>{
+  const html=renderToStaticMarkup(<ReviewCardPractice card={{...card,distractors:["AAA","BBB","CCC"]}}
+    busy={false} onRate={()=>{}}/>);
+  expect(html).toContain("开始单选练习");
+  expect(html).not.toContain("显示参考答案");
+  expect(html).not.toContain(card.answer);
+  expect(html).not.toContain("AAA");
+  expect(shuffledChoiceOptions("correct",["a","b","c"],()=>0)).toEqual(["a","b","c","correct"]);
+  expect(shuffledChoiceOptions("correct",["a","b","c"],()=>.99)).toEqual(["correct","a","b","c"]);
 });

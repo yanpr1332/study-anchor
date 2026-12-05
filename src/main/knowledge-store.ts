@@ -6,7 +6,8 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import {
-  REVIEW_CARD_CHANGED,dueDay, nextReviewInterval, parseKnowledgeQuery, parseReviewCardInput,
+  KNOWLEDGE_DB_SCHEMA_VERSION,REVIEW_CARD_CHANGED,REVIEW_CARD_EDIT_CHANGED,REVIEW_CHOICES_CONFLICT,
+  parseChoiceDistractors,dueDay, nextReviewInterval, parseKnowledgeQuery, parseReviewCardInput,
   parseReviewCardEdit,parseReviewCardRebind,parseReviewRating, requireKnowledgeId, utcDay,
   type KnowledgeDocument, type KnowledgeSnapshot, type KnowledgeSearchHit, type KnowledgeSearchReport,
   type KnowledgeReviewCard, type ReviewProgress, type ReviewRating, type KnowledgePassage,
@@ -36,7 +37,7 @@ interface DocumentRow {
 interface CardRow {
   id:string; document_id:string; title:string; source_ordinal:number;
   evidence:string; source_hash:string; source_page:number|null; needs_review:number;
-  question:string;answer:string;interval_days:number;review_count:number;
+  question:string;answer:string;distractors_json:string|null;interval_days:number;review_count:number;
   next_due:string;created_at:string;updated_at:string;
 }
 function fromDocument(row: DocumentRow):KnowledgeDocument {
@@ -59,6 +60,8 @@ function fromCard(row:CardRow):KnowledgeReviewCard {
     sourceHash:row.source_hash,sourcePage:row.source_page??null,
     needsReview:row.needs_review===1,
     question:row.question,answer:row.answer,
+    ...(row.distractors_json===null?{}:
+      {distractors:parseChoiceDistractors(JSON.parse(row.distractors_json),row.answer)}),
     intervalDays:row.interval_days,reviewCount:row.review_count,
     nextDue:row.next_due,createdAt:row.created_at,updatedAt:row.updated_at,
   };
@@ -86,7 +89,7 @@ export class KnowledgeStore {
   }
   private migrate():void{
     const version=(this.db.prepare("PRAGMA user_version").get() as {user_version:number}).user_version;
-    if(version>6)throw new Error("Knowledge database is from a newer application");
+    if(version>KNOWLEDGE_DB_SCHEMA_VERSION)throw new Error("Knowledge database is from a newer application");
     if(version===0){this.db.exec("BEGIN IMMEDIATE");
     try{
       this.db.exec(`
@@ -266,6 +269,16 @@ export class KnowledgeStore {
           CREATE INDEX knowledge_card_evidence_history_card
             ON knowledge_card_evidence_history(card_id,id);
           PRAGMA user_version=6;
+        `);
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
+    }
+    if(version<=6){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        this.db.exec(`
+          ALTER TABLE knowledge_cards ADD COLUMN distractors_json TEXT;
+          PRAGMA user_version=7;
         `);
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");throw error;}
@@ -966,25 +979,36 @@ export class KnowledgeStore {
     if(!part)throw Error("The cited document passage is no longer indexed");
     const existing=this.db.prepare("SELECT id FROM knowledge_cards WHERE document_id=? AND question=?")
       .get(data.documentId,data.question) as {id:string}|undefined;
-    if(existing)return this.card(existing.id)!;
+    if(existing){
+      const card=this.card(existing.id)!;
+      if((card.distractors||data.distractors)&&
+        (card.answer!==data.answer||card.sourceOrdinal!==data.sourceOrdinal||
+          JSON.stringify(card.distractors)!==JSON.stringify(data.distractors)))
+        throw Error(REVIEW_CHOICES_CONFLICT);
+      return card;
+    }
     const id=randomUUID(),stamp=now.toISOString();
     this.db.prepare(`INSERT INTO knowledge_cards(
       id,document_id,source_ordinal,evidence,source_hash,source_page,needs_review,question,answer,
-      interval_days,review_count,next_due,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,0,?,?,0,0,?,?,?)`).run(
+      interval_days,review_count,next_due,created_at,updated_at,distractors_json)
+      VALUES(?,?,?,?,?,?,0,?,?,0,0,?,?,?,?)`).run(
         id,data.documentId,data.sourceOrdinal,part.body.slice(0,500),
-        doc.contentHash,part.page_number??null,data.question,data.answer,utcDay(now),stamp,stamp);
+        doc.contentHash,part.page_number??null,data.question,data.answer,utcDay(now),stamp,stamp,
+        data.distractors?JSON.stringify(data.distractors):null);
     return this.card(id)!;
   }
   /** Optimistic concurrency: editing the user's wording never alters ratings,
    * due date, original citation or the source review warning. */
   editCard(raw:unknown,now=new Date()):KnowledgeReviewCard{
     const v=parseReviewCardEdit(raw);
+    const original=this.card(v.id);
+    if(!original||original.updatedAt!==v.expectedUpdatedAt)throw Error(REVIEW_CARD_EDIT_CHANGED);
+    const distractors=v.distractors===undefined?original.distractors:v.distractors;
+    const choices=distractors?JSON.stringify(parseChoiceDistractors(distractors,v.answer)):null;
     const changed=this.db.prepare(
-      "UPDATE knowledge_cards SET question=?,answer=?,updated_at=? WHERE id=? AND updated_at=?")
-      .run(v.question,v.answer,now.toISOString(),v.id,v.expectedUpdatedAt);
-    if(Number(changed.changes)!==1)
-      throw Error("Review card changed or no longer exists; reload before editing");
+      "UPDATE knowledge_cards SET question=?,answer=?,distractors_json=?,updated_at=? WHERE id=? AND updated_at=?")
+      .run(v.question,v.answer,choices,now.toISOString(),v.id,v.expectedUpdatedAt);
+    if(Number(changed.changes)!==1)throw Error(REVIEW_CARD_EDIT_CHANGED);
     return this.card(v.id)!;
   }
 

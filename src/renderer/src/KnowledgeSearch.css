@@ -19,3 +19,9 @@
   object-fit: contain;
   object-position: left top;
 }
+
+.kb-choice-fields{display:grid;gap:10px;min-inline-size:0;margin:0;padding:12px;border:1px solid var(--line);border-radius:8px}
+.kb-choice-fields legend{font-size:.8rem;color:var(--muted)}
+.kb-choice-fields select{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--canvas);color:inherit;font:inherit}
+.kb-choice-fields label.kb-choice-option{display:flex;align-items:flex-start;gap:8px;overflow-wrap:anywhere;font-size:.875rem}
+.kb-choice-fields input[type="radio"]{width:auto;flex:none;margin:.2em 0}

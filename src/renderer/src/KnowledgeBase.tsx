@@ -9,6 +9,8 @@ import WebExcerptCapture from "./WebExcerptCapture";
 import KnowledgeAIFlashcard from "./KnowledgeAIFlashcard";
 import KnowledgeAIHelper from "./KnowledgeAIHelper";
 import LocalEvaluationLab from "./LocalEvaluationLab";
+import ReviewChoiceEditor from "./ReviewChoiceEditor";
+import {CHOICE_OPTION_MAX} from "../../shared/knowledge-model";
 import ReviewCardPractice from "./ReviewCardPractice";
 import ReviewCardMaintenance from "./ReviewCardMaintenance";
 import KnowledgeSourceLifecycle from "./KnowledgeSourceLifecycle";
@@ -85,6 +87,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
   const [sourceOrdinal,setSourceOrdinal]=useState<number|null>(null);
   const [question,setQuestion]=useState("");
   const [answer,setAnswer]=useState("");
+  const [distractors,setDistractors]=useState<string[]|null>(null);
   const [reviewTask,setReviewTask]=useState<{
     cardId:string;expectedUpdatedAt:string;title:string;dueDate:string;
   }|null>(null);
@@ -138,7 +141,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
   function chooseSource(doc:KnowledgeSnapshot,part:KnowledgePassage):void{
     setNoteDraft(null);setSelected(doc);setPassage(part);setSourceOrdinal(part.ordinal);
     setReadingMode("preview");
-    setQuestion("");setAnswer("");
+    setQuestion("");setAnswer("");setDistractors(null);
   }
 
   async function openDocument(id:string,ordinal:number|null=null):Promise<void>{
@@ -239,11 +242,11 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
     if(!selected || sourceOrdinal===null)return;
     await perform(async()=>{
       await window.desktop.knowledge.createCard({
-        documentId:selected.id,sourceOrdinal,question,answer,
+        documentId:selected.id,sourceOrdinal,question,answer,...(distractors?{distractors}:{}),
       });
-      setQuestion("");setAnswer("");
+      setQuestion("");setAnswer("");setDistractors(null);
       await reload();
-      setNotice("复习卡已保存，包含该段原文证据。答案由你编写，不由 AI 猜测。");
+      setNotice(distractors?"单选题已保存，附有这段原文证据。":"复习卡已保存，包含该段原文证据。答案由你编写，不由 AI 猜测。");
     });
   }
 
@@ -680,7 +683,9 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
               <label>问题<input value={question} required maxLength={500}
                 onChange={event=>setQuestion(event.target.value)}
                 placeholder="例如：DNA polymerase 的作用是什么？" /></label>
-              <label>参考答案<textarea value={answer} required rows={3} maxLength={2000}
+              <ReviewChoiceEditor value={distractors} onChange={setDistractors} disabled={busy}/>
+              <label>{distractors?"正确选项":"参考答案"}<textarea value={answer} required rows={3}
+                maxLength={distractors?CHOICE_OPTION_MAX:2000}
                 onChange={event=>setAnswer(event.target.value)}
                 placeholder="自行填写有原文支持的答案" /></label>
               <button className="primary-button" disabled={busy} type="submit">保存复习卡</button>

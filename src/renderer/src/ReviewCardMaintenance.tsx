@@ -1,4 +1,6 @@
 import {useEffect,useState,type FormEvent} from "react";
+import ReviewChoiceEditor from "./ReviewChoiceEditor";
+import {CHOICE_OPTION_MAX} from "../../shared/knowledge-model";
 import type {KnowledgeReviewCard,KnowledgePassage,ReviewCardEvidenceHistory}
   from "../../shared/knowledge-model";
 
@@ -9,9 +11,10 @@ function explain(reason:unknown):string{
 /** All evidence is local and read through the existing trusted preload bridge.
  * Editing text and accepting a new citation are deliberately different actions. */
 export default function ReviewCardMaintenance({card,onChanged}:Props){
-  const [editing,setEditing]=useState(false);
+  const [editVersion,setEditVersion]=useState<string|null>(null);
   const [question,setQuestion]=useState(card.question);
   const [answer,setAnswer]=useState(card.answer);
+  const [distractors,setDistractors]=useState<string[]|null>(null);
   const [reviewing,setReviewing]=useState(false);
   const [source,setSource]=useState<{chunkCount:number;revision:number}|null>(null);
   const [ordinal,setOrdinal]=useState(card.sourceOrdinal);
@@ -21,9 +24,12 @@ export default function ReviewCardMaintenance({card,onChanged}:Props){
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
-  useEffect(()=>{
-    if(!editing){setQuestion(card.question);setAnswer(card.answer);}
-  },[editing,card.question,card.answer]);
+  function toggleEdit():void{
+    setError("");
+    if(editVersion){setEditVersion(null);return;}
+    setQuestion(card.question);setAnswer(card.answer);setDistractors(card.distractors??null);
+    setEditVersion(card.updatedAt);
+  }
   useEffect(()=>{
     if(!reviewing)return;
     let active=true;
@@ -47,12 +53,13 @@ export default function ReviewCardMaintenance({card,onChanged}:Props){
   },[reviewing,source?.chunkCount,source?.revision,ordinal,card.documentId]);
 
   async function saveEdit(event:FormEvent<HTMLFormElement>):Promise<void>{
-    event.preventDefault();setError("");setNotice("");setBusy(true);
+    event.preventDefault();if(!editVersion||busy)return;
+    setError("");setNotice("");setBusy(true);
     try{
-      await window.desktop.knowledge.editCard({id:card.id,expectedUpdatedAt:card.updatedAt,
-        question,answer});
-      setEditing(false);
-      setNotice("已保存文字修改，复习历史和原文引用保持不变。");
+      await window.desktop.knowledge.editCard({id:card.id,expectedUpdatedAt:editVersion,
+        question,answer,distractors});
+      setEditVersion(null);
+      setNotice("已保存题目修改，复习历史和原文引用保持不变。");
       await onChanged();
     }catch(reason){setError(explain(reason));}
     finally{setBusy(false);}
@@ -85,7 +92,7 @@ export default function ReviewCardMaintenance({card,onChanged}:Props){
   return <div className="kb-card-maintenance">
     <div className="button-row">
       <button type="button" className="secondary-button" disabled={busy}
-        onClick={()=>{setEditing(!editing);setError("");}}>编辑问题和答案</button>
+        onClick={toggleEdit}>{editVersion?"关闭编辑":"编辑问题和答案"}</button>
       <button type="button" className="secondary-button" disabled={busy}
         onClick={()=>{setReviewing(!reviewing);setError("");}}>
         {card.needsReview?"核对并修复过期原文":"重新选择证据原文"}
@@ -95,14 +102,15 @@ export default function ReviewCardMaintenance({card,onChanged}:Props){
     </div>
     {error&&<p className="error-banner" role="alert">{error}</p>}
     {notice&&<p className="connector-notice" role="status">{notice}</p>}
-    {editing&&<form className="kb-card-form" onSubmit={event=>void saveEdit(event)}>
+    {editVersion&&<form className="kb-card-form" onSubmit={event=>void saveEdit(event)}>
       <label>卡片问题
         <input required maxLength={500} value={question}
           onChange={event=>setQuestion(event.target.value)}/></label>
-      <label>参考答案
-        <textarea required maxLength={2000} rows={3} value={answer}
+      <ReviewChoiceEditor value={distractors} onChange={setDistractors} disabled={busy}/>
+      <label>{distractors?"正确选项":"参考答案"}
+        <textarea required maxLength={distractors?CHOICE_OPTION_MAX:2000} rows={3} value={answer}
           onChange={event=>setAnswer(event.target.value)}/></label>
-      <p className="privacy-note">仅编辑问答文字，不更改来源、评分记录或复习日期。</p>
+      <p className="privacy-note">可修改题型、选项和问答，不更改来源、评分记录或复习日期。</p>
       <button type="submit" className="primary-button" disabled={busy}>
         保存卡片文字</button>
     </form>}

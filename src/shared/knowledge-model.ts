@@ -157,6 +157,12 @@ export interface KnowledgePassage {
   pageNumber: number | null;
   body: string;
 }
+export const KNOWLEDGE_DB_SCHEMA_VERSION=7;
+export const CHOICE_OPTION_MAX=300;
+export const CHOICE_DISTRACTOR_COUNT=3;
+export const REVIEW_CHOICES_INVALID="请填写三个互不重复、也不同于正确答案的选项；每项最多 300 字。";
+export const REVIEW_CHOICES_CONFLICT="这份资料已有同名复习卡，请在复习页编辑原卡的题型或选项。";
+export const REVIEW_CARD_EDIT_CHANGED="卡片已改变或删除，请重新打开编辑。";
 export const REVIEW_CARD_CHANGED="卡片已更新，请重新核对题目和答案后再评分。";
 export type ReviewRating = "again" | "hard" | "good" | "easy";
 export interface KnowledgeReviewCard {
@@ -170,16 +176,17 @@ export interface KnowledgeReviewCard {
   needsReview: boolean;
   question: string;
   answer: string;
+  distractors?:string[];
   intervalDays: number;
   reviewCount: number;
   nextDue: string;
   createdAt: string;
   updatedAt: string;
 }
-export interface ReviewCardInput { documentId: string; sourceOrdinal: number; question: string; answer: string; }
+export interface ReviewCardInput { documentId: string; sourceOrdinal: number; question: string; answer: string; distractors?:string[]; }
 /** User-authored text may change without resetting scheduling or rating history. */
 export interface ReviewCardEditInput {
-  id:string;question:string;answer:string;expectedUpdatedAt:string;
+  id:string;question:string;answer:string;expectedUpdatedAt:string;distractors?:string[]|null;
 }
 /** Deliberately acknowledge replacement of old evidence with a newly seen revision. */
 export interface ReviewCardRebindInput {
@@ -214,20 +221,39 @@ function requireCardText(value: unknown, maxLength: number): string {
   return value.trim();
 }
 
+/** The existing answer is the only correct option; user-authored distractors
+ * are not generated from unrelated cards. Main validates again before saving. */
+export function parseChoiceDistractors(value:unknown,answer:string):string[]{
+  const eligible=(item:unknown):item is string=>typeof item==="string"&&
+    item.length<=CHOICE_OPTION_MAX&&!!item.trim()&&!/[\x00-\x1f\x7f]/u.test(item);
+  if(!eligible(answer)||!Array.isArray(value)||value.length!==CHOICE_DISTRACTOR_COUNT||
+    !Array.from(value).every(eligible))throw Error(REVIEW_CHOICES_INVALID);
+  const options=value.map((option:string)=>option.trim());
+  const normalized=[answer,...options].map(option=>option.normalize("NFKC").toLowerCase()
+    .replace(/\s+/gu," ").trim());
+  if(new Set(normalized).size!==normalized.length)throw Error(REVIEW_CHOICES_INVALID);
+  return options;
+}
+
 export function parseReviewCardInput(value: unknown): ReviewCardInput {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Invalid review card request");
   }
   const data = value as Record<string, unknown>;
-  if (Object.keys(data).sort().join(",") !== "answer,documentId,question,sourceOrdinal" ||
+  const keys=Object.keys(data).sort().join(",");
+  if ((keys!=="answer,documentId,question,sourceOrdinal"&&
+       keys!=="answer,distractors,documentId,question,sourceOrdinal")||
       !Number.isSafeInteger(data.sourceOrdinal) || (data.sourceOrdinal as number) < 0) {
     throw new Error("Invalid review card request");
   }
+  const answer=requireCardText(data.answer,2000);
   return {
     documentId: requireKnowledgeId(data.documentId),
     sourceOrdinal: data.sourceOrdinal as number,
     question: requireCardText(data.question, 500),
-    answer: requireCardText(data.answer, 2000),
+    answer,
+    ...(Object.hasOwn(data,"distractors")?
+      {distractors:parseChoiceDistractors(data.distractors,answer)}:{}),
   };
 }
 
@@ -241,12 +267,14 @@ export function parseReviewCardEdit(raw:unknown):ReviewCardEditInput{
   if(!raw||typeof raw!=="object"||Array.isArray(raw))
     throw Error("Invalid review card edit");
   const v=raw as Record<string,unknown>;
-  if(Object.keys(v).sort().join(",")!=="answer,expectedUpdatedAt,id,question")
+  const keys=Object.keys(v).sort().join(",");
+  if(keys!=="answer,expectedUpdatedAt,id,question"&&keys!=="answer,distractors,expectedUpdatedAt,id,question")
     throw Error("Invalid review card edit");
-  return {id:requireKnowledgeId(v.id),
-    question:requireCardText(v.question,500),
-    answer:requireCardText(v.answer,2000),
-    expectedUpdatedAt:requireCardRevision(v.expectedUpdatedAt)};
+  const answer=requireCardText(v.answer,2000);
+  return {id:requireKnowledgeId(v.id),question:requireCardText(v.question,500),answer,
+    expectedUpdatedAt:requireCardRevision(v.expectedUpdatedAt),
+    ...(Object.hasOwn(v,"distractors")?
+      {distractors:v.distractors===null?null:parseChoiceDistractors(v.distractors,answer)}:{})};
 }
 export function parseReviewCardRebind(raw:unknown):ReviewCardRebindInput{
   if(!raw||typeof raw!=="object"||Array.isArray(raw))

@@ -1,3 +1,4 @@
+import {KNOWLEDGE_DB_SCHEMA_VERSION} from "../shared/knowledge-model";
 import {afterEach,describe,expect,it} from "vitest";
 import {DatabaseSync} from "node:sqlite";
 import {mkdtempSync,rmSync} from "node:fs";
@@ -51,7 +52,7 @@ describe("KB-006 review cards, editing and explicit evidence re-confirmation",()
     expect(store.cardEvidenceHistory(card.id)).toEqual([]);
     expect(store.progress(NEXT)).toMatchObject({due:0,total:1});
     expect(()=>store.editCard(edit(card.id,rated.updatedAt,"Lost","Lost"),NEXT))
-      .toThrow("reload");
+      .toThrow("卡片已改变");
     expect(()=>store.editCard(edit(card.id,revised.updatedAt,"","answer"),NEXT))
       .toThrow("Invalid");
     expect(store.listCards()[0].question).toBe("What strand?");
@@ -157,16 +158,16 @@ describe("KB-006 review cards, editing and explicit evidence re-confirmation",()
     expect(()=>reopened.cardEvidenceHistory(card.id)).toThrow("not found");
   });
 
-  it("migrates existing SQLite v5 cards to v6 after an inspectable WAL-aware backup",async()=>{
+  it("migrates existing SQLite v5 cards to the current version after an inspectable WAL-aware backup",async()=>{
     const {dir,path,store}=fixture();
     const doc=store.importText(md("Legacy revision five knowledge.")).document;
     const card=store.createCard({documentId:doc.id,sourceOrdinal:0,
       question:"Legacy?",answer:"Yes."},NOW);
     close(store);
     const prior=new DatabaseSync(path);
-    prior.exec("DROP TABLE knowledge_card_evidence_history; PRAGMA user_version=5");
+    prior.exec("ALTER TABLE knowledge_cards DROP COLUMN distractors_json; DROP TABLE knowledge_card_evidence_history; PRAGMA user_version=5");
     prior.close();
-    const backup=await backupBeforeMigration(dir,"study-anchor-knowledge.sqlite",6);
+    const backup=await backupBeforeMigration(dir,"study-anchor-knowledge.sqlite",KNOWLEDGE_DB_SCHEMA_VERSION);
     expect(backup).toBeTruthy();
     const before=new DatabaseSync(join(backup!,"study-anchor-knowledge.sqlite"),{readOnly:true});
     expect((before.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(5);
@@ -175,7 +176,7 @@ describe("KB-006 review cards, editing and explicit evidence re-confirmation",()
     expect(restored.listCards()[0]).toMatchObject({id:card.id,question:"Legacy?"});
     expect(restored.cardEvidenceHistory(card.id)).toEqual([]);
     const raw=new DatabaseSync(path,{readOnly:true});
-    expect((raw.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(6);
+    expect((raw.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(KNOWLEDGE_DB_SCHEMA_VERSION);
     raw.close();
   });
 });
