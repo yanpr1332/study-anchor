@@ -390,6 +390,8 @@ const desktopApi = Object.freeze({
     deleteEdge: (id:string) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphDeleteEdge,id) as Promise<boolean>,
     documents: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeDocuments) as Promise<KnowledgeDocument[]>,
+    exportText:(input:{id:string;expectedRevision:number})=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeExportText,input) as Promise<{saved:boolean}>,
     get: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeGet,id) as Promise<KnowledgeSnapshot>,
     passage: (id: string, ordinal: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgePassage,id,ordinal) as Promise<KnowledgePassage>,
