@@ -4,6 +4,7 @@ import {validateFixedTitle,validateFixedSlot,type FixedEvent,type FixedEventDraf
 
 const MAX_ICS_BYTES=512*1024;
 const MAX_ICS_EVENTS=250;
+const MAX_ICS_ALL_DAY_DAYS=14;
 
 function decodeText(value:string):string{
   return value.replace(/\\([nN,;\\])/g,(_,x:string)=>x==="n"||x==="N"?"\n":x);
@@ -59,7 +60,7 @@ function getField(fields:Map<string,string>,base:string):[string,string]{
   if(matches.length!==1)throw Error("ICS event needs exactly one "+base);
   return matches[0];
 }
-function makeSlot(uid:string,title:string,sk:string,sv:string,ek:string,ev:string):FixedEventDraft{
+function makeSlots(uid:string,title:string,sk:string,sv:string,ek:string,ev:string):FixedEventDraft[]{
   const a=parseStamp(sv,sk),b=parseStamp(ev,ek);
   if(a.allDay!==b.allDay)throw Error("ICS event must use matching DATE/DATE-TIME types");
   const startKind=a.allDay?"date":/;TZID=/i.test(sk)?"zone:"+sk.split("=").at(-1):
@@ -67,15 +68,14 @@ function makeSlot(uid:string,title:string,sk:string,sv:string,ek:string,ev:strin
   const endKind=b.allDay?"date":/;TZID=/i.test(ek)?"zone:"+ek.split("=").at(-1):
     ev.endsWith("Z")?"utc":"floating";
   if(startKind!==endKind)throw Error("ICS DTSTART and DTEND must use the same time basis");
-  let duration:number;
+  const daySpan=Math.round((Date.parse(b.day+"T00:00:00Z")-
+    Date.parse(a.day+"T00:00:00Z"))/86400000);
+  const duration=daySpan*1440+b.minute-a.minute;
   if(a.allDay){
-    if(b.day!==dayOffset(a.day,1))throw Error("Only one-day all-day ICS events are supported");
-    duration=1440;
-  }else{
-    const endsMidnight=b.day===dayOffset(a.day,1)&&b.minute===0;
-    if(!endsMidnight&&(a.day!==b.day||b.minute<=a.minute))
-      throw Error("Only same-day timed ICS events are supported");
-    duration=endsMidnight?1440-a.minute:b.minute-a.minute;
+    if(daySpan<1||daySpan>MAX_ICS_ALL_DAY_DAYS)
+      throw Error("All-day ICS events must span 1–14 days (exclusive DTEND)");
+  }else if(daySpan<0||daySpan>1||duration<15||duration>1440){
+    throw Error("Timed ICS events must be 15 minutes to 24 hours and span at most one midnight");
   }
   if(a.instant!==null&&b.instant!==null){
     const elapsed=b.instant-a.instant;
@@ -88,8 +88,20 @@ function makeSlot(uid:string,title:string,sk:string,sv:string,ek:string,ev:strin
        (/;TZID=/i.test(sk)&&elapsed!==sourceWallMinutes*60_000))
       throw Error("ICS event crosses a daylight saving transition and cannot fit a civil time slot");
   }
-  const slot=validateFixedSlot(a.day,a.minute,duration);
-  return {...slot,title,sourceUid:uid};
+  const rows:FixedEventDraft[]=[];
+  let day=a.day,minute=a.minute,remaining=duration;
+  while(remaining>0){
+    const length=Math.min(remaining,1440-minute);
+    if(length<15)throw Error("Each day of a cross-midnight ICS event must occupy at least 15 minutes");
+    // Reserve a leading space for internal continuation IDs. Valid external
+    // UIDs cannot contain a space, so they cannot shadow a continuation.
+    const sourceUid=rows.length===0?uid:" "+rows.length.toString(16)+uid;
+    if(sourceUid.length>180)throw Error("Cross-day ICS UID is too long");
+    rows.push({...validateFixedSlot(day,minute,length),title,sourceUid});
+    remaining-=length;
+    if(remaining>0){day=dayOffset(day,1);minute=0;}
+  }
+  return rows.length>1?rows.map(row=>({...row,seriesKey:uid})):rows;
 }
 const weekdays:Record<string,number>={SU:0,MO:1,TU:2,WE:3,TH:4,FR:5,SA:6};
 function shiftRawDate(raw:string,day:string):string{
@@ -160,14 +172,14 @@ function parseEvent(fields:Map<string,string>,exclusions:ReadonlyArray<[string,s
   if(!uid||uid.length>180||/[^\x21-\x7e]/.test(uid))throw Error("Invalid ICS UID");
   const title=validateFixedTitle(decodeText(getField(fields,"SUMMARY")[1]));
   const [sk,sv]=getField(fields,"DTSTART"),[ek,ev]=getField(fields,"DTEND");
-  const first=makeSlot(uid,title,sk,sv,ek,ev);
   const recurrence=fields.get("RRULE");
   if(!recurrence){
     if(exclusions.length||additions.length)throw Error("ICS EXDATE/RDATE requires a finite weekly RRULE");
-    return [first];
+    return makeSlots(uid,title,sk,sv,ek,ev);
   }
   const excluded=recurrenceDates("EXDATE",exclusions,sk,sv);
   const dates=recurrenceDates("RDATE",additions,sk,sv);
+  makeSlots(uid,title,sk,sv,ek,ev); // Validate the template even when DTSTART is excluded.
   // Explicit, finite weekly recurrence only. Anything else fails the whole import.
   if(uid.length>168)throw Error("Recurring ICS UID is too long");
   const fieldsRule=recurrence.toUpperCase().split(";");
@@ -219,12 +231,15 @@ function parseEvent(fields:Map<string,string>,exclusions:ReadonlyArray<[string,s
   for(const date of excluded){
     if(!dates.delete(date))throw Error("ICS EXDATE does not match an occurrence in the finite weekly series");
   }
-  return [...dates].sort().map(date=>{
+  const slots:FixedEventDraft[]=[];
+  for(const date of [...dates].sort()){
     const futureEnd=dayOffset(date,rawEndOffset);
     const sourceUid=uid+"#"+date.replace(/-/g,"");
-    const next=makeSlot(sourceUid,title,sk,shiftRawDate(sv,date),ek,shiftRawDate(ev,futureEnd));
-    return {...next,seriesKey:uid};
-  });
+    slots.push(...makeSlots(sourceUid,title,sk,shiftRawDate(sv,date),
+      ek,shiftRawDate(ev,futureEnd)).map(row=>({...row,seriesKey:uid})));
+    if(slots.length>MAX_ICS_EVENTS)throw Error("Too many ICS events (maximum 250 day slots)");
+  }
+  return slots;
 }
 
 /** All-or-nothing preview. Only finite weekly COUNT/UNTIL recurrence and IANA zones are supported. */
