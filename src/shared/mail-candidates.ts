@@ -10,6 +10,7 @@ export interface MailCandidate extends MailRecord {
   kind: MailCandidateKind;
   decision: MailCandidateDecision;
   taskId: string | null;
+  calendarAccepted?:true;
 }
 
 export interface ReviewedMailTask {

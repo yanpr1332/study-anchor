@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { replyAddress, type MailRecord, type MailSendPreview, type MailSyncState, type MailSavedDraft } from "../../shared/mail-model";
 import {suggestedTaskTitle,type MailCandidate,type MailCandidateAction,type ReviewedMailTask} from "../../shared/mail-candidates";
+import type {MailCalendarRequest} from "../../shared/mail-calendar-candidate";
+import MailCalendarCandidateForm from "./MailCalendarCandidateForm";
 import MailAIReviewPanel from "./MailAIReviewPanel";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
 import {focusSearchTarget} from "./GlobalSearch";
@@ -28,6 +30,7 @@ export default function CampusMail({searchHit}:{
   const [messages,setMessages] = useState<MailRecord[]>([]);
   const [candidates,setCandidates] = useState<MailCandidate[]>([]);
   const [showIgnored,setShowIgnored] = useState(false);
+  const [calendarEditor,setCalendarEditor]=useState<string|null>(null);
   const [candidateEditor,setCandidateEditor]=useState<{key:string;title:string;dueDate:string}|null>(null);
   const [email,setEmail] = useState("");
   const [username,setUsername] = useState("");
@@ -102,7 +105,7 @@ export default function CampusMail({searchHit}:{
     setBusy(true);setError("");setPreview(null);setOpenedBody(null);
     try {
       await window.desktop.mail.disconnect();
-      setStatus(initial);setMessages([]);setCandidates([]);setCandidateEditor(null);setSavedDrafts([]);setEditingDraftId(null);
+      setStatus(initial);setMessages([]);setCandidates([]);setCandidateEditor(null);setCalendarEditor(null);setSavedDrafts([]);setEditingDraftId(null);
       setReplyMessageId(undefined);setRecipientText("");setSubject("");setBody("");
       setEmail("");setUsername("");setPassword("");
       setNotice("已清理本机邮箱凭据、邮件头和加密草稿；学校邮箱中的邮件未发生改变。");
@@ -125,6 +128,18 @@ export default function CampusMail({searchHit}:{
         : "这封邮件此前已经接受，未重复创建任务。");
       else if(action==="ignore") setNotice("已忽略此候选，后续同步不会反复提示。");
       else setNotice("候选已恢复，可重新考虑是否创建任务。");
+    }catch(reason){setError(message(reason));}
+    finally{setBusy(false);}
+  }
+
+  async function confirmCalendar(input:MailCalendarRequest):Promise<void>{
+    if(busy)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const result=await window.desktop.mail.confirmCalendarCandidate(input);
+      setCalendarEditor(null);
+      setNotice(result.created?"已加入本机日历。":"此邮件此前已确认加入日历，未重复创建。");
+      setCandidates(await window.desktop.mail.candidates());
     }catch(reason){setError(message(reason));}
     finally{setBusy(false);}
   }
@@ -321,18 +336,25 @@ export default function CampusMail({searchHit}:{
                 <span>邮件时间：{date(item.date)}（不是截止时间）</span></div>
               <div className="button-row mail-review-actions">
                 {item.decision==="pending" && <>
+                  {item.kind==="event"&&calendarEditor!==candidateKey(item)&&<button type="button" className="primary-button" disabled={busy}
+                    onClick={()=>{setCandidateEditor(null);setCalendarEditor(candidateKey(item));setError("");}}>
+                    审核为日程
+                  </button>}
                   {candidateEditor?.key!==candidateKey(item)&&<button className="primary-button" disabled={busy}
-                    onClick={()=>setCandidateEditor({key:candidateKey(item),
-                      title:suggestedTaskTitle(item.subject),dueDate:""})}>审核并编辑</button>}
+                    onClick={()=>{setCalendarEditor(null);setCandidateEditor({key:candidateKey(item),
+                      title:suggestedTaskTitle(item.subject),dueDate:""});}}>审核为任务</button>}
                   <button className="secondary-button" disabled={busy}
                     onClick={()=>void reviewCandidate(item,"ignore")}>忽略此候选</button>
                 </>}
                 {item.decision==="ignored" && <button className="secondary-button" disabled={busy}
                   onClick={()=>void reviewCandidate(item,"reopen")}>撤销忽略</button>}
                 {item.decision==="accepted" && <span className="mail-reviewed">
-                  已创建个人任务 · 后续同步不会重复创建
+                  {item.calendarAccepted?"已确认加入本机日历 · 不会重复创建":"已创建个人任务 · 后续同步不会重复创建"}
                 </span>}
               </div>
+              {item.decision==="pending"&&calendarEditor===candidateKey(item)&&
+                <MailCalendarCandidateForm item={item} busy={busy}
+                  onConfirm={input=>void confirmCalendar(input)} onCancel={()=>{setCalendarEditor(null);setError("");}}/>}
               {item.decision==="pending"&&candidateEditor?.key===candidateKey(item)&&
                 <form aria-label="审核邮件任务" onSubmit={event=>{
                   event.preventDefault();

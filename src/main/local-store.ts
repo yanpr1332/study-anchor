@@ -1,4 +1,5 @@
-import { createHash,randomUUID } from "node:crypto";
+import {acceptedMailFingerprint} from "./mail-candidate-identity";
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
@@ -84,16 +85,6 @@ function taskFromRow(row: TaskRow): LocalTask {
           lastSyncedAt: row.last_synced_at }
       : null,
   };
-}
-
-/** Stable only for the same mailbox, usable Message-ID and matching cached headers. */
-function acceptedMailFingerprint({messageId,from,subject}:MailRecord):string|null{
-  if(!messageId||messageId.length>255)return null;
-  const match=messageId.trim().match(/^<([^<>@\s]+)@([A-Za-z0-9.-]+)>$/);
-  if(!match)return null;
-  return createHash("sha256").update(JSON.stringify([
-    match[1],match[2].toLowerCase(),from.trim(),subject.trim(),
-  ])).digest("hex");
 }
 
 function syncOwnerId(input: unknown): string { return requireUuid(input).toLowerCase(); }
@@ -1557,6 +1548,13 @@ export class LocalStore {
       last_success=CASE WHEN excluded.last_success IS NULL THEN canvas_sync_state.last_success ELSE excluded.last_success END,
       last_error=excluded.last_error`).run(origin, accountId, now.toISOString(),
       success ? now.toISOString() : null, error?.slice(0, 160) ?? null);
+  }
+
+  hasMailTaskDecision(record:MailRecord):boolean{
+    const fingerprint=acceptedMailFingerprint(record);
+    return !!this.db.prepare(`SELECT 1 FROM mail_candidate_reviews WHERE account=? AND
+      ((uid_validity=? AND uid=?) OR (decision='accepted' AND source_fingerprint=?)) LIMIT 1`)
+      .get(record.account,record.uidValidity,record.uid,fingerprint);
   }
 
   /** Mail candidate reviews are local and keyed by account + UIDVALIDITY + UID. */

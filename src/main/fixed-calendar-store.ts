@@ -1,3 +1,5 @@
+import {MAIL_CALENDAR_ERRORS,parseMailCalendarDraft,type MailCalendarAcceptance} from "../shared/mail-calendar-candidate";
+import type {MailCalendarIdentity} from "./mail-candidate-identity";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -185,6 +187,22 @@ export class FixedCalendarStore {
             minutes INTEGER NOT NULL CHECK(minutes IN (${FIXED_REMINDER_MINUTES.join(",")})),
             PRIMARY KEY(event_id,minutes)
           );
+          PRAGMA user_version=8;
+        `);
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
+    }
+    if(version<=8){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS mail_calendar_receipts(
+            account_key TEXT NOT NULL,uid_key TEXT NOT NULL,stable_key TEXT,event_id TEXT NOT NULL,
+            CHECK(length(account_key)=64 AND length(uid_key)=64),
+            CHECK(stable_key IS NULL OR length(stable_key)=64),
+            PRIMARY KEY(account_key,uid_key)
+          );
+          CREATE INDEX IF NOT EXISTS idx_mail_calendar_receipt_stable ON mail_calendar_receipts(account_key,stable_key);
           PRAGMA user_version=${CALENDAR_DB_SCHEMA_VERSION};
         `);
         this.db.exec("COMMIT");
@@ -839,6 +857,37 @@ export class FixedCalendarStore {
     if(candidates.some(event=>committed.some(block=>timesOverlap(event,block))))
       throw Error("Fixed class overlaps an already confirmed study block; undo that plan first");
   }
+  mailCalendarReceipt(source:MailCalendarIdentity):string|null{
+    const row=this.db.prepare(`SELECT event_id FROM mail_calendar_receipts WHERE account_key=?
+      AND (uid_key=? OR stable_key=?) LIMIT 1`).get(source.accountKey,source.uidKey,source.stableKey) as
+      {event_id:string}|undefined;
+    return row?.event_id??null;
+  }
+
+  clearMailCalendarReceipts(accountKey:string):void{
+    this.db.prepare("DELETE FROM mail_calendar_receipts WHERE account_key=?").run(accountKey);
+  }
+
+  /** Store one manually confirmed fixed event and its private idempotency receipt atomically. */
+  acceptMailCalendarCandidate(source:MailCalendarIdentity,raw:unknown,now=new Date()):MailCalendarAcceptance{
+    const draft=parseMailCalendarDraft(raw);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const existing=this.mailCalendarReceipt(source);
+      if(existing){this.db.exec("COMMIT");return {eventId:existing,created:false};}
+      this.guardCount(1);
+      if(this.busySlots().some(slot=>timesOverlap(slot,draft)))throw Error(MAIL_CALENDAR_ERRORS.fixed);
+      if(this.studyBlocks().some(slot=>timesOverlap(slot,draft)))throw Error(MAIL_CALENDAR_ERRORS.study);
+      const eventId=randomUUID();
+      this.db.prepare(`INSERT INTO fixed_events(id,title,day,start_minute,duration_minutes,source,created_at)
+        VALUES(?,?,?,?,?,'manual',?)`).run(eventId,draft.title,draft.day,draft.startMinute,draft.durationMinutes,now.toISOString());
+      this.db.prepare("INSERT INTO mail_calendar_receipts(account_key,uid_key,stable_key,event_id) VALUES(?,?,?,?)")
+        .run(source.accountKey,source.uidKey,source.stableKey,eventId);
+      this.db.exec("COMMIT");
+      return {eventId,created:true};
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+
   create(raw:unknown,now=new Date()):FixedEvent[]{
     const parsed=parseCreateFixedEvent(raw);
     const candidates=weeklyOccurrences(parsed);

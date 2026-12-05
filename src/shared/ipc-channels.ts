@@ -151,6 +151,7 @@ export const IPC_CHANNELS = {
   mailSaveDraft: "mail:save-draft",
   mailDeleteDraft: "mail:delete-draft",
   mailSyncUpdated: "mail:sync-updated",
+  mailCalendarConfirm: "mail:calendar-confirm",
   mailCandidates: "mail:candidates",
   mailReviewCandidate: "mail:review-candidate",
   mailAIPrepare: "mail:ai-prepare",
