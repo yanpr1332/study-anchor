@@ -78,6 +78,36 @@ describe("opt-in fixed reminder delivery",()=>{
     expect(f.showGeneric).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps quiet-mode reminders in-app and resumes only for future arrivals",()=>{
+    const f=fixture(true,[item,{...item,id:"future",startMinute:1141}]),c=f.controller;
+    expect(c.setQuiet(true)).toEqual({enabled:false,phase:"off"});
+    expect(c.setEnabled(true)).toEqual({enabled:true,phase:"muted"});
+    f.set("2026-11-11T18:45:05");c.tick();
+    expect(f.candidates).not.toHaveBeenCalled();
+    expect(f.showGeneric).not.toHaveBeenCalled();
+    expect(c.setQuiet(false)).toEqual({enabled:true,phase:"ready"});
+    f.set("2026-11-11T18:45:15");c.tick();
+    expect(f.showGeneric).not.toHaveBeenCalled();
+    f.set("2026-11-11T18:45:50");c.tick();
+    f.set("2026-11-11T18:46:01");c.tick();
+    expect(f.showGeneric).toHaveBeenCalledTimes(1);
+  });
+
+  it("dismisses an outstanding popup on mute and ignores its late result",()=>{
+    const f=fixture(),c=f.controller;
+    c.setEnabled(true);
+    f.set("2026-11-11T18:45:05");c.tick();
+    expect(c.status().phase).toBe("sending");
+    expect(c.setQuiet(true)).toEqual({enabled:true,phase:"muted"});
+    expect(f.dismiss).toHaveBeenCalledTimes(1);
+    f.outcome("shown");
+    expect(c.status().phase).toBe("muted");
+    expect(c.setQuiet(false)).toEqual({enabled:true,phase:"ready"});
+    expect(()=>c.setQuiet(1)).toThrow("boolean");
+    f.outcome("failed");
+    expect(c.status().phase).toBe("ready");
+  });
+
   it("surfaces calendar-read failure and keeps future reminders eligible",()=>{
     const f=fixture(),c=f.controller;
     c.setEnabled(true);
