@@ -1,3 +1,4 @@
+import type {TaskCSVImportResult,TaskCSVExportResult} from "../shared/task-csv";
 import type {GoalApplyInput,GoalDraft,GoalInput} from "../shared/ai-goal-model";
 import type {ReviewTaskConfirm,ReviewTaskResult} from "../shared/review-task-model";
 import type {MailCalendarAcceptance,MailCalendarRequest} from "../shared/mail-calendar-candidate";
@@ -102,6 +103,8 @@ const desktopApi = Object.freeze({
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.appPing) as Promise<{ ok: true }>,
   getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.appGetVersion) as Promise<string>,
   tasks: Object.freeze({
+    importCSV:(input:string)=>ipcRenderer.invoke(IPC_CHANNELS.tasksImportCSV,input) as Promise<TaskCSVImportResult>,
+    exportCSV:()=>ipcRenderer.invoke(IPC_CHANNELS.tasksExportCSV) as Promise<TaskCSVExportResult>,
     setStatus:(input:TaskStatusUpdate)=>
       ipcRenderer.invoke(IPC_CHANNELS.tasksStatus,input) as Promise<LocalTask>,
     dependencies:(taskId:string)=>

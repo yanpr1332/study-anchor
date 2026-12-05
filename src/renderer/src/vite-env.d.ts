@@ -91,6 +91,8 @@ declare global {
       searchLocal: (query:string) => Promise<import("../../shared/global-search-model").GlobalSearchResult>;
       getVersion: () => Promise<string>;
       tasks: {
+        importCSV:(input:string)=>Promise<import("../../shared/task-csv").TaskCSVImportResult>;
+        exportCSV:()=>Promise<import("../../shared/task-csv").TaskCSVExportResult>;
         setStatus:(input:TaskStatusUpdate)=>Promise<LocalTask>;
         dependencies:(taskId:string)=>Promise<TaskDependency[]>;
         mutateDependency:(input:TaskDependencyMutation)=>Promise<TaskDependency[]>;

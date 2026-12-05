@@ -1,3 +1,4 @@
+import TaskCSVPanel from "./TaskCSVPanel";
 import TaskDeadlineReminders from "./TaskDeadlineReminders";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { FocusSession, FocusSummary, LocalTask, TaskPriority,
@@ -892,6 +893,8 @@ export default function App() {
                       <button className={!showHidden && filter === "undated" ? "chip selected" : "chip"} onClick={() => { setShowHidden(false); setFilter("undated"); }}>无日期</button>
                       <button className={showHidden ? "chip selected" : "chip"} onClick={() => setShowHidden(true)}>隐藏任务 ({hiddenTasks.length})</button>
                     </div>
+                    {runtime==="connected"&&<TaskCSVPanel disabled={busy}
+                      onImported={()=>{void refresh().catch(()=>{});setWorkbenchRefreshSignal(n=>n+1);}}/>}
                     {retentionNotice && <p className="retention-banner" role="status">{retentionNotice}</p>}
                     {expiringSoon > 0 && <p className="retention-warning" role="status">有 {expiringSoon} 条隐藏的 Canvas 任务将在 30 天内到期清理。可在「隐藏任务」中恢复。</p>}
                     {showHidden && <p className="privacy-note">隐藏的 Canvas 任务在本机数据库保留六个月，到期后自动清理。显示每条任务的预计清理日期；隐藏不会删除 Canvas 原始作业。</p>}
