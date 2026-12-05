@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import KnowledgeGraph from "./KnowledgeGraph";
 import SafeKnowledgePreview from "./SafeKnowledgePreview";
 import TranscriptCorrectionEditor from "./TranscriptCorrectionEditor";
+import TranscriptMediaPlayer from "./TranscriptMediaPlayer";
 import KnowledgeAIFlashcard from "./KnowledgeAIFlashcard";
 import KnowledgeAIHelper from "./KnowledgeAIHelper";
 import LocalEvaluationLab from "./LocalEvaluationLab";
@@ -629,10 +630,12 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
               <pre>{currentSource}</pre>
             </details>}
             {(selected.format==="srt"||selected.format==="vtt")&&<>
-              <p className="privacy-note">字幕按源文件时间码建立索引。这里只显示已有转写，不会打开或播放音视频。</p>
+              <p className="privacy-note">字幕按源文件时间码建立索引。导入不会自动打开或播放音视频。</p>
               <TranscriptCorrectionEditor key={selected.id+":"+selected.revision+":"+selected.contentHash}
                 snapshot={selected} disabled={busy} perform={perform}
                 onSaved={()=>setNotice("已另存字幕校正副本。原文件和索引未改动；可将副本另行导入。")}/>
+              <TranscriptMediaPlayer key={"media:"+selected.id+":"+selected.revision+":"+selected.contentHash}
+                snapshot={selected} passage={passage} disabled={busy}/>
             </>}
             {selected.format==="pptx"&&<p className="privacy-note">仅显示本机提取的幻灯片文字，不包含演讲者备注、图片或排版。</p>}
             {selected.format==="docx"&&<p className="privacy-note">仅显示本机提取的 Word 正文，不包含批注、图片或原文排版。</p>}

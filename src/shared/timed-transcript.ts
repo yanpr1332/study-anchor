@@ -101,8 +101,17 @@ export function correctedTranscript(raw:string,format:TranscriptFormat,edits:unk
 export function transcriptCueHeader(cue:Pick<TranscriptCue,"startMs"|"endMs">):string{
   return "["+transcriptTimestamp(cue.startMs)+" --> "+transcriptTimestamp(cue.endMs)+"]";
 }
+const evidenceTiming=/^\[(\d{2,3}:[0-5]\d:[0-5]\d\.\d{3}) --> (\d{2,3}:[0-5]\d:[0-5]\d\.\d{3})\]\n/u;
+
+export function transcriptEvidenceRange(body:string):Pick<TranscriptCue,"startMs"|"endMs">|null{
+  const match=evidenceTiming.exec(body);
+  if(!match)return null;
+  const startMs=time(match[1],"vtt"),endMs=time(match[2],"vtt");
+  return startMs!==null&&endMs!==null&&endMs>startMs?{startMs,endMs}:null;
+}
+
 export function excerptWithTranscriptTime(body:string,start:number):string{
-  const at=/^\[\d{2,3}:[0-5]\d:[0-5]\d\.\d{3} --> \d{2,3}:[0-5]\d:[0-5]\d\.\d{3}\]\n/u.exec(body)?.[0];
+  const at=evidenceTiming.exec(body)?.[0];
   if(!at||start===0)return body.slice(start,start+500);
   return at+body.slice(Math.max(start,at.length),Math.max(start,at.length)+500-at.length);
 }
