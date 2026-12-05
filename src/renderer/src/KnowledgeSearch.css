@@ -14,3 +14,8 @@
   width: min(100%, 38rem);
   max-height: 350px;
 }
+
+.kb-ocr-image {
+  object-fit: contain;
+  object-position: left top;
+}

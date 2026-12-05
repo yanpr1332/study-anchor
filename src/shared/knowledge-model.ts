@@ -1,4 +1,4 @@
-export type KnowledgeFormat = "markdown" | "text" | "pdf" | "html" | "latex" | "docx" | "pptx" | "srt" | "vtt";
+export type KnowledgeFormat = "markdown" | "text" | "pdf" | "html" | "latex" | "docx" | "pptx" | "srt" | "vtt" | "ocr-image";
 export interface KnowledgeDocument {
   id: string;
   title: string;
@@ -42,6 +42,8 @@ export interface KnowledgeSourceAuditEntry {
   observedHash?:string;
   /** Formats indexed from extracted text may not prove original file identity. */
   relinkUnsupported?:true;
+  /** Re-run the dedicated OS picker flow; audits do not run OCR. */
+  refreshUnsupported?:true;
 }
 export interface KnowledgeSourceRelinkRequest {
   documentId:string;

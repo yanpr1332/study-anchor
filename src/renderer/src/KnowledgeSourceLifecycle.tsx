@@ -90,7 +90,7 @@ export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
     try{
       const rows=await window.desktop.knowledge.auditSources(selectedIds);
       setAudit(rows);
-      setRefreshIds(rows.filter(x=>x.status==="changed").map(x=>x.documentId));
+      setRefreshIds(rows.filter(x=>x.status==="changed"&&!x.refreshUnsupported).map(x=>x.documentId));
       setNotice("只读检查完成。没有自动替换任何原文快照或更新复习卡。");
     }catch(reason){setError(detail(reason));}
     finally{setBusy(false);}
@@ -212,10 +212,11 @@ export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
         </p>}
         <ul className="kb-review-list">{audit.map(item=><li key={item.documentId}>
           <span>{item.title} · v{item.revision} · {auditLabel[item.status]}</span>
-          {item.status==="missing"&&item.relinkUnsupported&&<small> · 请从新位置另行导入 Word 文件。</small>}
+          {item.status==="missing"&&item.relinkUnsupported&&<small> · 请从新位置另行导入。</small>}
           {item.status==="missing"&&!item.relinkUnsupported&&<button type="button" className="secondary-button" disabled={busy}
             onClick={()=>void relink(item)}>重新定位原文件</button>}
-          {item.status==="changed"&&<label>
+          {item.status==="changed"&&item.refreshUnsupported&&<small> · 请通过本机识字入口重新识别。</small>}
+          {item.status==="changed"&&!item.refreshUnsupported&&<label>
             <input type="checkbox" disabled={busy}
               checked={refreshIds.includes(item.documentId)}
               onChange={e=>setRefreshIds(prev=>e.target.checked?
