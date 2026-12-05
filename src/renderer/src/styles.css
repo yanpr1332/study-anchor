@@ -1093,3 +1093,8 @@ input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disab
 .planner-rest>label{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
 .planner-rest .planner-edit-row{margin-top:.5rem}
 .planner-rest>label input[type="checkbox"]{width:auto;padding:0;accent-color:var(--accent)}
+
+.task-deadline-reminders{min-width:0;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
+.task-deadline-reminders legend{padding:0 4px;color:var(--ink);font-size:12px;font-weight:600}
+.task-editor .task-deadline-reminders .course-switch{display:flex;align-items:center;gap:8px}
+.task-editor .task-deadline-reminders input[type="checkbox"]{width:auto;flex:0 0 auto;padding:0}

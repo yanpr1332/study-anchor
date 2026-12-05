@@ -1,5 +1,6 @@
+import {personalDeadlineInstant} from "../shared/task-reminder-model";
 import {createHash,randomUUID} from "node:crypto";
-import type {LocalTask} from "../shared/local-model";
+import {isActiveTask,type LocalTask} from "../shared/local-model";
 import type {MailRecord} from "../shared/mail-model";
 import type {LocalNotice,NoticeFeed,NoticeKind} from "../shared/notification-center-model";
 import {fixedReminderStart,fixedReminderState,reminderLabel,type FixedReminderCandidate} from "../shared/fixed-reminder-model";
@@ -62,11 +63,11 @@ export class NotificationCenter {
     add("deadline",()=>source.tasks()
       .filter(t=>taskVisible(t,source.canvasScope)&&!t.completed&&t.localProgress!=="cancelled")
       .flatMap(t=>{
-        const rows:{day:string;minute:number;instant:number;notice:LocalNotice}[]=[];
+        const rows:{day:string;minute:number;instant:number;fire?:number;notice:LocalNotice}[]=[];
         const title=text(t.title);
         const inWindow=(day:string)=>validCivilDay(day)&&day>=first&&day<=last;
-        const push=(day:string,minute:number,instant:number,key:string,detail:string)=>{
-          rows.push({day,minute,instant,notice:{id:key,kind:"deadline",title,detail,
+        const push=(day:string,minute:number,instant:number,key:string,detail:string,fire?:number)=>{
+          rows.push({day,minute,instant,fire,notice:{id:key,kind:"deadline",title,detail,
             target:{kind:"record",hit:{kind:"tasks",id:t.id,day,title,detail}}}});
         };
 
@@ -95,13 +96,21 @@ export class NotificationCenter {
         // different personal day or explicit personal minute remains visible.
         if(day!==null&&inWindow(day)&&(day!==officialDay||minute!==undefined)){
           const clock=now.getHours()*60+now.getMinutes();
-          const overdue=day<today||(day===today&&minute!==undefined&&clock>=minute);
+          const personal=!t.source&&minute!==undefined?personalDeadlineInstant(day,minute):null;
+          const overdue=personal!==null?timestamp>=personal:day<today||(day===today&&minute!==undefined&&clock>=minute);
           const detail=(overdue?"已逾期":day===today?"今天截止":"即将截止")+" · "+day+
             (minute!==undefined?" "+minuteString(minute):"")+(officialDay!==null?" · 个人":"");
           push(day,minute??1440,0,minute!==undefined?id("task",t.id,day,minute):id("task",t.id,day),detail);
+          if(personal!==null&&minute!==undefined&&isActiveTask(t)&&timestamp<personal){
+            for(const offset of t.reminderMinutes??[]){
+              const fire=personal-offset*60_000;
+              if(timestamp>=fire)push(day,minute,personal,id("personal-deadline-reminder",t.id,day,minute,personal,offset),
+                reminderLabel(offset)+" · 个人截止 "+day+" "+minuteString(minute),fire);
+            }
+          }
         }
         return rows;
-      }).sort((a,b)=>a.day.localeCompare(b.day)||a.minute-b.minute||a.instant-b.instant).map(row=>row.notice));
+      }).sort((a,b)=>(b.fire??Number.MIN_SAFE_INTEGER)-(a.fire??Number.MIN_SAFE_INTEGER)||a.day.localeCompare(b.day)||a.minute-b.minute||a.instant-b.instant).map(row=>row.notice));
     add("calendar",()=>Array.from(source.reminders?.(today,dayOffset(today,2))??[])
       .flatMap(rule=>{
         const start=fixedReminderStart(rule.day,rule.startMinute);

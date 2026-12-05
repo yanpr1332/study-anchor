@@ -1,3 +1,4 @@
+import {personalDeadlineInstant,TASK_REMINDER_MINUTES} from "../shared/task-reminder-model";
 import {acceptedMailFingerprint} from "./mail-candidate-identity";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -39,6 +40,7 @@ interface TaskRow {
   description: string;
   due_date: string | null;
   due_minute:number|null;
+  reminder_offsets:string|null;
   priority: TaskPriority;
   completed: number;
   local_progress:LocalTaskProgress|null;
@@ -76,6 +78,7 @@ function taskFromRow(row: TaskRow): LocalTask {
     id: row.id, title: row.title, description: row.description,
     dueDate: row.due_date, priority: row.priority,
     ...(row.due_minute!=null?{dueMinute:row.due_minute}:{}),
+    ...(row.reminder_offsets?{reminderMinutes:row.reminder_offsets.split(",").map(Number).sort((a,b)=>a-b)}:{}),
     completed: row.completed === 1, createdAt: row.created_at, updatedAt: row.updated_at,
     ...(row.completed!==1&&row.local_progress?{localProgress:row.local_progress}:{}),
     ...(row.has_unmet_dependencies===1?{hasUnmetDependencies:true as const}:{}),
@@ -457,6 +460,13 @@ export class LocalStore {
           BEGIN DELETE FROM task_deadline_times WHERE task_id=NEW.id; END;
         `);
       }
+      if(version<=21){
+        this.db.exec(`CREATE TABLE IF NOT EXISTS task_deadline_reminders(
+          task_id TEXT NOT NULL REFERENCES task_deadline_times(task_id) ON DELETE CASCADE,
+          minutes INTEGER NOT NULL CHECK(typeof(minutes)='integer' AND minutes IN (${TASK_REMINDER_MINUTES.join(",")})),
+          PRIMARY KEY(task_id,minutes)
+        )`);
+      }
       this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
       this.db.exec("COMMIT");
     } catch (error) {
@@ -639,6 +649,7 @@ export class LocalStore {
     l.assignment_id, l.source_url, l.last_synced_at, l.remote_due_at,
     l.visible, l.hidden_at, l.retention_expires_at, l.override_title, l.override_due,
     p.status AS local_progress, dt.minute_of_day AS due_minute,
+    (SELECT group_concat(r.minutes) FROM task_deadline_reminders r WHERE r.task_id=dt.task_id) AS reminder_offsets,
     EXISTS(SELECT 1 FROM task_dependencies d
       LEFT JOIN tasks pre ON pre.id=d.prerequisite_id
       LEFT JOIN canvas_assignment_links pre_link ON pre_link.task_id=d.prerequisite_id
@@ -1265,6 +1276,14 @@ export class LocalStore {
       .run(taskId,dueDate,dueMinute);
   }
 
+  private writeDeadlineReminders(taskId:string,day:string|null,minute:number|undefined,minutes:number[]):void{
+    if(minutes.length&&personalDeadlineInstant(day,minute)===null)
+      throw Error("提前提醒需要有效的本机截止时刻。");
+    this.db.prepare("DELETE FROM task_deadline_reminders WHERE task_id=?").run(taskId);
+    const insert=this.db.prepare("INSERT INTO task_deadline_reminders(task_id,minutes) VALUES(?,?)");
+    for(const offset of minutes)insert.run(taskId,offset);
+  }
+
   createTask(input: unknown): LocalTask {
     const draft = parseCreateTask(input);
     const id = randomUUID(),now=new Date().toISOString();
@@ -1275,6 +1294,7 @@ export class LocalStore {
         VALUES (?, ?, ?, ?, ?, 0, ?, ?)
       `).run(id,draft.title,draft.description,draft.dueDate,draft.priority,now,now);
       if(draft.dueMinute!=null)this.writeDeadlineTime(id,draft.dueDate,draft.dueMinute);
+      if(draft.reminderMinutes)this.writeDeadlineReminders(id,draft.dueDate,draft.dueMinute??undefined,draft.reminderMinutes);
       this.db.exec("COMMIT");
     }catch(error){this.db.exec("ROLLBACK");throw error;}
     return this.findTask(id)!;
@@ -1292,6 +1312,7 @@ export class LocalStore {
         const id=randomUUID();
         insert.run(id,draft.title,draft.description,draft.dueDate,draft.priority,stamp,stamp);
         if(draft.dueMinute!=null)this.writeDeadlineTime(id,draft.dueDate,draft.dueMinute);
+        if(draft.reminderMinutes)this.writeDeadlineReminders(id,draft.dueDate,draft.dueMinute??undefined,draft.reminderMinutes);
         return this.findTask(id)!;
       });
       this.db.exec("COMMIT");
@@ -1327,6 +1348,9 @@ export class LocalStore {
     const nextDate=patch.dueDate===undefined?current.dueDate:patch.dueDate;
     if(patch.dueMinute!=null&&current.source)throw Error("Canvas 官方时刻不可编辑。");
     if(patch.dueMinute!=null&&!nextDate)throw Error("请先为具体截止时刻选择日期。");
+    const nextMinute=patch.dueMinute===undefined
+      ?(nextDate===current.dueDate?current.dueMinute:undefined):patch.dueMinute??undefined;
+    if(patch.reminderMinutes?.length&&current.source)throw Error("Canvas 官方时刻不可配置个人提醒。");
     const title=patch.title??current.title,description=patch.description??current.description;
     const priority=patch.priority??current.priority,completed=patch.completed??current.completed;
     const syncFieldsChanged=title!==current.title||description!==current.description||
@@ -1342,7 +1366,9 @@ export class LocalStore {
         now.toISOString(), patch.id,
       );
       if(patch.dueMinute!==undefined)this.writeDeadlineTime(patch.id,nextDate,patch.dueMinute);
-      if(patch.dueMinute===undefined||syncFieldsChanged)this.enqueuePersonalTask(patch.id,now);
+      if(patch.reminderMinutes!==undefined)this.writeDeadlineReminders(patch.id,nextDate,nextMinute,patch.reminderMinutes);
+      if((patch.dueMinute===undefined&&patch.reminderMinutes===undefined)||syncFieldsChanged)
+        this.enqueuePersonalTask(patch.id,now);
       this.db.exec("COMMIT");
     } catch(error) { this.db.exec("ROLLBACK"); throw error; }
     // Explicit field-ownership flags survive a user editing a field back to

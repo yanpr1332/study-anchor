@@ -1,3 +1,5 @@
+import {parseTaskReminderMinutes} from "./task-reminder-model";
+
 /**
  * Local-only DTOs and input validation shared between main, preload and renderer.
  * All write requests are validated again in the main process.
@@ -50,6 +52,8 @@ export interface LocalTask {
   dueDate: string | null;
   /** Optional personal local civil time, minutes after midnight. Not synced. */
   dueMinute?:number;
+  /** Opt-in, device-local advance reminders for a timed personal task. */
+  reminderMinutes?:number[];
   priority: TaskPriority;
   completed: boolean;
   createdAt: string;
@@ -70,6 +74,7 @@ export interface CreateTaskInput {
   description?: string;
   dueDate?: string | null;
   dueMinute?:number|null;
+  reminderMinutes?:number[];
   priority?: TaskPriority;
 }
 
@@ -79,11 +84,12 @@ export interface UpdateTaskInput {
   description?: string;
   dueDate?: string | null;
   dueMinute?:number|null;
+  reminderMinutes?:number[];
   priority?: TaskPriority;
   completed?: boolean;
 }
 
-export const LOCAL_DB_SCHEMA_VERSION=21;
+export const LOCAL_DB_SCHEMA_VERSION=22;
 export type FocusEarlyExit="manual"|"protection";
 export type FocusOutcome="completed"|FocusEarlyExit|"unknown";
 export interface FocusCompletionInput {
@@ -297,29 +303,32 @@ function parseTaskDueMinute(value:unknown):number|null{
   return value;
 }
 
-export function parseCreateTask(input: unknown): Required<Omit<CreateTaskInput,"dueMinute">>&Pick<CreateTaskInput,"dueMinute"> {
+export function parseCreateTask(input: unknown): Required<Omit<CreateTaskInput,"dueMinute"|"reminderMinutes">>&Pick<CreateTaskInput,"dueMinute"|"reminderMinutes"> {
   const record = asRecord(input);
-  onlyKeys(record, ["title", "description", "dueDate", "dueMinute", "priority"]);
+  onlyKeys(record, ["title", "description", "dueDate", "dueMinute", "reminderMinutes", "priority"]);
   const dueDate=record.dueDate===undefined?null:parseDueDate(record.dueDate);
   const dueMinute=Object.hasOwn(record,"dueMinute")?parseTaskDueMinute(record.dueMinute):null;
   if(dueMinute!==null&&!dueDate)throw Error("请先为具体截止时刻选择日期。");
+  const reminderMinutes=Object.hasOwn(record,"reminderMinutes")?parseTaskReminderMinutes(record.reminderMinutes):[];
+  if(reminderMinutes.length&&dueMinute===null)throw Error("提前提醒需要具体截止时刻。");
   return {
     title: parseTitle(record.title),
     description: record.description === undefined ? "" : parseDescription(record.description),
-    dueDate,...(dueMinute!==null?{dueMinute}:{}),
+    dueDate,...(dueMinute!==null?{dueMinute}:{}),...(reminderMinutes.length?{reminderMinutes}:{}),
     priority: record.priority === undefined ? "normal" : parsePriority(record.priority),
   };
 }
 
 export function parseUpdateTask(input: unknown): UpdateTaskInput {
   const record = asRecord(input);
-  onlyKeys(record, ["id", "title", "description", "dueDate", "dueMinute", "priority", "completed"]);
+  onlyKeys(record, ["id", "title", "description", "dueDate", "dueMinute", "reminderMinutes", "priority", "completed"]);
   const id = parseTaskId(record.id);
   const patch: UpdateTaskInput = { id };
   if (Object.hasOwn(record, "title")) patch.title = parseTitle(record.title);
   if (Object.hasOwn(record, "description")) patch.description = parseDescription(record.description);
   if (Object.hasOwn(record, "dueDate")) patch.dueDate = parseDueDate(record.dueDate);
   if (Object.hasOwn(record,"dueMinute")) patch.dueMinute=parseTaskDueMinute(record.dueMinute);
+  if(Object.hasOwn(record,"reminderMinutes"))patch.reminderMinutes=parseTaskReminderMinutes(record.reminderMinutes);
   if(patch.dueDate===null&&patch.dueMinute!=null)throw Error("请先为具体截止时刻选择日期。");
   if (Object.hasOwn(record, "priority")) patch.priority = parsePriority(record.priority);
   if (Object.hasOwn(record, "completed")) {

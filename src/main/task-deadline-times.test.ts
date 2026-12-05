@@ -56,7 +56,7 @@ describe("personal local deadline time",()=>{
       const existing=local(path),task=existing.createTask({title:"Keep v20 task",dueDate:today});
       close(existing);
       const old=new DatabaseSync(path);
-      old.exec("DROP TRIGGER clear_deadline_time_on_day_change; DROP TABLE task_deadline_times; PRAGMA user_version=20");
+      old.exec("DROP TABLE task_deadline_reminders; DROP TRIGGER clear_deadline_time_on_day_change; DROP TABLE task_deadline_times; PRAGMA user_version=20");
       old.close();
       const migrated=local(path);
       expect(migrated.listTasks()).toEqual([task]);
@@ -68,6 +68,48 @@ describe("personal local deadline time",()=>{
       expect(check.prepare("PRAGMA user_version").get()).toMatchObject({user_version:LOCAL_DB_SCHEMA_VERSION});
       check.close();
     }finally{for(const s of opened)close(s);rmSync(dir,{recursive:true,force:true});}
+  });
+
+  it("migrates v21 with reminders off and persists explicitly selected lead times after restart",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"sa-reminder-v21-")),path=join(dir,"tasks.sqlite");
+    try{
+      const fresh=local(path),task=fresh.createTask({title:"Keep v21 deadline",dueDate:today,dueMinute:1215});
+      close(fresh);
+      const old=new DatabaseSync(path);
+      old.exec("DROP TABLE task_deadline_reminders; PRAGMA user_version=21");
+      old.close();
+      const migrated=local(path);
+      expect(migrated.listTasks()).toEqual([task]);
+      expect(migrated.updateTask({id:task.id,reminderMinutes:[1440,15]}).reminderMinutes).toEqual([15,1440]);
+      close(migrated);
+      const reopened=local(path);
+      expect(reopened.listTasks()[0]).toMatchObject({dueMinute:1215,reminderMinutes:[15,1440]});
+      expect(reopened.updateTask({id:task.id,description:"unrelated"}).reminderMinutes).toEqual([15,1440]);
+      expect(reopened.updateTask({id:task.id,dueDate:"2026-12-07"})).not.toHaveProperty("reminderMinutes");
+      expect(reopened.updateTask({id:task.id,dueMinute:1215})).not.toHaveProperty("reminderMinutes");
+    }finally{for(const s of opened)close(s);rmSync(dir,{recursive:true,force:true});}
+  });
+
+  it("applies reminder edits atomically, rejects invalid/source-only input and never queues a local-only edit",()=>{
+    const db=local();
+    const task=db.createTask({title:"Study",dueDate:today,dueMinute:600,reminderMinutes:[60,15]});
+    db.setTaskSyncEnabled(task.id,true,owner);
+    const pending=db.listPersonalSyncOutbox(owner);
+    expect(JSON.stringify(pending)).not.toMatch(/reminder|dueMinute/);
+    expect(db.updateTask({id:task.id,reminderMinutes:[30,1440]}).reminderMinutes).toEqual([30,1440]);
+    expect(db.listPersonalSyncOutbox(owner)).toEqual(pending);
+    expect(()=>db.updateTask({id:task.id,dueDate:null,reminderMinutes:[15]})).toThrow("截止时刻");
+    expect(()=>db.updateTask({id:task.id,dueMinute:null,reminderMinutes:[15]})).toThrow("截止时刻");
+    expect(db.listTasks()[0]).toMatchObject({dueDate:today,dueMinute:600,reminderMinutes:[30,1440]});
+    for(const reminderMinutes of [[15,15],[0],[15,30,60,1440],["15"],"15",Array(1)]){
+      expect(()=>db.updateTask({id:task.id,reminderMinutes})).toThrow("提醒时间无效");
+    }
+    expect(()=>db.createTask({title:"Missing time",dueDate:today,reminderMinutes:[15]})).toThrow("截止时刻");
+    expect(db.updateTask({id:task.id,dueMinute:null})).not.toHaveProperty("reminderMinutes");
+    const {taskId}=db.importCanvasAssignment("https://canvas.example.test",1,{
+      id:1,courseId:2,name:"Canvas task",dueAt:"2026-12-06T11:30:00Z",htmlUrl:null,pointsPossible:null,
+    });
+    expect(()=>db.updateTask({id:taskId,reminderMinutes:[30]})).toThrow("Canvas");
   });
 
   it("uses same-day deadline ordering and rejects edited, stale and AI slots beyond the minute",()=>{
