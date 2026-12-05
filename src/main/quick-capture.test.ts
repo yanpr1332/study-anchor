@@ -66,6 +66,43 @@ describe("DASH-05 quick capture",()=>{
     try{expect(reopened.getDocument(saved.id)).toMatchObject({text:saved.text,sourceKind:"local-note"});}
     finally{reopened.close();}
   });
+  it("edits only a current local note while keeping evidence and manual links intact",()=>{
+    const f=fixture(),store=f.knowledge;
+    const {item:{id}}=f.invoke({kind:"note",title:"原笔记",text:"chlorophyll absorbs light"});
+    const {item:{id:otherId}}=f.invoke({kind:"note",title:"另一个概念",text:"ATP transfers energy"});
+    const original=store.getDocument(id);
+    const card=store.createCard({documentId:id,sourceOrdinal:0,question:"Pigment?",answer:"chlorophyll"});
+    const a=store.createGraphNode({documentId:id,sourceOrdinal:0,expectedRevision:1,title:"Pigment",note:""});
+    const b=store.createGraphNode({documentId:otherId,sourceOrdinal:0,expectedRevision:1,title:"Energy",note:""});
+    const edge=store.createGraphEdge({sourceId:a.id,targetId:b.id,relation:"related",note:"keep"});
+    const input={id,expectedRevision:1,title:"新笔记",text:"mitochondria release energy"};
+    expect(store.editLocalNote(input)).toMatchObject({changed:true,document:{id,revision:2,title:"新笔记"}});
+    expect(store.getDocument(id)).toMatchObject({sourcePath:original.sourcePath,importedAt:original.importedAt,
+      sourceKind:"local-note",text:input.text});
+    expect(store.search("chlorophyll")).toEqual([]);
+    expect(store.search("mitochondria")[0]).toMatchObject({documentId:id,documentRevision:2,documentTitle:"新笔记"});
+    expect(store.listCards()[0]).toMatchObject({id:card.id,needsReview:true,evidence:card.evidence});
+    expect(store.graph().nodes.find(node=>node.id===a.id)).toMatchObject({needsReview:true,sourceRevision:1,evidence:a.evidence});
+    expect(store.graph().edges).toEqual([edge]);
+    expect(()=>store.editLocalNote({...input,text:"stale draft"})).toThrow("新版本");
+    expect(store.getDocument(id).text).toBe(input.text);
+  });
+  it("versions title-only changes, treats normalized no-ops as unchanged, and rejects external or malformed edits",()=>{
+    const f=fixture(),store=f.knowledge;
+    const {item:{id}}=f.invoke({kind:"note",title:"First",text:"First line\nSecond line"});
+    const original=store.getDocument(id);
+    const input={id,expectedRevision:1,title:"New",text:" First line\r\nSecond line "};
+    expect(store.editLocalNote({...input,title:" First "})).toMatchObject({changed:false,document:{revision:1}});
+    expect(store.editLocalNote(input)).toMatchObject({changed:true,document:{revision:2,contentHash:original.contentHash}});
+    expect(store.getPassage(id,0)).toMatchObject({revision:2,documentTitle:"New"});
+    const imported=store.importText({sourcePath:"/other.txt",title:"Other",text:"File contents",format:"text"}).document;
+    expect(()=>store.editLocalNote({...input,id:imported.id})).toThrow("仅可编辑");
+    for(const bad of [{...input,expectedRevision:0},{...input,sourcePath:original.sourcePath},
+      {...input,expectedRevision:2,text:"x".repeat(12001)},{...input,text:" "}])
+      expect(()=>store.editLocalNote(bad)).toThrow();
+    expect(store.getDocument(imported.id)).toMatchObject({revision:1,text:"File contents"});
+    expect(store.getDocument(id).revision).toBe(2);
+  });
   it("does not invoke disk readers for notes and cannot refresh them from renderer-supplied input",async()=>{
     const f=fixture();
     const a=f.invoke({kind:"note",title:"same",text:"first"});

@@ -270,6 +270,8 @@ declare global {
         createEdge: (input:GraphEdgeInput) => Promise<GraphEdge>;
         deleteEdge: (id:string) => Promise<boolean>;
         documents: () => Promise<KnowledgeDocument[]>;
+        editLocalNote:(input:import("../../shared/quick-capture-model").LocalNoteEdit)=>
+          Promise<{document:KnowledgeDocument;changed:boolean}>;
         exportText:(input:{id:string;expectedRevision:number})=>Promise<{saved:boolean}>;
         get: (id: string) => Promise<KnowledgeSnapshot>;
         passage: (id: string, ordinal: number) => Promise<KnowledgePassage>;

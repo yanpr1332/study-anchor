@@ -900,6 +900,10 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return knowledge().getDocument(id);
   });
+  handle(IPC_CHANNELS.knowledgeEditLocalNote,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return knowledge().editLocalNote(input);
+  });
   handle(IPC_CHANNELS.knowledgeExportText,(event,input:unknown)=>{
     requireTrustedSender(event);
     const owner=BrowserWindow.fromWebContents(event.sender);

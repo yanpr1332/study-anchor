@@ -1,4 +1,4 @@
-import {isOwnedNoteSource} from "../shared/quick-capture-model";
+import {isOwnedNoteSource,parseQuickCapture} from "../shared/quick-capture-model";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -314,9 +314,33 @@ export class KnowledgeStore {
       body:row.body};
   }
 
-  /** Called only after Electron's native file-picker grants access to a path. */
+  /** Changes only app-owned plain-text notes, never the external source of an import. */
+  editLocalNote(input:unknown,now=new Date()):{document:KnowledgeDocument;changed:boolean}{
+    if(!input||typeof input!=="object"||Array.isArray(input))
+      throw Error("无效的本机笔记修改请求。");
+    const {id,expectedRevision,...fields}=input as Record<string,unknown>;
+    if(Object.keys(fields).sort().join(",")!=="text,title"||
+       typeof expectedRevision!=="number"||!Number.isSafeInteger(expectedRevision)||expectedRevision<1)
+      throw Error("无效的本机笔记修改请求。");
+    const note=parseQuickCapture({kind:"note",...fields});
+    if(note.kind!=="note")throw Error("无效的本机笔记修改请求。");
+    const previous=this.getDocument(id);
+    if(!isOwnedNoteSource(previous.sourcePath)||previous.format!=="text")
+      throw Error("仅可编辑应用内创建的本机笔记。");
+    if(previous.revision!==expectedRevision)
+      throw Error("笔记已有新版本。请复制你的草稿，再重新打开笔记。");
+    return this.saveText({sourcePath:previous.sourcePath,title:note.title,format:"text",text:note.text},
+      now,{id:previous.id,revision:expectedRevision});
+  }
+
+  /** Snapshots a native-picked file or a newly created application-owned note. */
   importText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex";text:string},now=new Date()):
     {document:KnowledgeDocument;changed:boolean}{
+    return this.saveText(source,now);
+  }
+
+  private saveText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex";text:string},
+    now:Date,edit?:{id:string;revision:number}):{document:KnowledgeDocument;changed:boolean}{
     if(typeof source.sourcePath!=="string" || !source.sourcePath ||
        typeof source.title!=="string" || !source.title.trim() ||
        source.title.length>255 || !["markdown","text","html","latex"].includes(source.format) ||
@@ -325,9 +349,14 @@ export class KnowledgeStore {
     if(length>MAX_DOCUMENT_BYTES)throw Error("Document exceeds 2 MiB limit");
     const text=source.text.replace(/\r\n/g,"\n");
     const hash=createHash("sha256").update(text).digest("hex");
-    const previous=this.db.prepare("SELECT id,content_hash FROM knowledge_documents WHERE source_path=?")
-      .get(source.sourcePath) as {id:string;content_hash:string}|undefined;
-    if(previous?.content_hash===hash)return {document:this.getDocument(previous.id),changed:false};
+    const previous=this.db.prepare("SELECT id,title,content_hash,revision FROM knowledge_documents WHERE source_path=?")
+      .get(source.sourcePath) as {id:string;title:string;content_hash:string;revision:number}|undefined;
+    if(edit&&(previous?.id!==edit.id||previous.revision!==edit.revision))
+      throw Error("笔记已有新版本。请复制你的草稿，再重新打开笔记。");
+    // A new title changes displayed citations and requires a new note revision,
+    // even when the underlying text hash remains the same.
+    if(previous?.content_hash===hash&&(!edit||previous.title===source.title))
+      return {document:this.getDocument(previous.id),changed:false};
     const readable=extractKnowledgeText(source.format,text);
     if(!readable)throw Error("Source contains no indexable readable text");
     const id=previous?.id??randomUUID(),stamp=now.toISOString(),parts=chunks(readable);
@@ -337,9 +366,11 @@ export class KnowledgeStore {
     this.db.exec("BEGIN IMMEDIATE");
     try{
       if(previous){
-        this.db.prepare(`UPDATE knowledge_documents SET title=?,format=?,content=?,
+        const updated=this.db.prepare(`UPDATE knowledge_documents SET title=?,format=?,content=?,
           content_hash=?,byte_length=?,chunk_count=?,revision=revision+1,updated_at=?
-          WHERE id=?`).run(source.title,persistedFormat,text,hash,length,parts.length,stamp,id);
+          WHERE id=? AND (? IS NULL OR revision=?)`)
+          .run(source.title,persistedFormat,text,hash,length,parts.length,stamp,id,edit?.revision??null,edit?.revision??null);
+        if(updated.changes!==1)throw Error("资料版本已变化，修改未保存。");
         this.db.prepare("UPDATE knowledge_cards SET needs_review=1 WHERE document_id=?").run(id);
         this.db.prepare("UPDATE knowledge_graph_nodes SET needs_review=1 WHERE document_id=?").run(id);
         this.db.prepare("DELETE FROM knowledge_chunk_pages WHERE document_id=?").run(id);

@@ -77,7 +77,7 @@ import type {
 import type {ContextPrepareInput,ContextAccepted,ContextSource,ContextTaskCreateInput} from "../shared/ai-project-context-model";
 
 import type {GlobalSearchResult} from "../shared/global-search-model";
-import type {QuickCaptureInput,QuickCaptureResult} from "../shared/quick-capture-model";
+import type {LocalNoteEdit,QuickCaptureInput,QuickCaptureResult} from "../shared/quick-capture-model";
 
 import type {DesktopReminderStatus,NoticeFeed} from "../shared/notification-center-model";
 
@@ -390,6 +390,8 @@ const desktopApi = Object.freeze({
     deleteEdge: (id:string) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphDeleteEdge,id) as Promise<boolean>,
     documents: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeDocuments) as Promise<KnowledgeDocument[]>,
+    editLocalNote:(input:LocalNoteEdit)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeEditLocalNote,input) as Promise<{document:KnowledgeDocument;changed:boolean}>,
     exportText:(input:{id:string;expectedRevision:number})=>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeExportText,input) as Promise<{saved:boolean}>,
     get: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeGet,id) as Promise<KnowledgeSnapshot>,
