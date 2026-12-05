@@ -36,18 +36,51 @@ describe("strict opt-in local ICS support",()=>{
       {title:"Field trip",day:first.day,startMinute:0,durationMinutes:1440},
     ]);
   });
-  it("rejects recurring/TZID/multi-day, duplicate UIDs and unsupported contents without partial import",()=>{
+  it("rejects unsupported recurrence and time zones, oversized spans and duplicate UIDs without partial import",()=>{
     expect(()=>parseICS(wrap(evt("1",";TZID=Mars/Olympus:20261111T090000",
       ";TZID=Mars/Olympus:20261111T100000")))).toThrow("IANA");
     expect(()=>parseICS(wrap(evt("1",":20261111T090000",":20261111T100000",
       "RRULE:FREQ=WEEKLY\r\n")))).toThrow("COUNT");
     expect(()=>parseICS(wrap(sameDay+sameDay))).toThrow("Duplicate ICS UID");
     expect(()=>parseICS(wrap(evt("1",":20261111T090000",":20261112T100000"))))
-      .toThrow("same-day");
+      .toThrow("24 hours");
     expect(()=>parseICS(wrap("BEGIN:VTODO\r\nEND:VTODO\r\n"))).toThrow("component");
     expect(()=>parseICS(wrap(sameDay.replace("DTSTART:","DTSTART;VALUE=DATE:")))).toThrow();
   });
 
+  it("projects a timed overnight event and all-day spans into grouped day-local slices",()=>{
+    const events=parseICS(wrap(
+      evt("overnight",":20261231T233000",":20270101T003000")+
+      evt("retreat",";VALUE=DATE:20261127",";VALUE=DATE:20261130")));
+    expect(events).toMatchObject([
+      {day:"2026-12-31",startMinute:1410,durationMinutes:30,seriesKey:"overnight"},
+      {day:"2027-01-01",startMinute:0,durationMinutes:30,seriesKey:"overnight"},
+      {day:"2026-11-27",startMinute:0,durationMinutes:1440,seriesKey:"retreat"},
+      {day:"2026-11-28",startMinute:0,durationMinutes:1440,seriesKey:"retreat"},
+      {day:"2026-11-29",startMinute:0,durationMinutes:1440,seriesKey:"retreat"},
+    ]);
+    expect(new Set(events.map(item=>item.sourceUid)).size).toBe(5);
+    expect(parseICS(wrap(evt("midnight",":20261231T233000",":20270101T000000"))))
+      .toMatchObject([{day:"2026-12-31",startMinute:1410,durationMinutes:30}]);
+  });
+  it("preserves recurring groups, exceptions, and stable IDs for overnight events",()=>{
+    const body=evt("late",":20261109T233000",":20261110T003000",
+      "RRULE:FREQ=WEEKLY;COUNT=3\r\nEXDATE:20261116T233000\r\n");
+    const events=parseICS(wrap(body));
+    expect(events.map(item=>item.day)).toEqual(["2026-11-09","2026-11-10","2026-11-23","2026-11-24"]);
+    expect(events.every(item=>item.seriesKey==="late")).toBe(true);
+    expect(events[0].sourceUid).toBe("late#20261109");
+    expect(events[2].sourceUid).toBe("late#20261123");
+    expect(parseICS(wrap(body))).toEqual(events);
+  });
+  it("rejects overnight slivers, all-day overflow and oversized projection without partial preview",()=>{
+    expect(()=>parseICS(wrap(sameDay+evt("sliver",":20261109T235500",":20261110T003000"))))
+      .toThrow("Each day");
+    expect(()=>parseICS(wrap(sameDay+evt("long",";VALUE=DATE:20261101",";VALUE=DATE:20261116"))))
+      .toThrow("14 days");
+    expect(()=>parseICS(wrap(evt("lots",";VALUE=DATE:20261109",";VALUE=DATE:20261123",
+      "RRULE:FREQ=WEEKLY;COUNT=18\r\n")))).toThrow("maximum 250 day slots");
+  });
   it("expands a finite weekly multi-day recurrence with deterministic series keys",()=>{
     const result=parseICS(wrap(evt("weekly",":20261109T090000",":20261109T100000",
       "RRULE:FREQ=WEEKLY;COUNT=4;BYDAY=MO,WE\r\n")));

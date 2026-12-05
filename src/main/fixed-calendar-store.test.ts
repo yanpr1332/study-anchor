@@ -63,6 +63,25 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
     expect(db.list().map(x=>x.day)).toEqual(["2026-11-04","2026-11-18"]);
   });
 
+  it("prevents partial import if the second day of an overnight event overlaps a confirmed plan",()=>{
+    const input=[
+      "BEGIN:VCALENDAR","VERSION:2.0","BEGIN:VEVENT","UID:overnight-class","SUMMARY:Late lab",
+      "DTSTART:20261111T233000","DTEND:20261112T003000","END:VEVENT","END:VCALENDAR",
+    ].join("\r\n");
+    const preview=parseICS(input);
+    const blocked=calendar(()=>[{day:"2026-11-12",startMinute:15,durationMinutes:30}]);
+    expect(()=>blocked.import(preview,now)).toThrow("overlaps");
+    expect(blocked.list()).toEqual([]);
+    const db=calendar();
+    expect(db.import(preview,now)).toEqual({added:2,alreadyPresent:0});
+    expect(db.import(preview,now)).toEqual({added:0,alreadyPresent:2});
+    expect(db.busySlots()).toEqual([
+      {day:"2026-11-11",startMinute:1410,durationMinutes:30},
+      {day:"2026-11-12",startMinute:0,durationMinutes:30},
+    ]);
+    expect(new Set(db.list().map(item=>item.seriesId)).size).toBe(1);
+  });
+
   it("commits only matching dates, excluding a skipped conflict, and keeps the existing edit scopes",()=>{
     const dir=mkdtempSync(join(tmpdir(),"ate-recurrence-"));folders.push(dir);
     const file=join(dir,"calendar.sqlite");
