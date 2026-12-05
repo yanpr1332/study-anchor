@@ -5,10 +5,19 @@ export interface AIPlanPrepareInput {
   taskIds:string[];
   settings:PlanningSettings;
 }
+export const MAX_AI_PLAN_SLOTS=8;
+
+export function isAIPlanDuration(value:unknown):value is number {
+  return typeof value==="number" && Number.isSafeInteger(value) &&
+    value>=15 && value<=120 && value%15===0;
+}
+
 export interface AIPlanSlot {
   taskId:string;
   day:string;
   startMinute:number;
+  /** Legacy single-slot replies may omit this and use the approved total. */
+  durationMinutes?:number;
 }
 export interface AIPlanAccepted {
   proposal:PlanProposal;
@@ -37,17 +46,21 @@ export function parseAIPlanSlots(text:unknown):AIPlanSlot[] {
   if(!raw || typeof raw!=="object" || Array.isArray(raw))throw Error("AI plan must be an object");
   const fields=raw as Record<string,unknown>;
   if(Object.keys(fields).join(",")!=="slots" ||
-      !Array.isArray(fields.slots) || fields.slots.length<1 || fields.slots.length>8)
+      !Array.isArray(fields.slots) || fields.slots.length>MAX_AI_PLAN_SLOTS)
       throw Error("AI plan contained invalid slots");
   return fields.slots.map(item=>{
     if(!item || typeof item!=="object" || Array.isArray(item))throw Error("Invalid AI time slot");
     const x=item as Record<string,unknown>;
-    if(Object.keys(x).sort().join(",")!=="day,startMinute,taskId" ||
+    const shape=Object.keys(x).sort().join(",");
+    const withDuration=shape==="day,durationMinutes,startMinute,taskId";
+    if((!withDuration && shape!=="day,startMinute,taskId") ||
+       (withDuration && !isAIPlanDuration(x.durationMinutes)) ||
        typeof x.taskId!=="string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x.taskId) ||
        typeof x.day!=="string" ||
        !Number.isSafeInteger(x.startMinute)){
       throw Error("AI returned an invalid time slot");
     }
-    return {taskId:x.taskId.toLowerCase(),day:x.day,startMinute:x.startMinute as number};
+    return {taskId:x.taskId.toLowerCase(),day:x.day,startMinute:x.startMinute as number,
+      ...(withDuration?{durationMinutes:x.durationMinutes as number}:{})};
   });
 }

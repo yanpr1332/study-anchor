@@ -1,4 +1,5 @@
 import {afterEach,describe,expect,it} from "vitest";
+import type {BusySlot} from "../../shared/fixed-calendar-model";
 import {PlanningStore} from "../planning-store";
 import type {LocalTask} from "../../shared/local-model";
 const tasks:LocalTask[]=[
@@ -70,5 +71,42 @@ describe("AI-generated schedule validation never bypasses local rules",()=>{
     expect(()=>db.proposeFromAI(prefs,tasks,[block(tasks[1].id)],now))
       .toThrow("overlapping");
     expect(db.listCommitted()).toHaveLength(1);
+  });
+  it("accepts a complete split around fixed time and applies it only as an atomic group",()=>{
+    const busy:BusySlot={day:prefs.startDate,startMinute:1140,durationMinutes:60};
+    const db=new PlanningStore(":memory:",()=>[busy]);stores.push(db);
+    const settings={...prefs,minutesPerTask:120};
+    const first={...block(tasks[0].id),durationMinutes:60};
+    const second={...first,startMinute:1200};
+    expect(()=>db.proposeFromAI(settings,tasks,[first,{...second,startMinute:1185}],now))
+      .toThrow("overlapping");
+    const draft=db.proposeFromAI(settings,tasks,[first,second],now);
+    expect(draft.blocks.map(b=>b.durationMinutes)).toEqual([60,60]);
+    expect(draft.skipped.map(s=>s.taskId)).toEqual([tasks[1].id]);
+    expect(db.listCommitted()).toEqual([]);
+    const ids=draft.blocks.map(b=>b.id);
+    expect(()=>db.apply({proposalId:draft.id,blockIds:[ids[0]],edits:[]},tasks,now))
+      .toThrow("分段必须一起");
+    const batch=db.apply({proposalId:draft.id,blockIds:ids,edits:[]},tasks,now);
+    expect(batch.blocks).toHaveLength(2);
+    expect(db.undo(batch.id)).toBe(true);
+    expect(db.listCommitted()).toEqual([]);
+  });
+
+  it("rejects short, excessive, overlapping or invalid split proposals before persistence",()=>{
+    const db=store(),first={...block(tasks[0].id),durationMinutes:15};
+    const second={...first,startMinute:1140};
+    expect(()=>db.proposeFromAI(prefs,tasks,[first,second],now)).toThrow("incomplete");
+    expect(()=>db.proposeFromAI(prefs,tasks,[first,{...second,durationMinutes:45}],now)).toThrow("excessive");
+    expect(()=>db.proposeFromAI(prefs,tasks,[{...first,durationMinutes:5}],now)).toThrow("invalid segment");
+    expect(()=>db.proposeFromAI(prefs,tasks,[first,{...first,durationMinutes:30}],now)).toThrow("overlapping");
+    expect(db.proposals()).toEqual([]);
+  });
+
+  it("allows no suitable slots without creating calendar events",()=>{
+    const db=store(),draft=db.proposeFromAI(prefs,tasks,[],now);
+    expect(draft.skipped.map(s=>s.taskId)).toEqual(tasks.map(t=>t.id));
+    expect(draft.blocks).toEqual([]);
+    expect(db.listCommitted()).toEqual([]);
   });
 });

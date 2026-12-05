@@ -148,4 +148,22 @@ describe("AI project scoped planning with authoritative validation",()=>{
     await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("unknown");
     expect(f.planning.listCommitted()).toHaveLength(0);
   });
+  it("previews the split contract and verifies a complete provider split without exposing new context",async()=>{
+    const f=setup();
+    const preview=f.coordinator.prepare({projectId:f.project.id,taskIds:[id1],settings});
+    expect(preview.prompt).toContain("durationMinutes");
+    expect(preview.prompt).toContain("settings.minutesPerTask");
+    expect(preview.prompt).not.toMatch(/SECRET PERSONAL NOTES|Lab report|busySlots/);
+    f.confirm.mockResolvedValueOnce({
+      text:JSON.stringify({slots:[
+        {taskId:id1,day:settings.startDate,startMinute:1080,durationMinutes:15},
+        {taskId:id1,day:"2026-11-28",startMinute:1125,durationMinutes:30},
+      ]}),model:"test",usage:{inputTokens:180,outputTokens:90},createdAt:baseTime.toISOString(),
+    });
+    const next=await f.coordinator.confirm(approvalId);
+    expect(next.proposal.blocks.map(b=>[b.taskId,b.day,b.durationMinutes])).toEqual([
+      [id1,settings.startDate,15],[id1,"2026-11-28",30],
+    ]);
+    expect(f.planning.listCommitted()).toEqual([]);
+  });
 });

@@ -20,4 +20,14 @@ describe("bounded AI scheduling input and strict JSON",()=>{
       JSON.stringify({slots:[],debug:"hidden"}),
     ])expect(()=>parseAIPlanSlots(text)).toThrow();
   });
+  it("accepts split slots or an empty suggestion and bounds size and precision",()=>{
+    const first={taskId:task,day:"2026-11-11",startMinute:1080,durationMinutes:30};
+    const second={...first,startMinute:1140,durationMinutes:15};
+    expect(parseAIPlanSlots(JSON.stringify({slots:[first,second]}))).toEqual([first,second]);
+    expect(parseAIPlanSlots('{"slots":[]}')).toEqual([]);
+    for(const durationMinutes of [null,"30",0,10,15.5,121,150]){
+      expect(()=>parseAIPlanSlots(JSON.stringify({slots:[{...first,durationMinutes}]}))).toThrow();
+    }
+    expect(()=>parseAIPlanSlots(JSON.stringify({slots:Array(9).fill(first)}))).toThrow();
+  });
 });
