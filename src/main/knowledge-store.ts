@@ -1,4 +1,5 @@
 import {excerptWithTranscriptTime,parseTimedTranscript,transcriptCueHeader} from "../shared/timed-transcript";
+import {parseWebExcerpt,webExcerptSourcePath,webExcerptUrl} from "../shared/web-excerpt";
 import {isOwnedNoteSource,parseQuickCapture} from "../shared/quick-capture-model";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -39,14 +40,16 @@ interface CardRow {
   next_due:string;created_at:string;updated_at:string;
 }
 function fromDocument(row: DocumentRow):KnowledgeDocument {
+  const web=webExcerptUrl(row.source_path);
   return {
-    id:row.id,title:row.title,format:row.format==="text"?
+    id:row.id,title:row.title,format:row.format==="text"&&!web?
       /\.srt$/i.test(row.source_path)?"srt":/\.vtt$/i.test(row.source_path)?"vtt":/\.docx$/i.test(row.source_path)?"docx":/\.(?:html?|tex|latex)$/i.test(row.source_path)?
         /\.html?$/i.test(row.source_path)?"html":"latex":"text":row.format,
     contentHash:row.content_hash,byteLength:row.byte_length,chunkCount:row.chunk_count,
     importedAt:row.imported_at,updatedAt:row.updated_at,revision:row.revision,
     pageCount:row.page_count??null,
-    ...(isOwnedNoteSource(row.source_path)?{sourceKind:"local-note" as const}:{}),
+    ...(isOwnedNoteSource(row.source_path)?{sourceKind:"local-note" as const}:
+      web?{sourceKind:"web-excerpt" as const}:{}),
   };
 }
 function fromCard(row:CardRow):KnowledgeReviewCard {
@@ -297,7 +300,8 @@ export class KnowledgeStore {
       WHERE d.id=?`).get(id) as
       (DocumentRow & {source_path:string;content:string})|undefined;
     if(!row)throw new Error("Knowledge document was not found");
-    return {...fromDocument(row),text:row.content,sourcePath:row.source_path};
+    const sourceUrl=webExcerptUrl(row.source_path);
+    return {...fromDocument(row),text:row.content,sourcePath:row.source_path,...(sourceUrl?{sourceUrl}:{})};
   }
 
   getPassage(input:unknown,ordinalInput:unknown):KnowledgePassage{
@@ -355,6 +359,16 @@ export class KnowledgeStore {
       throw Error("笔记已有新版本。请复制你的草稿，再重新打开笔记。");
     return this.saveText({sourcePath:previous.sourcePath,title:note.title,format:"text",text:note.text},
       now,{id:previous.id,revision:expectedRevision});
+  }
+
+  /** Store an explicitly submitted pure-text excerpt with an inert origin citation. */
+  importWebExcerpt(input:unknown,now=new Date()):{document:KnowledgeDocument;changed:boolean}{
+    const {title,text,url}=parseWebExcerpt(input);
+    const digest=createHash("sha256").update(JSON.stringify([title,text])).digest("hex");
+    const result=this.saveText({sourcePath:webExcerptSourcePath(url,digest),title,text,format:"text"},now);
+    // Do not leak the inert storage key or address via general list results.
+    const {sourcePath:_,sourceUrl:__,text:___,...document}=this.getDocument(result.document.id);
+    return {document,changed:result.changed};
   }
 
   /** Snapshots a native-picked file or a newly created application-owned note. */

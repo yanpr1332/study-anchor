@@ -31,7 +31,9 @@ export async function exportKnowledgeText(input:unknown,host:TextExportHost):Pro
   const extension=snapshot.format==="markdown"?"md":"txt";
   if(!snapshot.text.trim()||snapshot.text.includes("\0")||Buffer.byteLength(snapshot.text)>MAX_KNOWLEDGE_FILE_BYTES)
     throw Error("资料不是可导出的 UTF-8 文本，或超过 2 MiB。");
-  return saveCopy(snapshot,snapshot.text,extension,host);
+  const output=snapshot.sourceKind==="web-excerpt"&&snapshot.sourceUrl?
+    "来源："+snapshot.sourceUrl+"\n\n"+snapshot.text:snapshot.text;
+  return saveCopy(snapshot,output,extension,host);
 }
 
 export async function exportCorrectedTranscript(input:unknown,host:TextExportHost):Promise<{saved:boolean}>{

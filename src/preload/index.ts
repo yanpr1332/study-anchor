@@ -408,6 +408,8 @@ const desktopApi = Object.freeze({
     get: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeGet,id) as Promise<KnowledgeSnapshot>,
     passage: (id: string, ordinal: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgePassage,id,ordinal) as Promise<KnowledgePassage>,
+    importWebExcerpt:(input:import("../shared/web-excerpt").WebExcerptInput)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeImportWebExcerpt,input) as Promise<{document:KnowledgeDocument;changed:boolean}>,
     importFile: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeImport) as Promise<{document:KnowledgeDocument;changed:boolean}|null>,
     importBatch: () =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeBatchImport) as Promise<KnowledgeBatchImportResult|null>,

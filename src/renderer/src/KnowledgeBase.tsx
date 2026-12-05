@@ -5,6 +5,7 @@ import TranscriptCorrectionEditor from "./TranscriptCorrectionEditor";
 import TranscriptMediaPlayer from "./TranscriptMediaPlayer";
 import LocalTranscription from "./LocalTranscription";
 import LocalOcr,{OcrOriginalPreview} from "./LocalOcr";
+import WebExcerptCapture from "./WebExcerptCapture";
 import KnowledgeAIFlashcard from "./KnowledgeAIFlashcard";
 import KnowledgeAIHelper from "./KnowledgeAIHelper";
 import LocalEvaluationLab from "./LocalEvaluationLab";
@@ -421,6 +422,13 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
     <RecoveryCenter/>
     <LocalTranscription disabled={busy} perform={perform}
       onSaved={()=>setNotice("已另存 SRT 转写草稿。可以导入校对并用配套录音核对时间。")}/>
+    <WebExcerptCapture disabled={busy} perform={perform} onImported={async(result)=>{
+      const [doc,part]=await Promise.all([window.desktop.knowledge.get(result.document.id),
+        window.desktop.knowledge.passage(result.document.id,0)]);
+      if(doc.revision===part.revision)chooseSource(doc,part);
+      setActiveTab("library");setSearchRun(null);await reload();
+      setNotice(result.changed?"网页摘录已加入本机索引。应用没有访问原网页。":"相同的网页摘录已在知识库。");
+    }}/>
     <LocalOcr disabled={busy} perform={perform} onImported={async(result)=>{
       const [doc,part]=await Promise.all([window.desktop.knowledge.get(result.document.id),
         window.desktop.knowledge.passage(result.document.id,0)]);
@@ -585,7 +593,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
           <ul className="kb-document-list">{documents.map(doc=><li key={doc.id}>
             <button className={selected?.id===doc.id?"kb-doc-active":"kb-doc"}
               onClick={()=>void openDocument(doc.id)} disabled={busy}>{doc.title}</button>
-            <small>{doc.sourceKind==="local-note"?"本机笔记":doc.format==="pdf"?"PDF":doc.format==="pptx"?"PowerPoint PPTX":doc.format==="ocr-image"?"图片 OCR":doc.format==="ocr-pdf"?"PDF OCR":doc.format==="docx"?"Word DOCX":doc.format==="srt"||doc.format==="vtt"?doc.format.toUpperCase()+" 字幕":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
+            <small>{doc.sourceKind==="local-note"?"本机笔记":doc.sourceKind==="web-excerpt"?"网页摘录":doc.format==="pdf"?"PDF":doc.format==="pptx"?"PowerPoint PPTX":doc.format==="ocr-image"?"图片 OCR":doc.format==="ocr-pdf"?"PDF OCR":doc.format==="docx"?"Word DOCX":doc.format==="srt"||doc.format==="vtt"?doc.format.toUpperCase()+" 字幕":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
               {doc.pageCount?` · ${doc.pageCount} 页`:""} · {Math.ceil(doc.byteLength/1024)} KiB · 第 {doc.revision} 版 · {doc.chunkCount} 段</small>
           </li>)}</ul>:
           <p className="empty-state">还没有资料。点击「选择并导入资料」开始建立私有本地知识库。</p>}
@@ -600,8 +608,12 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
             <div className="panel-heading"><h2>{selected.title}</h2>
               <button className="secondary-button" disabled={busy}
                 onClick={()=>void deleteDocument()}>从知识库移除</button></div>
-            <p className="privacy-note">{selected.sourceKind==="local-note"?"本机笔记，无外部源文件":"本机来源："+selected.sourcePath}
+            <p className="privacy-note">{selected.sourceKind==="local-note"?"本机笔记，无外部源文件":
+              selected.sourceKind==="web-excerpt"?"本机网页摘录，来源由你提供":"本机来源："+selected.sourcePath}
               {" · 文本快照版本 "+selected.revision}</p>
+            {selected.sourceUrl&&<label className="kb-card-form">来源网页地址
+              <input type="text" readOnly value={selected.sourceUrl} onFocus={event=>event.target.select()}/>
+            </label>}
             {(selected.format==="markdown"||selected.format==="text")&&<button className="small-button"
               disabled={busy} type="button" onClick={exportSelectedText}>
               另存 {selected.format==="markdown"?"Markdown":"TXT"} 快照

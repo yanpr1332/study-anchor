@@ -1064,6 +1064,10 @@ function registerIpcHandlers(): void {
     if(bytes.length>8*1024*1024)throw Error("预览图片超过大小限制。");
     return "data:image/"+(source.format==="ocr-pdf"?"png":source.kind)+";base64,"+bytes.toString("base64");
   });
+  handle(IPC_CHANNELS.knowledgeImportWebExcerpt,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return knowledge().importWebExcerpt(input);
+  });
   handle(IPC_CHANNELS.knowledgePassage,(event,id:unknown,ordinal:unknown)=>{
     requireTrustedSender(event);
     return knowledge().getPassage(id,ordinal);

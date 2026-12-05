@@ -4,7 +4,7 @@ export interface KnowledgeDocument {
   title: string;
   format: KnowledgeFormat;
   /** Only present for notes authored inside the application, without a disk original. */
-  sourceKind?: "local-note";
+  sourceKind?: "local-note" | "web-excerpt";
   contentHash: string;
   byteLength: number;
   chunkCount: number;
@@ -37,7 +37,7 @@ export interface KnowledgeSourceAuditEntry {
   documentId:string;
   title:string;
   revision:number;
-  status:"changed"|"unchanged"|"missing"|"unreadable"|"stale"|"local-note";
+  status:"changed"|"unchanged"|"missing"|"unreadable"|"stale"|"local-note"|"web-excerpt";
   /** SHA-256 of the exact disk material checked, used only to prevent racey refresh. */
   observedHash?:string;
   /** Formats indexed from extracted text may not prove original file identity. */
@@ -68,6 +68,8 @@ export interface KnowledgeSnapshot extends KnowledgeDocument {
   /** An indexed local copy; the original on disk is never rewritten. */
   text: string;
   sourcePath: string;
+  /** User-provided, inert HTTP(S) citation; not a fetch target. */
+  sourceUrl?: string;
 }
 export interface KnowledgeSearchHit {
   documentId: string;
