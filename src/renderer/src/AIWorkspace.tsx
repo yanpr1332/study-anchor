@@ -5,6 +5,8 @@ import {
   type AIAnswer, type AIPreview, type AIStatus,
 } from "../../shared/ai-model";
 import "./AIContextTasks.css";
+import DailyRestControl from "./DailyRestControl";
+import type {DailyRest} from "../../shared/planning-model";
 import {localDateKey} from "./calendar";
 import {dayOffset} from "../../shared/planning-model";
 import type {GoalDraft,GoalMilestone} from "../../shared/ai-goal-model";
@@ -68,6 +70,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
   const [grantDuration,setGrantDuration]=useState<"1d"|"7d"|"30d"|"never">("7d");
   const [chosen,setChosen]=useState<string[]>([]);
   const [planMinutes,setPlanMinutes]=useState(45);
+  const [planRest,setPlanRest]=useState<DailyRest|undefined>(undefined);
   const [planStart,setPlanStart]=useState(()=>new Date().toLocaleDateString("en-CA"));
   const [previewMode,setPreviewMode]=useState<"chat"|"plan"|"goal"|"knowledge"|"context">("chat");
   const [planDraft,setPlanDraft]=useState<AIPlanSuggestion[]|null>(null);
@@ -203,7 +206,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
   async function switchProject(id:string):Promise<void>{
     if(id===activeProjectId||busy||sending)return;
     try{await cancelActivePreview();await window.desktop.ai.context.cancel();await window.desktop.ai.goal.cancel();}catch(e){setError(describeError(e));return;}
-    setGoalDraft(null);setGoalReview([]);setPlanDraft(null);setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setKnowledgeAnswer(null);
+    setGoalDraft(null);setGoalReview([]);setPlanDraft(null);setPlanRest(undefined);setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setKnowledgeAnswer(null);
     setActiveProjectId(id);
   }
 
@@ -464,7 +467,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
       const next=await window.desktop.ai.planPrepare({
         projectId:activeProjectId,taskIds:chosen,
         settings:{startDate:planStart,days:7,dailyStart:"18:00",
-          dailyEnd:"21:00",minutesPerTask:planMinutes},
+          dailyEnd:"21:00",minutesPerTask:planMinutes,...(planRest?{dailyRest:planRest}:{})},
       });
       setPlanNames(Object.fromEntries(eligible.map(t=>[t.id,t.title])));
       setPreview(next);setPreviewMode("plan");
@@ -1051,6 +1054,9 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
           {[15,30,45,60,75,90,105,120].map(n=><option key={n} value={n}>{n} 分钟</option>)}
         </select>
       </label>
+      <DailyRestControl value={planRest} from="18:00" to="21:00" disabled={busy||sending||!!preview}
+        onChange={setPlanRest}/>
+      {planRest&&<p className="privacy-note">只有确认外发预览时，才向所选模型发送这段休息设置，不发送其他日程。</p>}
       <p className="privacy-note">当前项目：{activeProject?.name??"未选择"} · 已选 {chosen.length}/8 项。
         只有分别授予本地读取和模型服务端点发送权限的任务才可加入本次请求。</p>
       <button className="primary-button" disabled={busy||sending||!!preview||!status.connected||

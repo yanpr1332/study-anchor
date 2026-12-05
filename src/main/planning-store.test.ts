@@ -218,6 +218,41 @@ describe("offline split proposals",()=>{
   });
 });
 
+describe("protected daily rest in generated planning",()=>{
+  const day=prefs.startDate;
+  const exam={...alpha,dueDate:day};
+  const withRest={...prefs,days:1,dailyEnd:"21:00",minutesPerTask:120,
+    dailyRest:{start:"19:00",end:"20:00"}};
+  it("splits around rest, reloads the setting, rejects an edit into rest, and permits exact boundaries",()=>{
+    const p=db(),proposal=p.propose(withRest,[exam],now);
+    expect(proposal.blocks.map(b=>[b.startMinute,b.durationMinutes])).toEqual([[1080,60],[1200,60]]);
+    expect(p.proposals()[0].settings.dailyRest).toEqual(withRest.dailyRest);
+    const blockIds=proposal.blocks.map(b=>b.id);
+    expect(()=>p.apply({proposalId:proposal.id,blockIds,
+      edits:[{blockId:blockIds[0],day,startMinute:1095}]},[exam],now)).toThrow("每日休息时段冲突");
+    expect(p.listCommitted()).toEqual([]);
+    expect(p.apply({proposalId:proposal.id,blockIds,edits:[]},[exam],now).blocks).toHaveLength(2);
+  });
+  it("regenerates with new constraints without moving an already confirmed block",()=>{
+    const p=db(),first=p.propose({...prefs,days:1},[exam],now);
+    const accepted=p.apply({proposalId:first.id,blockIds:first.blocks.map(b=>b.id),edits:[]},[exam],now);
+    const next=p.propose({...withRest,minutesPerTask:45,dailyRest:{start:"18:00",end:"19:30"}},
+      [exam,beta],now);
+    expect(next.blocks.map(b=>[b.taskId,b.startMinute])).toEqual([[beta.id,1170]]);
+    expect(next.skipped.some(s=>s.taskId===exam.id)).toBe(true);
+    expect(p.listCommitted()).toEqual(accepted.blocks);
+  });
+  it("rejects malformed, outside, too short and misaligned rest windows",()=>{
+    const p=db();
+    for(const dailyRest of [
+      null,{start:"18:00"},{start:"18:00",end:"18:15",data:true},
+      {start:"17:45",end:"18:15"},{start:"20:45",end:"21:15"},
+      {start:"18:15",end:"18:15"},{start:"18:05",end:"18:20"},
+    ])expect(()=>p.propose({...withRest,dailyRest},[exam],now)).toThrow();
+    expect(p.proposals()).toEqual([]);
+  });
+});
+
 describe("direct task schedule editing",()=>{
   const id="4db060d8-cb99-46fb-82f2-ff17fdc1cb22";
   const owner=task(id,"New manual task","2026-11-28");

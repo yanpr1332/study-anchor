@@ -52,7 +52,7 @@ export class AIPlanningCoordinator {
       "每项任务优先安排一整段，也可用相同 taskId 拆成多段；每项的时长之和必须等于 settings.minutesPerTask。",
       "时长以分钟计，至少 15 分钟且为 15 的整数倍；时间块互不重叠。排不满一项就不要安排该项，全部排不了返回空 slots。",
       "时间使用设备本地民用日期和午夜起的分钟数，开始时刻是15分钟的整数倍。",
-      "不得安排在截止日期之后，不得超出给定窗口，不得改变任何任务或声称已写入日历。",
+      "不得安排在截止日期之后，不得超出给定窗口；若存在 settings.dailyRest，避开每天的休息时段。不得改变任何任务或声称已写入日历。",
       "任务、截止时间和允许时间窗：",
       JSON.stringify({settings,tasks:disclosed}),
     ].join("\n");

@@ -79,6 +79,7 @@
 | AI-001 ~ AI-004 | 已完成（自带 Key、两阶段确认、用量上限、结构化规划审核） | 无真实 Key 验收 |
 | PRD AI-04 | 到期卡片审核后去重加入普通待办，可由学习规划另行排程（[93](../w5/93_P0_REVIEW_TASK_CANDIDATES.md)） | SQLite 与规划自动化；原生窗口和真实模型另验 |
 | PRD AI-02 / E2E-07 | 目标、期限及每周可用时间生成跨周里程碑，编辑和选择后写入普通待办（[94](../w5/94_P0_AI_GOAL_MILESTONES.md)） | 模拟服务商和 SQLite 自动化；原生窗口和真实模型另验 |
+| PRD AI-03 | 生成与确认都避开显式每日休息；重新生成只更新候选，不覆盖已确认日程（[95](../w5/95_P0_PLANNING_REST_WINDOW.md)） | SQLite 和模拟 AI 自动化；原生窗口与真实模型另验 |
 | TEAM-001 ~ TEAM-007 | 代码完成（Supabase Auth/Workspace/任务/消息/RLS） | 未在真实项目部署验收 |
 | DASH-001 | 已具备本机任务/专注与八模块摘要状态；工作台布局另见 [53](../w5/53_ALPHA_CLOSE_02_EIGHT_MODULE_WORKBENCH.md) | 双平台代码 CI 和 GUI 验收独立执行 |
 | DASH-002 ~ DASH-008 | ALPHA-CLOSE-02 增加组件显隐、上下排序、三套布局预设与本机持久化；DASH-05 已实现快速新建任务／日程／笔记（见 [69](../w5/69_P0_QUICK_CAPTURE.md)）；DASH-06 已实现本机跨模块全局搜索（见 [68](../w5/68_P0_GLOBAL_SEARCH.md)）；DASH-07 已实现应用内通知中心（见 [70](../w5/70_P0_NOTIFICATION_CENTER.md)）；DASH-08 已实现可选托盘／菜单栏快捷面板（见 [71](../w5/71_P0_DESKTOP_TRAY.md)）；DASH-02 补齐拖拽与卡片尺寸（见 [72](../w5/72_P0_WORKBENCH_LAYOUT.md)）；DASH-03 已实现本机配色、背景与持久化（见 [73](../w5/73_P0_WORKBENCH_APPEARANCE.md)）；DASH-04 补齐学习／工作／简洁预设、预览和重置（见 [74](../w5/74_P0_WORKBENCH_PRESETS.md)）；其余 P0 补项见正式 PRD | 布局和主题背景真机验收待做；未实现项持续纳入后续 P0 |
