@@ -1,3 +1,4 @@
+import type {AIReviewPrepare,AIReviewDraft,AIReviewSave} from "../shared/knowledge-ai-card";
 import type {TaskCSVImportResult,TaskCSVExportResult} from "../shared/task-csv";
 import type {GoalApplyInput,GoalDraft,GoalInput} from "../shared/ai-goal-model";
 import type {ReviewTaskConfirm,ReviewTaskResult} from "../shared/review-task-model";
@@ -292,6 +293,12 @@ const desktopApi = Object.freeze({
     confirm: (approvalId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiConfirm,approvalId) as Promise<AIAnswer>,
     cancel: () => ipcRenderer.invoke(IPC_CHANNELS.aiCancel) as Promise<AIStatus>,
+    reviewCard:Object.freeze({
+      prepare:(input:AIReviewPrepare)=>ipcRenderer.invoke(IPC_CHANNELS.aiReviewCardPrepare,input) as Promise<AIPreview>,
+      confirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiReviewCardConfirm,id) as Promise<AIReviewDraft>,
+      save:(input:AIReviewSave)=>ipcRenderer.invoke(IPC_CHANNELS.aiReviewCardSave,input) as Promise<KnowledgeReviewCard>,
+      cancel:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiReviewCardCancel,id) as Promise<{cancelled:true}>,
+    }),
     goal:{
       prepare:(input:GoalInput)=>ipcRenderer.invoke(IPC_CHANNELS.aiGoalPrepare,input) as Promise<AIPreview>,
       confirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiGoalConfirm,id) as Promise<GoalDraft>,

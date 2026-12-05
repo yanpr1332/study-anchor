@@ -1,3 +1,5 @@
+import {AIReviewCards} from "./ai/ai-review-cards";
+import {parseAIApprovalId} from "../shared/ai-model";
 import {MarkdownFolderImport} from "./knowledge-folder-import";
 import {exportCorrectedTranscript,exportKnowledgeText} from "./knowledge-text-export";
 import {asrLanguage,transcribeLocalWav,whisperConfig} from "./local-transcription";
@@ -194,6 +196,11 @@ function fixedCalendar():FixedCalendarStore{
 }
 let aiService: AIService | null = null;
 let aiPlanning: AIPlanningCoordinator | null = null;
+let aiReviewCards:AIReviewCards|null=null;
+function reviewAI():AIReviewCards{
+  if(!aiReviewCards)throw Error("AI review cards unavailable");
+  return aiReviewCards;
+}
 let aiGoals:AIGoalPlanner|null=null;
 function goalPlanner():AIGoalPlanner{
   if(!aiGoals)throw Error("目标规划不可用。");
@@ -852,6 +859,7 @@ function registerIpcHandlers(): void {
     mailAIService?.cancel();
     aiPlanning?.cancel();
     aiGoals?.cancel();
+    aiReviewCards?.cancel();
     aiProjectKnowledge?.cancel();
     aiContext?.cancel();
     return assistant().connect(input);
@@ -861,6 +869,7 @@ function registerIpcHandlers(): void {
     mailAIService?.cancel();
     aiPlanning?.cancel();
     aiGoals?.cancel();
+    aiReviewCards?.cancel();
     aiProjectKnowledge?.cancel();
     aiContext?.cancel();
     return assistant().disconnect();
@@ -877,6 +886,18 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     assistant().cancelScope("chat");
     return assistant().status();
+  });
+  handle(IPC_CHANNELS.aiReviewCardPrepare,(event,input:unknown)=>{
+    requireTrustedSender(event);return reviewAI().prepare(input);
+  });
+  handle(IPC_CHANNELS.aiReviewCardConfirm,(event,id:unknown)=>{
+    requireTrustedSender(event);return reviewAI().confirm(id);
+  });
+  handle(IPC_CHANNELS.aiReviewCardSave,(event,input:unknown)=>{
+    requireTrustedSender(event);return reviewAI().save(input);
+  });
+  handle(IPC_CHANNELS.aiReviewCardCancel,(event,id:unknown)=>{
+    requireTrustedSender(event);reviewAI().cancel(parseAIApprovalId(id));return {cancelled:true};
   });
   handle(IPC_CHANNELS.knowledgeGraph, event=>{
     requireTrustedSender(event);
@@ -2058,6 +2079,7 @@ app.whenReady().then(async () => {
     );
     // An inaccessible old key does not block offline tasks or knowledge.
     await aiService.initialize().catch(()=>report("AI_INIT_DEGRADED","ai"));
+    aiReviewCards=new AIReviewCards(aiService,knowledge());
     try{
       aiProjectStore=new AIProjectStore(join(app.getPath("userData"),"study-anchor-ai-projects.sqlite"));
       aiPlanning = new AIPlanningCoordinator(
@@ -2170,6 +2192,7 @@ app.on("before-quit", (event) => {
   // Sync promises may be finishing; the coordinator aborts before further writes.
   aiPlanning?.cancel();
   aiGoals?.cancel();aiGoals=null;
+  aiReviewCards?.cancel();aiReviewCards=null;
   aiService?.cancel();
   aiPlanning = null;
   aiContext?.cancel();aiContext=null;

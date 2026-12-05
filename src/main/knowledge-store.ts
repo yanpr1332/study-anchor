@@ -1,3 +1,4 @@
+import {AI_REVIEW_ERRORS} from "../shared/knowledge-ai-card";
 import {excerptWithTranscriptTime,parseTimedTranscript,transcriptCueHeader} from "../shared/timed-transcript";
 import {parseWebExcerpt,webExcerptSourcePath,webExcerptUrl} from "../shared/web-excerpt";
 import {isOwnedNoteSource,parseQuickCapture} from "../shared/quick-capture-model";
@@ -969,7 +970,7 @@ export class KnowledgeStore {
     return card;
   }
 
-  createCard(input:unknown,now=new Date()):KnowledgeReviewCard{
+  createCard(input:unknown,now=new Date(),reviewedEvidence?:{revision:number;quote:string}):KnowledgeReviewCard{
     const data=parseReviewCardInput(input);
     const doc=this.getDocument(data.documentId);
     const part=this.db.prepare(`SELECT c.body,cp.page_number FROM knowledge_chunks c
@@ -977,13 +978,18 @@ export class KnowledgeStore {
       WHERE c.document_id=? AND c.ordinal=?`)
       .get(data.documentId,data.sourceOrdinal) as {body:string;page_number:number|null}|undefined;
     if(!part)throw Error("The cited document passage is no longer indexed");
+    if(reviewedEvidence&&(doc.revision!==reviewedEvidence.revision||!reviewedEvidence.quote.trim()||
+      reviewedEvidence.quote.length>200||!part.body.includes(reviewedEvidence.quote)))
+      throw Error(AI_REVIEW_ERRORS.sourceChanged);
     const existing=this.db.prepare("SELECT id FROM knowledge_cards WHERE document_id=? AND question=?")
       .get(data.documentId,data.question) as {id:string}|undefined;
     if(existing){
       const card=this.card(existing.id)!;
-      if((card.distractors||data.distractors)&&
+      if(((reviewedEvidence||card.distractors||data.distractors)&&
         (card.answer!==data.answer||card.sourceOrdinal!==data.sourceOrdinal||
-          JSON.stringify(card.distractors)!==JSON.stringify(data.distractors)))
+          JSON.stringify(card.distractors)!==JSON.stringify(data.distractors)))||
+        (reviewedEvidence&&(card.needsReview||card.evidence!==reviewedEvidence.quote||
+          card.sourceHash!==doc.contentHash)))
         throw Error(REVIEW_CHOICES_CONFLICT);
       return card;
     }
@@ -992,7 +998,7 @@ export class KnowledgeStore {
       id,document_id,source_ordinal,evidence,source_hash,source_page,needs_review,question,answer,
       interval_days,review_count,next_due,created_at,updated_at,distractors_json)
       VALUES(?,?,?,?,?,?,0,?,?,0,0,?,?,?,?)`).run(
-        id,data.documentId,data.sourceOrdinal,part.body.slice(0,500),
+        id,data.documentId,data.sourceOrdinal,reviewedEvidence?.quote??part.body.slice(0,500),
         doc.contentHash,part.page_number??null,data.question,data.answer,utcDay(now),stamp,stamp,
         data.distractors?JSON.stringify(data.distractors):null);
     return this.card(id)!;
