@@ -16,6 +16,22 @@ export interface SelectedKnowledgePdf {
   pages:string[];
 }
 
+/** Keep selectable text identical in ordinary import and the opt-in OCR path. */
+export async function readPdfPageText(page:{getTextContent:()=>Promise<{items:unknown[]}>}):Promise<string>{
+  const extracted=await page.getTextContent();
+  const parts:string[]=[];
+  let count=0;
+  for(const item of extracted.items){
+    if(item&&typeof item==="object"&&"str" in item&&typeof item.str==="string"){
+      count+=item.str.length+1;
+      if(count>MAX_PAGE_EXTRACTED_CHARS)throw Error("PDF page contains too much extractable text");
+      parts.push(item.str);
+      parts.push("hasEOL" in item&&item.hasEOL?"\n":" ");
+    }
+  }
+  return parts.join("").replace(/[ \t]+\n/gu,"\n").trim();
+}
+
 /** Pure text extraction. No rendering, embedded scripts, remote fetch, OCR or file writes. */
 export async function extractPdfText(bytes:Uint8Array):Promise<string[]> {
   if(bytes.length===0||bytes.length>MAX_PDF_BYTES ||
@@ -42,17 +58,8 @@ export async function extractPdfText(bytes:Uint8Array):Promise<string[]> {
     let total=0;
     for(let number=1;number<=pdf.numPages;number++){
       const page=await pdf.getPage(number);
-      const extracted=await page.getTextContent();
-      const parts:string[]=[];
-      for(const item of extracted.items) {
-        if("str" in item && typeof item.str==="string"){
-          parts.push(item.str);
-          if(item.hasEOL)parts.push("\n");
-          else parts.push(" ");
-        }
-      }
+      const text=await readPdfPageText(page);
       page.cleanup();
-      const text=parts.join("").replace(/[ \t]+\n/g,"\n").trim();
       if(text.length>MAX_PAGE_EXTRACTED_CHARS)
         throw Error("PDF page contains too much extractable text");
       total+=Buffer.byteLength(text,"utf8");
@@ -61,7 +68,7 @@ export async function extractPdfText(bytes:Uint8Array):Promise<string[]> {
       pages.push(text);
     }
     if(!pages.some(p=>p.trim())) {
-      throw Error("PDF has no selectable text. Scanned/image-only PDFs require OCR (not available yet)");
+      throw Error("PDF has no selectable text. Use the separate offline OCR entry for scanned/image-only PDFs");
     }
     return pages;
   }catch(error){

@@ -2,6 +2,7 @@ import {MarkdownFolderImport} from "./knowledge-folder-import";
 import {exportCorrectedTranscript,exportKnowledgeText} from "./knowledge-text-export";
 import {asrLanguage,transcribeLocalWav,whisperConfig} from "./local-transcription";
 import {ocrConfig,parseOcrLanguage,readOcrImage,recognizeOcrImage} from "./local-ocr";
+import {previewOcrPdfPage,readOcrPdf,recognizeScannedPdf} from "./pdf-ocr";
 import {OCR_EXTENSIONS} from "../shared/local-ocr-model";
 import {requireKnowledgeId} from "../shared/knowledge-model";
 import type {AsrResult} from "../shared/local-transcription-model";
@@ -990,8 +991,9 @@ function registerIpcHandlers(): void {
     activeAsr.controller.abort();
     return true;
   });
-  handle(IPC_CHANNELS.knowledgeOcrImage,async(event,input:unknown)=>{
+  handle(IPC_CHANNELS.knowledgeOcrImage,async(event,input:unknown,kind:unknown="image")=>{
     requireTrustedSender(event);
+    if(kind!=="image"&&kind!=="pdf")throw Error("无效的扫描件类型。");
     const language=parseOcrLanguage(input),config=ocrConfig(process.env);
     if(!config)throw Error("尚未配置 Tesseract 5 与语言文件。请按仓库的本机 OCR 说明配置后重启应用。");
     const owner=BrowserWindow.fromWebContents(event.sender);
@@ -1003,15 +1005,16 @@ function registerIpcHandlers(): void {
     owner.once("closed",abort);
     try{
       const pick=await dialog.showOpenDialog(owner,{
-        title:"选择要离线识字并导入的图片",properties:["openFile"],
-        filters:[{name:"PNG 或 JPEG",extensions:OCR_EXTENSIONS}],
+        title:"选择要离线识字并导入的文件",properties:["openFile"],
+        filters:[kind==="pdf"?{name:"扫描 PDF",extensions:["pdf"]}:{name:"PNG 或 JPEG",extensions:OCR_EXTENSIONS}],
       });
       if(signal.aborted||owner.isDestroyed()||pick.canceled||pick.filePaths.length!==1)return null;
-      const path=pick.filePaths[0],result=await recognizeOcrImage(path,config,language,signal);
-      const latest=await readOcrImage(path);
+      const path=pick.filePaths[0],result=kind==="pdf"?await recognizeScannedPdf(path,config,language,signal):
+        await recognizeOcrImage(path,config,language,signal);
+      const latest=kind==="pdf"?await readOcrPdf(path):await readOcrImage(path);
       if(signal.aborted||owner.isDestroyed())return null;
       if(latest.sourcePath!==result.sourcePath||latest.fileHash!==result.fileHash)
-        throw Error("图片在识别期间改变，旧资料未修改。请重新选择。");
+        throw Error("源文件在识别期间改变，旧资料未修改。请重新选择。");
       return knowledge().importPaged(result);
     }catch(reason){
       if(signal.aborted)return null;
@@ -1031,23 +1034,35 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.knowledgePreviewOcrImage,async(event,input:unknown)=>{
     requireTrustedSender(event);
-    const id=requireKnowledgeId(input),document=knowledge().getDocument(id);
-    if(document.format!=="ocr-image")throw Error("仅可预览图片识字资料的原图。");
+    const args=typeof input==="string"?{id:input}:input;
+    if(!args||typeof args!=="object"||Array.isArray(args))throw Error("无效的原件预览请求。");
+    const request=args as Record<string,unknown>,fields=Object.keys(request).sort().join(",");
+    if(fields!=="id"&&fields!=="id,pageNumber")throw Error("无效的原件预览请求。");
+    const id=requireKnowledgeId(request.id),document=knowledge().getDocument(id);
+    const pdf=document.format==="ocr-pdf",pageNumber=request.pageNumber;
+    if(pdf&&(!Number.isSafeInteger(pageNumber)||(pageNumber as number)<1||(pageNumber as number)>(document.pageCount??0)))
+      throw Error("当前资料没有该页。");
+    if(!pdf&&(document.format!=="ocr-image"||fields!=="id"))throw Error("仅可预览识字资料的原件。");
     const owner=BrowserWindow.fromWebContents(event.sender);
     if(!owner||owner.isDestroyed())throw Error("Local image preview requires a trusted window");
     const pick=await dialog.showOpenDialog(owner,{
-      title:"选取与当前快照相同的原图，仅本机预览",properties:["openFile"],
-      filters:[{name:"PNG 或 JPEG",extensions:OCR_EXTENSIONS}],
+      title:"选取与当前快照相同的原件，仅本机预览",properties:["openFile"],
+      filters:[pdf?{name:"PDF",extensions:["pdf"]}:{name:"PNG 或 JPEG",extensions:OCR_EXTENSIONS}],
     });
     if(owner.isDestroyed()||pick.canceled||pick.filePaths.length!==1)return null;
-    let image:Awaited<ReturnType<typeof readOcrImage>>;
-    try{image=await readOcrImage(pick.filePaths[0]);}
-    catch{throw Error("不能读取所选图像，请重新选择有效的 PNG 或 JPEG。");}
+    let source:Awaited<ReturnType<typeof readOcrImage|typeof readOcrPdf>>;
+    try{source=pdf?await readOcrPdf(pick.filePaths[0]):await readOcrImage(pick.filePaths[0]);}
+    catch{throw Error("不能读取所选原件，请重新选择正确的文件。");}
+    if(source.fileHash!==document.contentHash)throw Error("原件与当前资料快照不一致，未打开预览。");
+    if(owner.isDestroyed())return null;
+    const bytes=source.format==="ocr-pdf"?
+      await previewOcrPdfPage(source.bytes,pageNumber as number,AbortSignal.timeout(30_000)):source.bytes;
     if(owner.isDestroyed())return null;
     const current=knowledge().getDocument(id);
-    if(current.contentHash!==image.fileHash||current.revision!==document.revision)
-      throw Error("原图与当前资料快照不一致，未打开预览。");
-    return "data:image/"+image.kind+";base64,"+image.bytes.toString("base64");
+    if(current.contentHash!==source.fileHash||current.revision!==document.revision)
+      throw Error("资料快照已变化，未打开预览。");
+    if(bytes.length>8*1024*1024)throw Error("预览图片超过大小限制。");
+    return "data:image/"+(source.format==="ocr-pdf"?"png":source.kind)+";base64,"+bytes.toString("base64");
   });
   handle(IPC_CHANNELS.knowledgePassage,(event,id:unknown,ordinal:unknown)=>{
     requireTrustedSender(event);

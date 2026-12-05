@@ -27,7 +27,7 @@ const CHUNK_OVERLAP = 100;
 const MAX_CHUNKS = 2500;
 
 interface DocumentRow {
-  id: string; title: string; format: "markdown"|"text"|"pdf"|"pptx"|"ocr-image";page_count:number|null;
+  id: string; title: string; format: "markdown"|"text"|"pdf"|"pptx"|"ocr-image"|"ocr-pdf";page_count:number|null;
   source_path:string;
   content_hash: string; byte_length: number; chunk_count: number;
   imported_at: string; updated_at: string; revision: number;
@@ -275,6 +275,7 @@ export class KnowledgeStore {
   listDocuments():KnowledgeDocument[]{
     return (this.db.prepare(`SELECT d.id,d.title,d.source_path,
       CASE WHEN pdf.document_id IS NULL THEN d.format WHEN lower(d.source_path) LIKE '%.pptx' THEN 'pptx'
+        WHEN substr(d.content,1,9)='[OCR PDF]' THEN 'ocr-pdf'
         WHEN lower(d.source_path) LIKE '%.png' OR lower(d.source_path) LIKE '%.jpg'
           OR lower(d.source_path) LIKE '%.jpeg' THEN 'ocr-image' ELSE 'pdf' END AS format,
       d.content_hash,d.byte_length,d.chunk_count,d.imported_at,d.updated_at,d.revision,
@@ -287,6 +288,7 @@ export class KnowledgeStore {
     const id=requireKnowledgeId(input);
     const row=this.db.prepare(`SELECT d.id,d.title,
       CASE WHEN pdf.document_id IS NULL THEN d.format WHEN lower(d.source_path) LIKE '%.pptx' THEN 'pptx'
+        WHEN substr(d.content,1,9)='[OCR PDF]' THEN 'ocr-pdf'
         WHEN lower(d.source_path) LIKE '%.png' OR lower(d.source_path) LIKE '%.jpg'
           OR lower(d.source_path) LIKE '%.jpeg' THEN 'ocr-image' ELSE 'pdf' END AS format,
       d.content_hash,d.byte_length,d.chunk_count,d.imported_at,d.updated_at,d.revision,
@@ -425,11 +427,12 @@ export class KnowledgeStore {
 
   /** Stores page-indexed text without original binary. Reuses existing PDF metadata storage. */
   importPaged(source:{
-    sourcePath:string;title:string;format:"pdf"|"pptx"|"ocr-image";pages:string[];
+    sourcePath:string;title:string;format:"pdf"|"pptx"|"ocr-image"|"ocr-pdf";pages:string[];
     fileHash:string;byteLength:number;
   },now=new Date()):{document:KnowledgeDocument;changed:boolean}{
-    if(!source || !["pdf","pptx","ocr-image"].includes(source.format) || typeof source.sourcePath!=="string" ||
+    if(!source || !["pdf","pptx","ocr-image","ocr-pdf"].includes(source.format) || typeof source.sourcePath!=="string" ||
        (source.format==="pptx"&&!/\.pptx$/i.test(source.sourcePath)) ||
+       (source.format==="ocr-pdf"&&(!/\.pdf$/i.test(source.sourcePath)||source.pages?.length>12)) ||
        (source.format==="ocr-image"&&(!/\.(?:png|jpe?g)$/i.test(source.sourcePath)||
          source.pages?.length!==1||source.byteLength>8*1024*1024)) ||
        !source.sourcePath || typeof source.title!=="string" || !source.title.trim() ||
@@ -449,12 +452,16 @@ export class KnowledgeStore {
     }
     if(!indexed.length || indexed.length>MAX_CHUNKS)
       throw Error("Source has no selectable page text or exceeds index limits");
-    const text=source.pages.map((p,index)=>(source.format==="pptx"?"[Slide ":source.format==="ocr-image"?"[Image ":"[Page ")+(index+1)+"]\n"+p).join("\n\n");
+    // Store an explicit provenance marker only for the dedicated PDF OCR flow.
+    const text=(source.format==="ocr-pdf"?"[OCR PDF]\n":"")+source.pages.map((p,index)=>(source.format==="pptx"?"[Slide ":source.format==="ocr-image"?"[Image ":"[Page ")+(index+1)+"]\n"+p).join("\n\n");
     const previous=this.db.prepare(`SELECT d.id,d.content_hash,d.content,pdf.file_hash
       FROM knowledge_documents d LEFT JOIN knowledge_pdf_sources pdf ON d.id=pdf.document_id
       WHERE d.source_path=?`).get(source.sourcePath) as
       {id:string;content_hash:string;content:string;file_hash:string|null}|undefined;
-    if(previous?.file_hash===source.fileHash&&(source.format!=="ocr-image"||previous.content===text))
+    if(source.format==="pdf"&&previous?.content.startsWith("[OCR PDF]\n")&&previous.file_hash!==source.fileHash)
+      throw Error("该 PDF 已使用离线识字，请通过原识字入口更新，以免丢失扫描页索引。");
+    const fromOcr=source.format==="ocr-image"||source.format==="ocr-pdf";
+    if(previous?.file_hash===source.fileHash&&(!fromOcr||previous.content===text))
       return {document:this.getDocument(previous.id),changed:false};
     const id=previous?.id??randomUUID(),stamp=now.toISOString();
     this.db.exec("BEGIN IMMEDIATE");

@@ -392,7 +392,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
     </div>
     <div className="connector-warning" role="note">
       <strong>本地优先：</strong>支持明确选择的 UTF-8 Markdown、HTML、LaTeX、TXT、SRT 和 VTT（2 MiB），以及有可选文字的 PDF、DOCX 和 PPTX。预览仅支持安全标签和常用 MathML 公式，
-      不执行 HTML 脚本、远程资源或 TeX 命令。完整 TeX 编译、复杂宏包和 PDF 扫描页 OCR 尚未实现。
+      不执行 HTML 脚本、远程资源或 TeX 命令。完整 TeX 编译和复杂宏包尚未实现。
       配置本机引擎后可从 WAV 生成机器转写草稿。离线阅读和搜索不会上传资料；
       只有你在下方逐段核对并明确确认时，才会进行可计费的单次 AI 解释。
     </div>
@@ -427,7 +427,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
       if(doc.revision===part.revision)chooseSource(doc,part);
       setActiveTab("library");setSearchRun(null);
       await reload();
-      setNotice(result.changed?"识字结果已加入本机索引。原图未修改，请核对文字。":"原图与识字结果未变，保留当前索引。");
+      setNotice(result.changed?"识字结果已加入本机索引。原件未修改，请核对文字。":"原件与识字结果未变，保留当前索引。");
     }}/>
 
     {activeTab==="library"&&<>
@@ -585,7 +585,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
           <ul className="kb-document-list">{documents.map(doc=><li key={doc.id}>
             <button className={selected?.id===doc.id?"kb-doc-active":"kb-doc"}
               onClick={()=>void openDocument(doc.id)} disabled={busy}>{doc.title}</button>
-            <small>{doc.sourceKind==="local-note"?"本机笔记":doc.format==="pdf"?"PDF":doc.format==="pptx"?"PowerPoint PPTX":doc.format==="ocr-image"?"图片 OCR":doc.format==="docx"?"Word DOCX":doc.format==="srt"||doc.format==="vtt"?doc.format.toUpperCase()+" 字幕":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
+            <small>{doc.sourceKind==="local-note"?"本机笔记":doc.format==="pdf"?"PDF":doc.format==="pptx"?"PowerPoint PPTX":doc.format==="ocr-image"?"图片 OCR":doc.format==="ocr-pdf"?"PDF OCR":doc.format==="docx"?"Word DOCX":doc.format==="srt"||doc.format==="vtt"?doc.format.toUpperCase()+" 字幕":doc.format==="markdown"?"Markdown":doc.format==="html"?"HTML":doc.format==="latex"?"LaTeX":"TXT"}
               {doc.pageCount?` · ${doc.pageCount} 页`:""} · {Math.ceil(doc.byteLength/1024)} KiB · 第 {doc.revision} 版 · {doc.chunkCount} 段</small>
           </li>)}</ul>:
           <p className="empty-state">还没有资料。点击「选择并导入资料」开始建立私有本地知识库。</p>}
@@ -631,7 +631,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
               <button className={readingMode==="preview"?"chip selected":"chip"}
                 type="button" onClick={()=>setReadingMode("preview")}>阅读预览</button>
               <button className={readingMode==="source"?"chip selected":"chip"}
-                type="button" onClick={()=>setReadingMode("source")}>{selected.format==="docx"||selected.format==="pptx"||selected.format==="ocr-image"?"提取正文":"原始源码"}</button>
+                type="button" onClick={()=>setReadingMode("source")}>{selected.format==="docx"||selected.format==="pptx"||selected.format==="ocr-image"||selected.format==="ocr-pdf"?"提取正文":"原始源码"}</button>
             </div>
             {readingMode==="source"?
               <pre className="kb-source-preview">{selected.text}</pre>:
@@ -649,8 +649,10 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
               <TranscriptMediaPlayer key={"media:"+selected.id+":"+selected.revision+":"+selected.contentHash}
                 snapshot={selected} passage={passage} disabled={busy}/>
             </>}
-            {selected.format==="ocr-image"&&<OcrOriginalPreview key={selected.id+":"+selected.revision+":"+selected.contentHash}
-              id={selected.id} disabled={busy} perform={perform}/>}
+            {(selected.format==="ocr-image"||(selected.format==="ocr-pdf"&&passage?.pageNumber))&&<OcrOriginalPreview
+              key={selected.id+":"+selected.revision+":"+selected.contentHash+":"+(passage?.pageNumber??0)}
+              id={selected.id} pageNumber={selected.format==="ocr-pdf"?passage?.pageNumber??undefined:undefined}
+              disabled={busy} perform={perform}/>}
             {selected.format==="pptx"&&<p className="privacy-note">仅显示本机提取的幻灯片文字，不包含演讲者备注、图片或排版。</p>}
             {selected.format==="docx"&&<p className="privacy-note">仅显示本机提取的 Word 正文，不包含批注、图片或原文排版。</p>}
             <p className="privacy-note">阅读预览仅解析受限的 Markdown、HTML、LaTeX 结构；

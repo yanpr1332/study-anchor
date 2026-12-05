@@ -1,4 +1,4 @@
-import {mkdtemp,realpath,rm,writeFile} from "node:fs/promises";
+import {lstat,mkdtemp,realpath,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {basename,extname,join} from "node:path";
 import {OCR_EXTENSIONS,OCR_LANGUAGES,type OcrLanguage} from "../shared/local-ocr-model";
@@ -67,10 +67,10 @@ export async function readOcrImage(path:string){
     format:"ocr-image" as const,bytes,kind:image.kind};
 }
 
-export function ocrDraft(bytes:Buffer):string{
+export function ocrDraft(bytes:Buffer,allowEmpty=false):string{
   const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes).replace(/\r\n?/gu,"\n")
     .replace(/\f+$/u,"").trim();
-  if(!text||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(text))
+  if((!text&&!allowEmpty)||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(text))
     throw Error("未识别出可索引文字，旧资料未修改。请检查图片清晰度、方向和语种。");
   return text;
 }
@@ -78,9 +78,16 @@ export function ocrDraft(bytes:Buffer):string{
 export async function recognizeOcrImage(path:string,config:OcrConfig,language:OcrLanguage,signal:AbortSignal){
   signal.throwIfAborted();
   const {bytes,kind,...source}=await readOcrImage(path);
+  const draft=await withOcrEngine(config,language,signal,recognize=>recognize(bytes,kind,false));
+  return {...source,pages:[draft]};
+}
+
+export async function withOcrEngine<T>(config:OcrConfig,language:OcrLanguage,signal:AbortSignal,
+  work:(recognize:(bytes:Buffer,kind:ImageKind,allowEmpty:boolean)=>Promise<string>)=>Promise<T>):Promise<T>{
+  signal.throwIfAborted();
   if(mediaSha256(await readBounded(config.executable,64*1024*1024))!==config.engineSha256)
     throw Error("Tesseract 引擎的 SHA-256 与配置不一致。");
-  const models=await Promise.all(language.split("+").map(async lang=>{
+  const models=await Promise.all(parseOcrLanguage(language).split("+").map(async lang=>{
     const [size,sha]=modelFiles[lang as keyof typeof modelFiles];
     const name=lang+".traineddata",data=await readBounded(join(config.dataDir,name),size);
     if(data.length!==size||mediaSha256(data)!==sha)throw Error("本机 OCR 语言文件与预期 SHA-256 不一致。");
@@ -88,17 +95,31 @@ export async function recognizeOcrImage(path:string,config:OcrConfig,language:Oc
   }));
   signal.throwIfAborted();
   const dir=await mkdtemp(join(tmpdir(),"study-anchor-ocr-"));
+  let sequence=0;
   try{
-    const input="scan."+kind;
-    await writeFile(join(dir,input),bytes,{flag:"wx",mode:0o600});
     for(const model of models)await writeFile(join(dir,model.name),model.data,{flag:"wx",mode:0o600});
-    await runLocalMediaEngine(config.executable,[input,"result","--tessdata-dir",".","-l",language,
-      "--oem","1","--psm","3"],dir,signal,120_000,{
-        timeout:"本机 OCR 超时；请试更小或更清晰的图片。",
-        failed:"本机 OCR 失败；请核对图片格式、Tesseract 5 与安装的运行库。",
-      });
-    signal.throwIfAborted();
-    const draft=ocrDraft(await readBounded(join(dir,"result.txt"),2*1024*1024));
-    return {...source,pages:[draft]};
+    return await work(async(bytes,kind,allowEmpty)=>{
+      signal.throwIfAborted();
+      inspectOcrImage(bytes,"."+kind);
+      const index=++sequence,input="scan-"+index+"."+kind,prefix="result-"+index;
+      const output=join(dir,prefix+".txt");
+      await writeFile(join(dir,input),bytes,{flag:"wx",mode:0o600});
+      try{
+        await runLocalMediaEngine(config.executable,[input,prefix,"--tessdata-dir",".","-l",language,
+          "--oem","1","--psm","3"],dir,signal,120_000,{
+            timeout:"本机 OCR 超时；请试更小或更清晰的文件。",
+            failed:"本机 OCR 失败；请核对图像、Tesseract 5 与安装的运行库。",
+          });
+        signal.throwIfAborted();
+        if(allowEmpty){
+          const outputStat=await lstat(output);
+          if(outputStat.isFile()&&outputStat.size===0)return "";
+        }
+        return ocrDraft(await readBounded(output,2*1024*1024),allowEmpty);
+      }finally{
+        await rm(join(dir,input),{force:true});
+        await rm(output,{force:true});
+      }
+    });
   }finally{await rm(dir,{recursive:true,force:true,maxRetries:3});}
 }
