@@ -1,3 +1,4 @@
+import type {AIReviewPrepare,AIReviewDraft,AIReviewSave} from "../../shared/knowledge-ai-card";
 import type {GoalApplyInput,GoalDraft,GoalInput} from "../../shared/ai-goal-model";
 import type {MailCalendarAcceptance,MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import type {TaskDependency,TaskDependencyMutation} from "../../shared/task-dependency-model";
@@ -202,6 +203,12 @@ declare global {
         prepare: (prompt: string) => Promise<AIPreview>;
         confirm: (approvalId: string) => Promise<AIAnswer>;
         cancel: () => Promise<AIStatus>;
+        reviewCard:{
+          prepare:(input:AIReviewPrepare)=>Promise<AIPreview>;
+          confirm:(id:string)=>Promise<AIReviewDraft>;
+          save:(input:AIReviewSave)=>Promise<KnowledgeReviewCard>;
+          cancel:(id:string)=>Promise<{cancelled:true}>;
+        };
         goal:{
           prepare:(input:GoalInput)=>Promise<AIPreview>;
           confirm:(id:string)=>Promise<GoalDraft>;
