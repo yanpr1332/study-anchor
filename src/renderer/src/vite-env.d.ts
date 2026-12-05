@@ -274,6 +274,7 @@ declare global {
         documents: () => Promise<KnowledgeDocument[]>;
         editLocalNote:(input:import("../../shared/quick-capture-model").LocalNoteEdit)=>
           Promise<{document:KnowledgeDocument;changed:boolean}>;
+        exportTranscript:(input:import("../../shared/timed-transcript").TranscriptCorrection)=>Promise<{saved:boolean}>;
         exportText:(input:{id:string;expectedRevision:number})=>Promise<{saved:boolean}>;
         get: (id: string) => Promise<KnowledgeSnapshot>;
         passage: (id: string, ordinal: number) => Promise<KnowledgePassage>;

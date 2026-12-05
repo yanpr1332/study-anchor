@@ -394,6 +394,8 @@ const desktopApi = Object.freeze({
     documents: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeDocuments) as Promise<KnowledgeDocument[]>,
     editLocalNote:(input:LocalNoteEdit)=>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeEditLocalNote,input) as Promise<{document:KnowledgeDocument;changed:boolean}>,
+    exportTranscript:(input:import("../shared/timed-transcript").TranscriptCorrection)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeExportTranscript,input) as Promise<{saved:boolean}>,
     exportText:(input:{id:string;expectedRevision:number})=>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeExportText,input) as Promise<{saved:boolean}>,
     get: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeGet,id) as Promise<KnowledgeSnapshot>,

@@ -145,6 +145,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "knowledge:documents",
       "knowledge:edit-local-note",
       "knowledge:export-text",
+      "knowledge:export-transcript",
       "knowledge:folder-cancel",
       "knowledge:folder-confirm",
       "knowledge:folder-preview",
@@ -254,7 +255,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
 
   it("keeps knowledge and backup operations narrowly allowlisted", () => {
     const channels=Object.values(IPC_CHANNELS);
-    expect(channels.filter(name=>name.startsWith("knowledge:"))).toHaveLength(41);
+    expect(channels.filter(name=>name.startsWith("knowledge:"))).toHaveLength(42);
     expect(channels.filter(name=>name.startsWith("backup:"))).toEqual([
       "backup:create","backup:inspect","backup:restore","backup:cancel",
     ]);

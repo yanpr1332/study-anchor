@@ -1,5 +1,5 @@
 import {MarkdownFolderImport} from "./knowledge-folder-import";
-import {exportKnowledgeText} from "./knowledge-text-export";
+import {exportCorrectedTranscript,exportKnowledgeText} from "./knowledge-text-export";
 import {exportTaskCSV} from "../shared/task-csv";
 import {personalDeadlineInstant} from "../shared/task-reminder-model";
 import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task-attachment-model";
@@ -915,6 +915,21 @@ function registerIpcHandlers(): void {
         const result=await dialog.showSaveDialog(owner,{
           title:"另存资料的本机文本快照（不含附件或复习卡）",defaultPath,
           filters:[{name:extension==="md"?"Markdown":"UTF-8 文本",extensions:extension==="md"?["md","markdown"]:["txt"]}],
+        });
+        return !result.canceled&&!owner.isDestroyed()?result.filePath??null:null;
+      },
+    });
+  });
+  handle(IPC_CHANNELS.knowledgeExportTranscript,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Transcript export requires a trusted window");
+    return exportCorrectedTranscript(input,{
+      get:id=>knowledge().getDocument(id),
+      pick:async({defaultPath,extension})=>{
+        const result=await dialog.showSaveDialog(owner,{
+          title:"另存校正后的字幕副本（不修改原文件）",defaultPath,
+          filters:[{name:extension==="srt"?"SRT 字幕":"WebVTT 字幕",extensions:[extension]}],
         });
         return !result.canceled&&!owner.isDestroyed()?result.filePath??null:null;
       },
