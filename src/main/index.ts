@@ -53,6 +53,7 @@ import {MAIL_CALENDAR_ERRORS} from "../shared/mail-calendar-candidate";
 import { CampusMailService } from "./connectors/mail-service";
 import { classifyMailSubject, parseMailCandidateChoice } from "../shared/mail-candidates";
 import type { MailCandidate } from "../shared/mail-candidates";
+import {KNOWLEDGE_DB_SCHEMA_VERSION} from "../shared/knowledge-model";
 import { KnowledgeStore } from "./knowledge-store";
 import {confirmReviewTask} from "./review-task";
 import {KnowledgeOfflineModels} from "./knowledge-offline-models";
@@ -2005,7 +2006,7 @@ app.whenReady().then(async () => {
   try {
     // Back up older local schemas BEFORE the constructor runs migrations.
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-tasks.sqlite",LOCAL_DB_SCHEMA_VERSION);
-    await backupBeforeMigration(app.getPath("userData"),"study-anchor-knowledge.sqlite",6);
+    await backupBeforeMigration(app.getPath("userData"),"study-anchor-knowledge.sqlite",KNOWLEDGE_DB_SCHEMA_VERSION);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-calendar.sqlite",CALENDAR_DB_SCHEMA_VERSION);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-planning.sqlite",2);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-ai-projects.sqlite",5);

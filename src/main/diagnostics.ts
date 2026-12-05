@@ -1,4 +1,4 @@
-import {REVIEW_CARD_CHANGED} from "../shared/knowledge-model";
+import {REVIEW_CARD_CHANGED,REVIEW_CARD_EDIT_CHANGED,REVIEW_CHOICES_CONFLICT,REVIEW_CHOICES_INVALID} from "../shared/knowledge-model";
 import {MAIL_CALENDAR_ERRORS} from "../shared/mail-calendar-candidate";
 import {TASK_DEPENDENCY_ERRORS} from "../shared/task-dependency-model";
 import {TASK_STATUS_CHANGED} from "../shared/local-model";
@@ -154,6 +154,8 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
     const safe=Object.values(MAIL_CALENDAR_ERRORS).find(known=>known===message);
     if(safe)return safe;
   }
+  if((channel==="knowledge:create-card"||channel==="knowledge:card-edit")&&
+    [REVIEW_CARD_EDIT_CHANGED,REVIEW_CHOICES_CONFLICT,REVIEW_CHOICES_INVALID].includes(message))return message;
   if(channel==="knowledge:review-card"&&message===REVIEW_CARD_CHANGED)return REVIEW_CARD_CHANGED;
   if(channel==="tasks:status"&&message===TASK_STATUS_CHANGED)return TASK_STATUS_CHANGED;
   if(channel.startsWith("tasks:dependency-")){

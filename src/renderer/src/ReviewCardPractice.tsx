@@ -6,7 +6,18 @@ export function asPracticeResponse(input:string):string|null{
   return input.length<=MAX_PRACTICE_RESPONSE?input.trim()||null:null;
 }
 
-type ReviewStage={kind:"closed"}|{kind:"writing"}|{kind:"feedback";response:string|null};
+type ReviewStage={kind:"closed"}|{kind:"writing"}|
+  {kind:"choosing";options:string[];selected:number|null}|
+  {kind:"feedback";response:string|null;correct?:boolean};
+
+export function shuffledChoiceOptions(answer:string,distractors:readonly string[],random=Math.random):string[]{
+  const options=[answer,...distractors];
+  for(let i=options.length-1;i>0;i--){
+    const j=Math.floor(random()*(i+1));
+    [options[i],options[j]]=[options[j],options[i]];
+  }
+  return options;
+}
 
 interface Props{
   card:KnowledgeReviewCard;
@@ -21,10 +32,12 @@ export default function ReviewCardPractice({card,busy,onRate}:Props){
   const instructions=useId();
   const open=useRef<HTMLButtonElement>(null);
   const field=useRef<HTMLTextAreaElement>(null);
+  const firstOption=useRef<HTMLInputElement>(null);
   const feedback=useRef<HTMLHeadingElement>(null);
   const restoreFocus=useRef(false);
   useEffect(()=>{
     if(stage.kind==="writing")field.current?.focus();
+    if(stage.kind==="choosing")firstOption.current?.focus();
     if(stage.kind==="feedback")feedback.current?.focus();
     if(stage.kind==="closed"&&restoreFocus.current){
       open.current?.focus();
@@ -39,11 +52,37 @@ export default function ReviewCardPractice({card,busy,onRate}:Props){
   }
 
   if(stage.kind==="closed")return <div className="button-row kb-rating">
-    <button type="button" className="primary-button" ref={open} disabled={busy||card.needsReview}
-      onClick={()=>setStage({kind:"writing"})}>先做简答练习</button>
-    <button type="button" className="secondary-button" disabled={busy}
-      onClick={()=>setStage({kind:"feedback",response:null})}>显示参考答案与原文证据</button>
+    {card.distractors?<button type="button" className="primary-button" ref={open} disabled={busy||card.needsReview}
+      onClick={()=>setStage({kind:"choosing",options:shuffledChoiceOptions(card.answer,card.distractors!),
+        selected:null})}>开始单选练习</button>:
+      <button type="button" className="primary-button" ref={open} disabled={busy||card.needsReview}
+        onClick={()=>setStage({kind:"writing"})}>先做简答练习</button>}
+    {(!card.distractors||card.needsReview)&&<button type="button" className="secondary-button" disabled={busy}
+      onClick={()=>setStage({kind:"feedback",response:null})}>显示参考答案与原文证据</button>}
   </div>;
+
+  if(stage.kind==="choosing")return <form className="kb-card-form" aria-label="单选练习"
+    onSubmit={event=>{
+      event.preventDefault();
+      if(busy||card.needsReview||stage.selected===null)return;
+      const response=stage.options[stage.selected];
+      if(response===undefined)return;
+      setStage({kind:"feedback",response,correct:response===card.answer});
+    }}>
+    <fieldset className="kb-choice-fields" disabled={busy||card.needsReview}>
+      <legend>选出唯一正确的一项</legend>
+      {stage.options.map((option,index)=><label key={option} className="kb-choice-option">
+        <input type="radio" name={instructions} ref={index===0?firstOption:undefined}
+          required checked={stage.selected===index}
+          onChange={()=>setStage({...stage,selected:index})}/><span>{option}</span>
+      </label>)}
+    </fieldset>
+    <div className="button-row kb-rating">
+      <button type="submit" className="primary-button"
+        disabled={busy||card.needsReview||stage.selected===null}>提交选项</button>
+      <button type="button" className="secondary-button" disabled={busy} onClick={close}>取消作答</button>
+    </div>
+  </form>;
 
   if(stage.kind==="writing")return <form className="kb-card-form" aria-label="简答练习"
     onSubmit={event=>{
@@ -66,19 +105,23 @@ export default function ReviewCardPractice({card,busy,onRate}:Props){
   </form>;
 
   return <section className="kb-answer" aria-label="作答反馈">
-    <h3 ref={feedback} tabIndex={-1}>{stage.response===null?"复习参考":"对照作答与证据"}</h3>
-    {stage.response!==null&&<div><strong>你的作答</strong><p>{stage.response}</p></div>}
-    <div><strong>参考答案</strong><p>{card.answer}</p></div>
+    <h3 ref={feedback} tabIndex={-1}>{stage.correct!==undefined?(stage.correct?"答对了":"答错了"):
+      stage.response===null?"复习参考":"对照作答与证据"}</h3>
+    {stage.response!==null&&<div><strong>{stage.correct===undefined?"你的作答":"你选的答案"}</strong>
+      <p>{stage.response}</p></div>}
+    <div><strong>{card.distractors?"正确选项":"参考答案"}</strong><p>{card.answer}</p></div>
     <div><strong>原文证据 · 片段 #{card.sourceOrdinal+1}
       {card.sourcePage?` · 来源第 ${card.sourcePage} 页`:""}
     </strong><blockquote>{card.evidence}</blockquote></div>
-    <p className="privacy-note">{stage.response===null?"请根据自己的掌握程度评分。":
-      "请对照参考答案和原文，判断是否抓住了要点；用词不同不一定错。这里不做自动判分。"}
+    <p className="privacy-note">{stage.correct!==undefined?
+      (stage.correct?"建议「掌握」。":"建议「重新学」。")+"请确认或改选；提交选项本身不会记录掌握度。":
+      stage.response===null?"请根据自己的掌握程度评分。":
+        "请对照参考答案和原文，判断是否抓住了要点；用词不同不一定错。这里不做自动判分。"}
       {" "}系统按自评安排下次复习，每天每张卡只记录一次（UTC）。</p>
     <div className="button-row kb-rating">
-      <button type="button" disabled={busy||card.needsReview} className="secondary-button" onClick={()=>onRate("again")}>重新学</button>
+      <button type="button" disabled={busy||card.needsReview} className={stage.correct===false?"primary-button":"secondary-button"} onClick={()=>onRate("again")}>重新学</button>
       <button type="button" disabled={busy||card.needsReview} className="secondary-button" onClick={()=>onRate("hard")}>困难</button>
-      <button type="button" disabled={busy||card.needsReview} className="primary-button" onClick={()=>onRate("good")}>掌握</button>
+      <button type="button" disabled={busy||card.needsReview} className={stage.correct===false?"secondary-button":"primary-button"} onClick={()=>onRate("good")}>掌握</button>
       <button type="button" disabled={busy||card.needsReview} className="secondary-button" onClick={()=>onRate("easy")}>容易</button>
       <button type="button" disabled={busy} className="text-button" onClick={close}>结束对照</button>
     </div>
