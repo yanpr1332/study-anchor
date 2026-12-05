@@ -77,7 +77,7 @@ describe("Canvas calendar cache is private, durable and user-controlled",()=>{
     store.reconcileCanvasCourse(origin,44,9,[remote]);
     expect(store.listCanvasEvents(origin,44)[0].missing).toBe(false);
   });
-  it("rejects invalid or cross-midnight local slots without corrupting other events",()=>{
+  it("rejects unrepresentable local slots without corrupting other events",()=>{
     const store=db();
     const bad={...remote,endAt:"2026-11-14T09:00:00Z"};
     expect(()=>store.reconcileCanvasCourse(origin,44,9,[remote,bad])).toThrow("Invalid Canvas calendar reconciliation");
@@ -86,6 +86,55 @@ describe("Canvas calendar cache is private, durable and user-controlled",()=>{
     expect(toLocalCanvasSlot({...remote,allDayDate:"2026-11-12"})).toMatchObject({
       day:"2026-11-12",startMinute:0,durationMinutes:1440});
     expect(toLocalCanvasSlot({...remote,startAt:null})).toBeNull();
+  });
+  const at=(day:number,hour:number,minute:number)=>new Date(2026,10,day,hour,minute).toISOString();
+  const overnight={...remote,startAt:at(11,23,55),endAt:at(12,0,20)};
+  it("projects one remote overnight interval into both calendar days and planner slots",()=>{
+    const store=db();
+    expect(store.reconcileCanvasCourse(origin,44,9,[overnight])).toMatchObject({created:1,skipped:0});
+    const [cached]=store.listCanvasEvents(origin,44);
+    expect(cached).toMatchObject({day:"2026-11-11",startMinute:1435,durationMinutes:25});
+    expect(store.listForDisplay()).toMatchObject([
+      {id:cached.id,day:"2026-11-11",startMinute:1435,durationMinutes:5},
+      {visibilityId:cached.id,day:"2026-11-12",startMinute:0,durationMinutes:20},
+    ]);
+    expect(new Set(store.listForDisplay().map(row=>row.id)).size).toBe(2);
+    expect(store.busySlots()).toEqual([
+      {day:"2026-11-11",startMinute:1435,durationMinutes:5},
+      {day:"2026-11-12",startMinute:0,durationMinutes:20},
+    ]);
+    expect(store.reconcileCanvasCourse(origin,44,9,[overnight])).toMatchObject({created:0,changed:0});
+    const sameDay={...overnight,startAt:at(11,23,30),endAt:at(12,0,0)};
+    expect(store.reconcileCanvasCourse(origin,44,9,[sameDay])).toMatchObject({created:0,changed:1});
+    expect(store.listForDisplay()).toMatchObject([
+      {id:cached.id,day:"2026-11-11",startMinute:1410,durationMinutes:30},
+    ]);
+  });
+  it("hides or restores both slices together, and excludes both when the source is missing",()=>{
+    const store=db();
+    store.reconcileCanvasCourse(origin,44,9,[overnight]);
+    const rows=store.listForDisplay();
+    const continuation=rows[1];
+    if(continuation.source!=="canvas")throw Error("Expected Canvas segment");
+    const visibilityId=continuation.visibilityId!;
+    expect(store.setCanvasEventVisibility(visibilityId,false)).toBe(true);
+    expect(store.busySlots()).toEqual([]);
+    store.reconcileCanvasCourse(origin,44,9,[{...overnight,title:"Updated"}]);
+    expect(store.listForDisplay()).toMatchObject([{visible:false},{visible:false}]);
+    active={origin,accountId:9};
+    expect(store.listForDisplay()).toEqual([]);
+    expect(()=>store.setCanvasEventVisibility(visibilityId,true)).toThrow("active account");
+    active={origin,accountId:44};
+    expect(store.setCanvasEventVisibility(visibilityId,true)).toBe(true);
+    expect(store.busySlots()).toHaveLength(2);
+    expect(store.reconcileCanvasCourse(origin,44,9,[])).toMatchObject({missing:1});
+    expect(store.listForDisplay()).toMatchObject([{missing:true},{missing:true}]);
+    expect(store.busySlots()).toEqual([]);
+  });
+  it("rejects spans longer than 24 hours and silently unrepresentable sub-minute endpoints",()=>{
+    expect(toLocalCanvasSlot({...overnight,endAt:at(12,23,56)})).toBeNull();
+    expect(toLocalCanvasSlot({...overnight,startAt:overnight.startAt.replace(".000Z",".500Z"),
+      endAt:overnight.endAt.replace(".000Z",".500Z")})).toBeNull();
   });
   it("preserves v2 data with a verified pre-v3 backup",async()=>{
     const folder=mkdtempSync(join(tmpdir(),"ate-calendar-canvas-"));folders.push(folder);
