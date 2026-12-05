@@ -273,7 +273,7 @@ export class KnowledgeStore {
 
   listDocuments():KnowledgeDocument[]{
     return (this.db.prepare(`SELECT d.id,d.title,d.source_path,
-      CASE WHEN pdf.document_id IS NULL THEN d.format ELSE 'pdf' END AS format,
+      CASE WHEN pdf.document_id IS NULL THEN d.format WHEN lower(d.source_path) LIKE '%.pptx' THEN 'pptx' ELSE 'pdf' END AS format,
       d.content_hash,d.byte_length,d.chunk_count,d.imported_at,d.updated_at,d.revision,
       pdf.page_count
       FROM knowledge_documents d LEFT JOIN knowledge_pdf_sources pdf ON pdf.document_id=d.id
@@ -283,7 +283,7 @@ export class KnowledgeStore {
   getDocument(input:unknown):KnowledgeSnapshot{
     const id=requireKnowledgeId(input);
     const row=this.db.prepare(`SELECT d.id,d.title,
-      CASE WHEN pdf.document_id IS NULL THEN d.format ELSE 'pdf' END AS format,
+      CASE WHEN pdf.document_id IS NULL THEN d.format WHEN lower(d.source_path) LIKE '%.pptx' THEN 'pptx' ELSE 'pdf' END AS format,
       d.content_hash,d.byte_length,d.chunk_count,d.imported_at,d.updated_at,d.revision,
       d.source_path,d.content,pdf.page_count
       FROM knowledge_documents d LEFT JOIN knowledge_pdf_sources pdf ON pdf.document_id=d.id
@@ -407,30 +407,38 @@ export class KnowledgeStore {
     return {document:this.getDocument(id),changed:true};
   }
 
-  /** Stores PDF text snapshots with stable source page citations, never PDF binary. */
   importPdf(source:{
     sourcePath:string;title:string;format:"pdf";pages:string[];
     fileHash:string;byteLength:number;
   },now=new Date()):{document:KnowledgeDocument;changed:boolean}{
-    if(!source || source.format!=="pdf" || typeof source.sourcePath!=="string" ||
+    return this.importPaged(source,now);
+  }
+
+  /** Stores page-indexed text without original binary. Reuses existing PDF metadata storage. */
+  importPaged(source:{
+    sourcePath:string;title:string;format:"pdf"|"pptx";pages:string[];
+    fileHash:string;byteLength:number;
+  },now=new Date()):{document:KnowledgeDocument;changed:boolean}{
+    if(!source || !["pdf","pptx"].includes(source.format) || typeof source.sourcePath!=="string" ||
+       (source.format==="pptx"&&!/\.pptx$/i.test(source.sourcePath)) ||
        !source.sourcePath || typeof source.title!=="string" || !source.title.trim() ||
        source.title.length>255 || !/^[a-f0-9]{64}$/.test(source.fileHash) ||
        !Number.isSafeInteger(source.byteLength) || source.byteLength<1 ||
        source.byteLength>12*1024*1024 || !Array.isArray(source.pages) ||
        source.pages.length<1 || source.pages.length>120 ||
        !source.pages.every(p=>typeof p==="string" && !p.includes("\0")))
-      throw Error("Invalid local PDF import");
+      throw Error("Invalid local paginated import");
     const indexed:{body:string;pageNumber:number}[]=[];
     let textBytes=0;
     for(let index=0;index<source.pages.length;index++){
       const page=source.pages[index].replace(/\r\n/g,"\n");
       textBytes+=Buffer.byteLength(page,"utf8");
-      if(textBytes>MAX_DOCUMENT_BYTES)throw Error("PDF extracted text exceeds 2 MiB");
+      if(textBytes>MAX_DOCUMENT_BYTES)throw Error("Extracted page text exceeds 2 MiB");
       for(const body of chunks(page))indexed.push({body,pageNumber:index+1});
     }
     if(!indexed.length || indexed.length>MAX_CHUNKS)
-      throw Error("PDF has no selectable text or exceeds index limits");
-    const text=source.pages.map((p,index)=>"[Page "+(index+1)+"]\n"+p).join("\n\n");
+      throw Error("Source has no selectable page text or exceeds index limits");
+    const text=source.pages.map((p,index)=>(source.format==="pptx"?"[Slide ":"[Page ")+(index+1)+"]\n"+p).join("\n\n");
     const previous=this.db.prepare(`SELECT d.id,d.content_hash,pdf.file_hash
       FROM knowledge_documents d LEFT JOIN knowledge_pdf_sources pdf ON d.id=pdf.document_id
       WHERE d.source_path=?`).get(source.sourcePath) as

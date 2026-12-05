@@ -1,0 +1,71 @@
+import {afterEach,describe,expect,it} from "vitest";
+import {mkdtemp,rename,rm,writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {readSelectedKnowledgeFile} from "./knowledge-import";
+import {KnowledgeStore} from "./knowledge-store";
+import {auditKnowledgeSources,importPickedKnowledgeFiles,refreshAuditedKnowledgeSources,
+  relinkPickedKnowledgeSource} from "./knowledge-source-lifecycle";
+
+// Minimal deflated PresentationML packages. Slide-part names differ from display order.
+const FIRST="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";
+const CHANGED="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";
+const EXTERNAL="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";
+
+const paths:string[]=[],stores:KnowledgeStore[]=[];
+async function fixture(){
+  const dir=await mkdtemp(join(tmpdir(),"study-anchor-slide-")),store=new KnowledgeStore(":memory:");
+  paths.push(dir);stores.push(store);
+  const path=join(dir,"课程.pptx");
+  return {dir,path,store,write:(value:string)=>writeFile(path,Buffer.from(value,"base64"))};
+}
+afterEach(async()=>{
+  while(stores.length)stores.pop()!.close();
+  while(paths.length)await rm(paths.pop()!,{recursive:true,force:true});
+});
+
+describe("PowerPoint PPTX knowledge import",()=>{
+  it("uses the authoritative slide order, preserving gaps and true slide citations",async()=>{
+    const {path,store,write}=await fixture();
+    await write(FIRST);
+    expect(await readSelectedKnowledgeFile(path)).toMatchObject({format:"pptx",
+      pages:["叶绿体 chloroplast","","Mitochondria table values"]});
+    const id=(await importPickedKnowledgeFiles(store,[path])).items[0].documentId!;
+    expect(store.getDocument(id)).toMatchObject({format:"pptx",pageCount:3,revision:1});
+    expect(store.search("chloroplast")[0]).toMatchObject({documentId:id,pageNumber:1});
+    expect(store.search("mitochondria")[0]).toMatchObject({documentId:id,pageNumber:3});
+    expect(store.search("speaker")).toHaveLength(0);
+    expect(store.getPassage(id,1)).toMatchObject({pageNumber:3,body:"Mitochondria table values"});
+    expect((await importPickedKnowledgeFiles(store,[path])).items[0].status).toBe("unchanged");
+  });
+
+  it("keeps page citations when relinking, and flags old review evidence after refresh",async()=>{
+    const {dir,path,store,write}=await fixture();
+    await write(FIRST);
+    const id=(await importPickedKnowledgeFiles(store,[path])).items[0].documentId!;
+    const card=store.createCard({documentId:id,sourceOrdinal:1,question:"Which slide?",answer:"Third"});
+    const moved=join(dir,"renamed.pptx");
+    await rename(path,moved);
+    expect(await relinkPickedKnowledgeSource(store,{documentId:id,expectedRevision:1},async()=>moved)).toBe("relinked");
+    expect(store.listCards()[0]).toEqual(card);
+    await writeFile(moved,Buffer.from(CHANGED,"base64"));
+    const [audit]=await auditKnowledgeSources(store,[id]);
+    expect(audit.status).toBe("changed");
+    expect((await refreshAuditedKnowledgeSources(store,[{documentId:id,expectedRevision:audit.revision,
+      observedHash:audit.observedHash}])).items[0].status).toBe("updated");
+    expect(store.getDocument(id)).toMatchObject({format:"pptx",revision:2,pageCount:3});
+    expect(store.search("ribosome")[0].pageNumber).toBe(3);
+    expect(store.listCards()[0]).toMatchObject({id:card.id,sourcePage:3,needsReview:true});
+  });
+
+  it("does not follow external slide relationships or replace existing text on failure",async()=>{
+    const {path,store,write}=await fixture();
+    await write(FIRST);
+    const id=(await importPickedKnowledgeFiles(store,[path])).items[0].documentId!;
+    const previous=store.getDocument(id);
+    await write(EXTERNAL);
+    await expect(readSelectedKnowledgeFile(path)).rejects.toThrow("无法提取 PPTX");
+    expect((await importPickedKnowledgeFiles(store,[path])).items[0].status).toBe("failed");
+    expect(store.getDocument(id)).toEqual(previous);
+  });
+});

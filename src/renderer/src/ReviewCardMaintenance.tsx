@@ -119,7 +119,7 @@ export default function ReviewCardMaintenance({card,onChanged}:Props){
       </label>
       {passage?<div>
         <p className="privacy-note">新版本 v{passage.revision} · 片段 #{passage.ordinal+1}
-          {passage.pageNumber?" · PDF 第 "+passage.pageNumber+" 页":""}</p>
+          {passage.pageNumber?" · 来源第 "+passage.pageNumber+" 页":""}</p>
         <pre className="kb-source-preview">{passage.body}</pre>
       </div>:<p className="privacy-note">请先选择存在的当前原文片段。</p>}
       {card.needsReview&&<p className="retention-warning">
@@ -135,7 +135,7 @@ export default function ReviewCardMaintenance({card,onChanged}:Props){
         <ul className="kb-review-list">{history.map((item,index)=><li
           key={index+"-"+item.archivedAt}>
           <small>{item.archivedAt} · 原片段 #{item.sourceOrdinal+1}
-            {item.sourcePage?" · PDF 第 "+item.sourcePage+" 页":""}</small>
+            {item.sourcePage?" · 来源第 "+item.sourcePage+" 页":""}</small>
           <blockquote>{item.evidence}</blockquote>
         </li>)}</ul>}
     </div>}

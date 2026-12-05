@@ -29,7 +29,7 @@ describe("local knowledge search entry and outcome",()=>{
       documentRevision:2,ordinal:5,excerpt:"ATP is an energy carrier",pageNumber:3,matchType:"semantic"}]});
     expect(html).toContain("本次使用了精确、容错和本机语义检索");
     expect(html).toContain("本地语义");
-    expect(html).toContain("PDF 第 3 页");
+    expect(html).toContain("来源第 3 页");
     expect(html).toContain("原文片段 #6");
     expect(html).toContain("ATP is an energy carrier");
   });
