@@ -1,7 +1,12 @@
 export type TranscriptFormat="srt"|"vtt";
 export interface TranscriptCue { startMs:number;endMs:number;text:string; }
 const MAX_CUES=2000;
-const MAX_CUE_CHARS=16_000;
+export const MAX_TRANSCRIPT_CUE_CHARS=16_000;
+export interface TranscriptCorrection {
+  id:string;
+  expectedRevision:number;
+  edits:Array<{index:number;text:string}>;
+}
 
 function time(raw:string,format:TranscriptFormat):number|null{
   const re=format==="srt"?/^(\d{2,3}):([0-5]\d):([0-5]\d),(\d{3})$/u:
@@ -51,12 +56,46 @@ export function parseTimedTranscript(raw:string,format:TranscriptFormat):Transcr
       (format==="srt"&&matched[3])||matched[3]?.includes("-->"))
       throw Error("字幕第 "+(i+1)+" 块的时间码无效，未写入索引。");
     const text=plainCaption(lines.join("\n"));
-    if(text.length>MAX_CUE_CHARS||++parsed>MAX_CUES)
+    if(text.length>MAX_TRANSCRIPT_CUE_CHARS||++parsed>MAX_CUES)
       throw Error("字幕超过 2,000 段或单段长度上限。");
     if(text)cues.push({startMs:start,endMs:end,text});
   }
   if(!cues.length)throw Error("字幕没有带有效时间码的正文。");
   return cues;
+}
+
+/** Apply text-only edits to an indexed snapshot, never accept renderer-supplied timings. */
+export function correctedTranscript(raw:string,format:TranscriptFormat,edits:unknown):string{
+  const cues=parseTimedTranscript(raw,format);
+  if(!Array.isArray(edits)||!edits.length||edits.length>cues.length)throw Error("请先修改字幕正文。");
+  const replacements=new Map<number,string>();
+  let chars=0;
+  for(const edit of edits){
+    if(!edit||typeof edit!=="object"||Array.isArray(edit)||Object.keys(edit).sort().join(",")!=="index,text"||
+      !Number.isInteger(edit.index)||edit.index<0||edit.index>=cues.length||replacements.has(edit.index)||
+      typeof edit.text!=="string"||edit.text.length>MAX_TRANSCRIPT_CUE_CHARS)
+      throw Error("字幕修订无效或单段长度超限。");
+    chars+=edit.text.length;
+    if(chars>2*1024*1024)throw Error("字幕修订超过 2 MiB。");
+    const value=edit.text.replace(/\r\n?/gu,"\n").trim();
+    if(!value||/\n[ \t]*\n|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uD800-\uDFFF]/u.test(value))
+      throw Error("字幕第 "+(edit.index+1)+" 段不能留空、含空白行或无效字符。");
+    if(value!==cues[edit.index].text)replacements.set(edit.index,value);
+    else throw Error("字幕第 "+(edit.index+1)+" 段正文未修改。");
+  }
+  for(const [index,value] of replacements)cues[index].text=value;
+  // WebVTT requires time order. Keep source order for cues with equal starts.
+  if(format==="vtt")cues.sort((a,b)=>a.startMs-b.startMs);
+  const stamp=(ms:number)=>format==="srt"?transcriptTimestamp(ms).replace(".",","):transcriptTimestamp(ms);
+  const body=cues.map((cue,i)=>{
+    // Removing display markup on import can leave an empty line. Cue blocks
+    // cannot contain such separators in the portable copy.
+    const text=cue.text.replace(/\n(?:[ \t]*\n)+/gu,"\n").replace(/&/gu,"&amp;").replace(/</gu,"&lt;").replace(/>/gu,"&gt;");
+    return (format==="srt"?String(i+1)+"\n":"")+stamp(cue.startMs)+" --> "+stamp(cue.endMs)+"\n"+text;
+  }).join("\n\n");
+  const output=(format==="vtt"?"WEBVTT\n\n":"")+body+"\n";
+  if(new TextEncoder().encode(output).byteLength>2*1024*1024)throw Error("校正后的字幕超过 2 MiB。");
+  return output;
 }
 
 export function transcriptCueHeader(cue:Pick<TranscriptCue,"startMs"|"endMs">):string{
