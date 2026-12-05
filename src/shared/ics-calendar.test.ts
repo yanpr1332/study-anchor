@@ -144,6 +144,44 @@ describe("strict opt-in local ICS support",()=>{
       "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;UNTIL=20271109T090000\r\n"))))
       .toThrow("maximum 250");
   });
+  it("deduplicates makeup dates and applies EXDATE after combining them with a weekly rule",()=>{
+    const series=evt("makeup",":20261109T090000",":20261109T100000",
+      "RRULE:FREQ=WEEKLY;COUNT=2\r\n"+
+      "RDATE:20261116T090000,20261120T090000\r\n"+
+      "RDATE:20261113T090000,20261120T090000\r\n"+
+      "EXDATE:20261113T090000\r\n");
+    const result=parseICS(wrap(series));
+    expect(result.map(x=>x.sourceUid)).toEqual(["makeup#20261109","makeup#20261116","makeup#20261120"]);
+    expect(result.every(x=>x.seriesKey==="makeup"&&x.durationMinutes===60)).toBe(true);
+  });
+  it("accepts same-type DATE and TZID makeup dates, even after UNTIL",()=>{
+    const result=parseICS(wrap(
+      evt("all",";VALUE=DATE:20261109",";VALUE=DATE:20261110",
+        "RRULE:FREQ=WEEKLY;UNTIL=20261109\r\nRDATE;VALUE=DATE:20261114\r\n")+
+      evt("remote",";TZID=Asia/Shanghai:20261109T120000",";TZID=Asia/Shanghai:20261109T130000",
+        "RRULE:FREQ=WEEKLY;COUNT=1\r\nRDATE;TZID=Asia/Shanghai:20261111T120000\r\n")));
+    expect(result.map(x=>x.sourceUid)).toEqual([
+      "all#20261109","all#20261114","remote#20261109","remote#20261111",
+    ]);
+    expect(result[1].durationMinutes).toBe(1440);
+  });
+  it("strictly rejects makeup dates without a compatible bounded series",()=>{
+    for(const [additional,error] of [
+      ["RDATE:20261113T090000Z","clock time"],
+      ["RDATE:20261113T093000","clock time"],
+      ["RDATE;VALUE=PERIOD:20261113T090000/20261113T100000","time basis"],
+      ["RDATE:20261108T090000","two-year"],
+      ["RDATE:20301113T090000","two-year"],
+    ])expect(()=>parseICS(wrap(evt("extra",":20261109T090000",":20261109T100000",
+      "RRULE:FREQ=WEEKLY;COUNT=1\r\n"+additional+"\r\n")))).toThrow(error);
+    expect(()=>parseICS(wrap(evt("bare",":20261109T090000",":20261109T100000",
+      "RDATE:20261113T090000\r\n")))).toThrow("requires");
+  });
+  it("checks the cap on the union before applying exclusions",()=>{
+    expect(()=>parseICS(wrap(evt("wide",":20261109T090000",":20261109T100000",
+      "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;COUNT=250\r\n"+
+      "RDATE:20271109T090000\r\nEXDATE:20271109T090000\r\n")))).toThrow("maximum 250");
+  });
   it("anchors INTERVAL recurrence to Monday weeks, even with a midweek DTSTART",()=>{
     const events=parseICS(wrap(evt("midweek",":20261111T090000",":20261111T100000",
       "RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=MO,WE\r\n")));
