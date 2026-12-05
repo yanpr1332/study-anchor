@@ -929,10 +929,10 @@ function registerIpcHandlers(): void {
     const owner=BrowserWindow.fromWebContents(event.sender);
     if(!owner || owner.isDestroyed())throw new Error("Knowledge import requires a trusted window");
     const selection=await dialog.showOpenDialog(owner,{
-      title:"选择 PDF、PPTX、DOCX、Markdown、HTML、LaTeX 或 TXT 资料",
+      title:"选择 PDF、PPTX、DOCX、Markdown、HTML、LaTeX、SRT、VTT 或 TXT 资料",
       properties:["openFile"],
-      filters:[{name:"PDF / PPTX / DOCX / Markdown / HTML / LaTeX / TXT",
-        extensions:["pdf","pptx","docx","md","markdown","html","htm","tex","latex","txt"]}],
+      filters:[{name:"PDF / PPTX / DOCX / Markdown / HTML / LaTeX / SRT / VTT / TXT",
+        extensions:["pdf","pptx","docx","md","markdown","html","htm","tex","latex","srt","vtt","txt"]}],
     });
     if(selection.canceled || !selection.filePaths.length)return null;
     const source=await readSelectedKnowledgeFile(selection.filePaths[0]);
@@ -945,8 +945,8 @@ function registerIpcHandlers(): void {
     const selection=await dialog.showOpenDialog(owner,{
       title:"批量选择本机知识库资料（一次最多 20 份）",
       properties:["openFile","multiSelections"],
-      filters:[{name:"PDF / PPTX / DOCX / Markdown / HTML / LaTeX / TXT",
-        extensions:["pdf","pptx","docx","md","markdown","html","htm","tex","latex","txt"]}],
+      filters:[{name:"PDF / PPTX / DOCX / Markdown / HTML / LaTeX / SRT / VTT / TXT",
+        extensions:["pdf","pptx","docx","md","markdown","html","htm","tex","latex","srt","vtt","txt"]}],
     });
     if(selection.canceled||!selection.filePaths.length)return null;
     return importPickedKnowledgeFiles(knowledge(),selection.filePaths);
@@ -989,8 +989,8 @@ function registerIpcHandlers(): void {
       const selection=await dialog.showOpenDialog(owner,{
         title:"选择移动或改名后内容相同的原文件",
         properties:["openFile"],
-        filters:[{name:"PDF / PPTX / Markdown / HTML / LaTeX / TXT",
-          extensions:["pdf","pptx","md","markdown","html","htm","tex","latex","txt"]}],
+        filters:[{name:"PDF / PPTX / Markdown / HTML / LaTeX / SRT / VTT / TXT",
+          extensions:["pdf","pptx","md","markdown","html","htm","tex","latex","srt","vtt","txt"]}],
       });
       return !selection.canceled&&!owner.isDestroyed()?selection.filePaths[0]??null:null;
     });

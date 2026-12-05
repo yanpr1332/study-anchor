@@ -1,3 +1,4 @@
+import {excerptWithTranscriptTime,parseTimedTranscript,transcriptCueHeader} from "../shared/timed-transcript";
 import {isOwnedNoteSource,parseQuickCapture} from "../shared/quick-capture-model";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -26,7 +27,7 @@ const CHUNK_OVERLAP = 100;
 const MAX_CHUNKS = 2500;
 
 interface DocumentRow {
-  id: string; title: string; format: "markdown"|"text"|"pdf";page_count:number|null;
+  id: string; title: string; format: "markdown"|"text"|"pdf"|"pptx";page_count:number|null;
   source_path:string;
   content_hash: string; byte_length: number; chunk_count: number;
   imported_at: string; updated_at: string; revision: number;
@@ -40,7 +41,7 @@ interface CardRow {
 function fromDocument(row: DocumentRow):KnowledgeDocument {
   return {
     id:row.id,title:row.title,format:row.format==="text"?
-      /\.docx$/i.test(row.source_path)?"docx":/\.(?:html?|tex|latex)$/i.test(row.source_path)?
+      /\.srt$/i.test(row.source_path)?"srt":/\.vtt$/i.test(row.source_path)?"vtt":/\.docx$/i.test(row.source_path)?"docx":/\.(?:html?|tex|latex)$/i.test(row.source_path)?
         /\.html?$/i.test(row.source_path)?"html":"latex":"text":row.format,
     contentHash:row.content_hash,byteLength:row.byte_length,chunkCount:row.chunk_count,
     importedAt:row.imported_at,updatedAt:row.updated_at,revision:row.revision,
@@ -351,16 +352,16 @@ export class KnowledgeStore {
   }
 
   /** Snapshots a native-picked file or a newly created application-owned note. */
-  importText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx";text:string},now=new Date()):
+  importText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx"|"srt"|"vtt";text:string},now=new Date()):
     {document:KnowledgeDocument;changed:boolean}{
     return this.saveText(source,now);
   }
 
-  private saveText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx";text:string},
+  private saveText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx"|"srt"|"vtt";text:string},
     now:Date,edit?:{id:string;revision:number}):{document:KnowledgeDocument;changed:boolean}{
     if(typeof source.sourcePath!=="string" || !source.sourcePath ||
        typeof source.title!=="string" || !source.title.trim() ||
-       source.title.length>255 || !["markdown","text","html","latex","docx"].includes(source.format) ||
+       source.title.length>255 || !["markdown","text","html","latex","docx","srt","vtt"].includes(source.format) ||
        typeof source.text!=="string" || !source.text.trim())throw Error("Invalid knowledge source");
     const length=Buffer.byteLength(source.text,"utf8");
     if(length>MAX_DOCUMENT_BYTES)throw Error("Document exceeds 2 MiB limit");
@@ -376,10 +377,14 @@ export class KnowledgeStore {
       return {document:this.getDocument(previous.id),changed:false};
     const readable=extractKnowledgeText(source.format,text);
     if(!readable)throw Error("Source contains no indexable readable text");
-    const id=previous?.id??randomUUID(),stamp=now.toISOString(),parts=chunks(readable);
+    const parts=source.format==="srt"||source.format==="vtt"?
+      parseTimedTranscript(text,source.format).flatMap(cue=>
+        chunks(cue.text).map(part=>transcriptCueHeader(cue)+"\n"+part)):chunks(readable);
+    if(parts.length>MAX_CHUNKS)throw Error("Document exceeds knowledge index chunk limit");
+    const id=previous?.id??randomUUID(),stamp=now.toISOString();
     // The old SQLite CHECK allows markdown/text only. Preserve source_path and
-    // original text, and infer HTML/TeX/Word display format from the native-picked extension.
-    const persistedFormat=source.format==="html"||source.format==="latex"||source.format==="docx"?"text":source.format;
+    // original text, and infer HTML/TeX/Word/subtitle display format from the native-picked extension.
+    const persistedFormat=source.format==="markdown"?"markdown":"text";
     this.db.exec("BEGIN IMMEDIATE");
     try{
       if(previous){
@@ -508,7 +513,7 @@ export class KnowledgeStore {
         return {documentId:row.document_id,documentTitle:row.title,
           documentRevision:row.revision,ordinal:row.ordinal,
           pageNumber:row.page_number??null,
-          excerpt:row.body.slice(start,start+500),matchType:mode};
+          excerpt:excerptWithTranscriptTime(row.body,start),matchType:mode};
       });
     const long=Array.from(query).length>=3;
     const exactSql=long
@@ -551,7 +556,7 @@ export class KnowledgeStore {
       const rawStart=Math.max(0,match.end-length-100);
       return {documentId:row.document_id,documentTitle:row.title,
         documentRevision:row.revision,ordinal:row.ordinal,
-        pageNumber:row.page_number??null,excerpt:row.body.slice(rawStart,rawStart+500),
+        pageNumber:row.page_number??null,excerpt:excerptWithTranscriptTime(row.body,rawStart),
         matchType:"fuzzy" as const};
     });
     return [...exactHits,...fuzzyHits];
