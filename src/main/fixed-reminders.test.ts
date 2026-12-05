@@ -3,10 +3,11 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
-import {afterEach,describe,expect,it} from "vitest";
+import {afterEach,describe,expect,it,vi} from "vitest";
 import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
 import {fixedReminderStart,fixedReminderState,parseFixedReminderSettings} from "../shared/fixed-reminder-model";
 import {exportICS} from "../shared/ics-calendar";
+import {DesktopReminderController} from "./desktop-reminder-controller";
 import {FixedCalendarStore} from "./fixed-calendar-store";
 import {NotificationCenter,type NoticeSources} from "./notification-center";
 import {backupBeforeMigration,createLocalBackup} from "./local-backup";
@@ -53,6 +54,25 @@ describe("explicit local fixed-calendar reminders",()=>{
     expect(at(0)).toHaveLength(2);
     db.setManualReminders({id:event.id,minutes:[]});
     expect(at(0)).toEqual([]);
+  });
+  it("keeps the SQLite-backed in-app reminder when the desktop request fails",()=>{
+    const db=open(),[event]=db.create(sample);
+    db.setManualReminders({id:event.id,minutes:[5,30]});
+    const start=new Date(2026,11,5,0,30).getTime();
+    let now=new Date(start-30*60_000-5_000);
+    const showGeneric=vi.fn((report:(outcome:"failed"|"shown")=>void)=>{
+      report("failed");return ()=>{};
+    });
+    const desktop=new DesktopReminderController({
+      isSupported:()=>true,candidates:(first,last)=>db.listReminderCandidates(first,last),showGeneric,
+    },()=>now);
+    desktop.setEnabled(true);
+    now=new Date(start-30*60_000);desktop.tick();
+    expect(desktop.status().phase).toBe("failed");
+    expect(feed(db,now).items[0]).toMatchObject({title:sample.title,kind:"calendar"});
+    expect(showGeneric).toHaveBeenCalledWith(expect.any(Function));
+    desktop.close();
+    expect(feed(db,now).items).toHaveLength(1);
   });
   it("rejects DST gaps rather than moving the reminder to a different time",()=>{
     const previous=process.env.TZ;

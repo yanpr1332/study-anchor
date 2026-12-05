@@ -22,7 +22,7 @@ export default function FixedReminderEditor({item,busy,onSave}:{
   const dirty=draft.length!==saved.length||draft.some(value=>!saved.includes(value));
   return <div className="fixed-reminder-editor">
     <p className="privacy-note">仅这一次事项，最多 {MAX_FIXED_REMINDERS} 个提前提醒。
-      应用打开时在通知中心显示，关闭应用不会提醒，不需要系统通知权限。
+      应用运行时在通知中心显示，不依赖系统权限。可在通知中心为本次运行另开系统提醒；退出后不会提醒。
       免打扰会隐藏角标，但仍可在通知中心查看。</p>
     {saved.length?<ul aria-label="已保存的提醒状态">{saved.map(minutes=><li key={minutes}>
       {reminderLabel(minutes)} · {stateLabel[fixedReminderState(start,minutes,now)]}

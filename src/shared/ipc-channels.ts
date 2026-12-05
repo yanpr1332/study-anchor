@@ -1,6 +1,7 @@
 /** Exact allowlist for renderer-to-main requests. */
 export const IPC_CHANNELS = {
   appNotifications: "app:notifications",
+  appDesktopReminderSetEnabled:"app:desktop-reminder-set-enabled",
   appPing: "app:ping",
   appQuickCapture: "app:quick-capture",
   appSearch: "app:search",

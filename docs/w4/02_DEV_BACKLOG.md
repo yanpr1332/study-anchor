@@ -63,6 +63,7 @@
 | PRD CAL-06 | 离线规则优先连续，必要时用多个空档凑足整项耗时；按任务确认、按批撤销（[89](../w5/89_P0_OFFLINE_SPLIT_PLANNING.md)） | 自动化验证；原生窗口与 AI 分段独立 |
 | PRD CAL-06 / AI-01 | 接受有明确总时长的 AI 分段草稿，先过授权与本机校验再人工确认（[90](../w5/90_P0_AI_SPLIT_PLANNING.md)） | 模拟端点自动化；真实模型与原生窗口另验 |
 | PRD CAL-07 | 新增手动固定事项多次提前提醒及本机状态（[80](../w5/80_P0_FIXED_EVENT_REMINDERS.md)）；现有冲突提示保留 | 自动化验证；双平台 GUI、原生通知与权限诊断尚未验收 |
+| PRD CAL-07 | 固定事项可选系统提醒及实际投递状态，独立保留应用内提醒（[91](../w5/91_P0_DESKTOP_REMINDER_STATUS.md)） | 模拟系统交付验证；安装后原生系统通知另验 |
 | CAN-001 / CAN-002 / CAN-004 / CAN-006 / CAN-007 | 已完成（开发者本机 Personal Token 模式） | 无真实 Token 验收 |
 | CAN-003 / CAN-008 | **未实现**（OAuth 多用户、Developer Key 申请） | 阻塞：外部审批 |
 | MAIL-001 ~ MAIL-007 | 已完成（IMAP 邮件头只读、纯文本 SMTP、逐次确认） | 无真实邮箱验收 |
