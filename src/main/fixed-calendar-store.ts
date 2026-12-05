@@ -12,7 +12,7 @@ import type {
 } from "../shared/personal-sync-contract";
 import {FIXED_REMINDER_MINUTES,parseFixedReminderSettings,type FixedReminderCandidate} from "../shared/fixed-reminder-model";
 import { dayOffset } from "../shared/planning-model";
-import { toLocalCanvasSlot,type CanvasCalendarEvent,type CanvasCalendarFixedEvent,
+import { canvasCalendarSegments,toLocalCanvasSlot,type CanvasCalendarEvent,type CanvasCalendarFixedEvent,
   type CanvasCalendarSyncResult } from "../shared/canvas-calendar-model";
 import type { CalendarDisplayEvent } from "../shared/canvas-calendar-model";
 import {
@@ -714,7 +714,7 @@ export class FixedCalendarStore {
     const local=this.list();
     const scope=this.activeCanvasScope();
     const canvas=scope?this.listCanvasEvents(scope.origin,scope.accountId)
-      .filter(x=>x.visible&&!x.missing):[];
+      .filter(x=>x.visible&&!x.missing).flatMap(canvasCalendarSegments):[];
     return [...local,...canvas].map(({day,startMinute,durationMinutes})=>
       ({day,startMinute,durationMinutes}));
   }
@@ -751,7 +751,8 @@ export class FixedCalendarStore {
       const minutes=item.source==="manual"?offsets.get(item.id):undefined;
       return minutes?{...item,reminderMinutes:minutes}:item;
     });
-    return [...local,...(scope?this.listCanvasEvents(scope.origin,scope.accountId):[])];
+    return [...local,...(scope?this.listCanvasEvents(scope.origin,scope.accountId)
+      .flatMap(canvasCalendarSegments):[])];
   }
   setCanvasEventVisibility(id:unknown,visible:unknown,now=new Date()):boolean{
     if(typeof id!=="string"||!/^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(id)||

@@ -151,7 +151,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
   }
   async function setCanvasVisible(item:CanvasCalendarFixedEvent):Promise<void>{
     await run(async()=>{
-      await window.desktop.calendar.setCanvasVisibility({id:item.id,visible:!item.visible});
+      await window.desktop.calendar.setCanvasVisibility({id:item.visibilityId??item.id,visible:!item.visible});
       await onChanged();
       setNotice(item.visible
         ? "该 Canvas 日历事项已隐藏，保留六个月；同步不会重新显示它。"
@@ -270,6 +270,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
       <strong>{item.title}</strong>
       {item.source==="canvas"?<>
         <small>Canvas 课程 #{item.courseId}
+          {item.visibilityId?" · 从前一天延续":""}
           {item.missing?" · 来源已缺失（不占用规划时间）":""}
           {!item.visible?" · 已隐藏（保留至 "+item.retentionExpiresAt?.slice(0,10)+"）":""}
         </small>
