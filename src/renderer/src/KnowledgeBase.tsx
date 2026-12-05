@@ -11,6 +11,7 @@ import "./KnowledgeSearch.css";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
 import {focusSearchTarget} from "./GlobalSearch";
 import {localDateKey} from "./calendar";
+import {QUICK_NOTE_MAX_BODY,type LocalNoteEdit} from "../../shared/quick-capture-model";
 import {DEFAULT_REVIEW_TASK_TITLE} from "../../shared/review-task-model";
 import type {
   KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchHit, KnowledgeSearchMode, KnowledgeSearchReport,
@@ -63,6 +64,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
   const [documents,setDocuments]=useState<KnowledgeDocument[]>([]);
   const [documentsLoaded,setDocumentsLoaded]=useState(false);
   const [selected,setSelected]=useState<KnowledgeSnapshot|null>(null);
+  const [noteDraft,setNoteDraft]=useState<LocalNoteEdit|null>(null);
   const searchLoad=useRef(0);
   const [passage,setPassage]=useState<KnowledgePassage|null>(null);
   const [query,setQuery]=useState("");
@@ -129,7 +131,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
   }
 
   function chooseSource(doc:KnowledgeSnapshot,part:KnowledgePassage):void{
-    setSelected(doc);setPassage(part);setSourceOrdinal(part.ordinal);
+    setNoteDraft(null);setSelected(doc);setPassage(part);setSourceOrdinal(part.ordinal);
     setReadingMode("preview");
     setQuestion("");setAnswer("");
   }
@@ -149,7 +151,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
     const request=++searchLoad.current;
     let active=true;
     setActiveTab("library");
-    setError("");
+    setNoteDraft(null);setError("");
     setSelected(null);setPassage(null);setSourceOrdinal(null);
     void Promise.all([
       window.desktop.knowledge.get(searchHit.id),
@@ -164,6 +166,26 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
     });
     return ()=>{active=false;};
   },[searchHit]);
+
+  async function saveLocalNote(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    if(!noteDraft||selected?.sourceKind!=="local-note"||selected.id!==noteDraft.id||
+       selected.revision!==noteDraft.expectedRevision)return;
+    await perform(async()=>{
+      const result=await window.desktop.knowledge.editLocalNote(noteDraft);
+      setNoteDraft(null);
+      setNotice(result.changed?"本机笔记已更新。旧版复习卡和图谱证据保留，待重新核对。":"笔记未变化。");
+      if(!result.changed)return;
+      setSelected(null);setPassage(null);setSourceOrdinal(null);
+      setSearchRun(null);setEvaluation(null);
+      const [doc,part]=await Promise.all([
+        window.desktop.knowledge.get(result.document.id),
+        window.desktop.knowledge.passage(result.document.id,0),
+      ]);
+      if(doc.revision===part.revision)chooseSource(doc,part);
+      await reload();
+    });
+  }
 
   function exportSelectedText(){
     if(!selected)return;
@@ -571,6 +593,24 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
               disabled={busy} type="button" onClick={exportSelectedText}>
               另存 {selected.format==="markdown"?"Markdown":"TXT"} 快照
             </button>}
+            {selected.sourceKind==="local-note"&&(noteDraft?.id===selected.id&&
+              noteDraft.expectedRevision===selected.revision?
+              <form className="kb-card-form" aria-label="编辑本机笔记" onSubmit={event=>void saveLocalNote(event)}>
+                <label>标题<input required maxLength={120} value={noteDraft.title} disabled={busy}
+                  onChange={event=>setNoteDraft({...noteDraft,title:event.target.value})}/></label>
+                <label>正文<textarea required rows={8} maxLength={QUICK_NOTE_MAX_BODY}
+                  value={noteDraft.text} disabled={busy}
+                  onChange={event=>setNoteDraft({...noteDraft,text:event.target.value})}/></label>
+                <div className="button-row">
+                  <button type="submit" className="primary-button"
+                    disabled={busy||!noteDraft.title.trim()||!noteDraft.text.trim()}>保存笔记</button>
+                  <button type="button" className="secondary-button" disabled={busy}
+                    onClick={()=>setNoteDraft(null)}>取消</button>
+                </div>
+              </form>:
+              <button type="button" className="small-button" disabled={busy}
+                onClick={()=>setNoteDraft({id:selected.id,expectedRevision:selected.revision,
+                  title:selected.title,text:selected.text})}>编辑本机笔记</button>)}
             {passage?.pageNumber&&<p className="kb-page-citation">
               当前定位：PDF 第 {passage.pageNumber} 页 · 片段 #{passage.ordinal+1} · 第 {passage.revision} 版
             </p>}
@@ -623,7 +663,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
       {dueCards.length?dueCards.map(card=><section className="panel kb-review-card" key={card.id}>
         <div className="eyebrow">SOURCE-BASED REVIEW · {card.documentTitle}</div>
         {card.needsReview&&<p className="retention-warning">
-          原文已重新导入并变化：这张卡保留了旧版证据，请核对后再学习。
+          资料已有新版本：这张卡保留了旧版证据，请核对后再学习。
         </p>}
         <h2>{card.question}</h2>
         {!revealed || revealed!==card.id?

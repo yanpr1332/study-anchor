@@ -2,6 +2,8 @@ import {parseCreateTask,type CreateTaskInput,type LocalTask} from "./local-model
 import {parseCreateFixedEvent,type CreateFixedEventInput,type FixedEvent} from "./fixed-calendar-model";
 import type {KnowledgeDocument} from "./knowledge-model";
 
+export type LocalNoteEdit={id:string;expectedRevision:number;title:string;text:string};
+
 export type QuickCaptureKind="task"|"event"|"note";
 export type QuickCaptureInput=
   | ({kind:"task"}&CreateTaskInput)
