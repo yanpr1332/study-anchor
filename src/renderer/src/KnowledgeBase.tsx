@@ -11,6 +11,7 @@ import KnowledgeAIHelper from "./KnowledgeAIHelper";
 import LocalEvaluationLab from "./LocalEvaluationLab";
 import ReviewChoiceEditor from "./ReviewChoiceEditor";
 import {CHOICE_OPTION_MAX} from "../../shared/knowledge-model";
+import ReviewMistakeBook from "./ReviewMistakeBook";
 import ReviewCardPractice from "./ReviewCardPractice";
 import ReviewCardMaintenance from "./ReviewCardMaintenance";
 import KnowledgeSourceLifecycle from "./KnowledgeSourceLifecycle";
@@ -94,7 +95,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
-  const [activeTab,setActiveTab]=useState<"library"|"review"|"graph">("library");
+  const [activeTab,setActiveTab]=useState<"library"|"review"|"graph"|"mistakes">("library");
   const [readingMode,setReadingMode]=useState<"preview"|"source">("preview");
 
   async function reload():Promise<void>{
@@ -412,6 +413,8 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
           onClick={()=>setActiveTab("graph")}>知识图谱</button>
         <button className={activeTab==="review"?"chip selected":"chip"}
           onClick={()=>setActiveTab("review")}>今日复习 ({progress.due})</button>
+        <button className={activeTab==="mistakes"?"chip selected":"chip"}
+          onClick={()=>setActiveTab("mistakes")}>错题本</button>
       </div>
       <div className="button-row">
         <button className="secondary-button" disabled={busy} onClick={()=>void backup()}>
@@ -699,6 +702,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
       setActiveTab("library");await openDocument(id,ordinal);
     }}/>} 
 
+    {activeTab==="mistakes"&&<ReviewMistakeBook onCreated={reload}/>}
     {activeTab==="review"&&<div className="kb-review-layout">
       <div className="kb-progress">
         <span>今日待复习 <strong>{progress.due}</strong></span>
@@ -712,7 +716,9 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
         </p>}
         <h2>{card.question}</h2>
         <ReviewCardPractice key={card.updatedAt+":"+card.needsReview} card={card} busy={busy}
-          onRate={rating=>void grade(card,rating)}/>
+          onRate={rating=>void grade(card,rating)} onSaveMistake={async wrongChoice=>{
+            await window.desktop.knowledge.saveReviewMistake({cardId:card.id,expectedUpdatedAt:card.updatedAt,wrongChoice});
+          }}/>
         {reviewTask?.cardId===card.id&&!card.needsReview?<form className="task-time-form"
           aria-label="审核复习待办" onSubmit={event=>void confirmReviewTask(event)}>
           <p>这张卡在 {card.nextDue}（UTC）到期。只将下列名称和个人日期加入待办，不复制问题、答案或原文，也不会直接占用日历。</p>

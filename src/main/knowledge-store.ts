@@ -1,3 +1,4 @@
+import {MAX_REVIEW_MISTAKES,parseReviewMistakeSave,REVIEW_MISTAKE_ERRORS,type ReviewMistake} from "../shared/review-mistake-model";
 import {AI_REVIEW_ERRORS} from "../shared/knowledge-ai-card";
 import {excerptWithTranscriptTime,parseTimedTranscript,transcriptCueHeader} from "../shared/timed-transcript";
 import {parseWebExcerpt,webExcerptSourcePath,webExcerptUrl} from "../shared/web-excerpt";
@@ -280,6 +281,29 @@ export class KnowledgeStore {
         this.db.exec(`
           ALTER TABLE knowledge_cards ADD COLUMN distractors_json TEXT;
           PRAGMA user_version=7;
+        `);
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
+    }
+    if(version<=7){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        this.db.exec(`
+          CREATE TABLE knowledge_review_mistakes(
+            id TEXT PRIMARY KEY,
+            card_id TEXT NOT NULL REFERENCES knowledge_cards(id) ON DELETE CASCADE,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            wrong_choice TEXT NOT NULL,
+            evidence TEXT NOT NULL,
+            source_hash TEXT NOT NULL,
+            source_ordinal INTEGER NOT NULL,
+            source_page INTEGER,
+            created_at TEXT NOT NULL,
+            UNIQUE(card_id,source_hash,source_ordinal,question,answer,evidence,wrong_choice)
+          );
+          CREATE INDEX knowledge_review_mistakes_recent ON knowledge_review_mistakes(created_at DESC,id);
+          PRAGMA user_version=8;
         `);
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");throw error;}
@@ -1074,6 +1098,66 @@ export class KnowledgeStore {
       source_hash:string;source_page:number|null;archived_at:string}>;
     return records.map(r=>({sourceOrdinal:r.source_ordinal,evidence:r.evidence,
       sourceHash:r.source_hash,sourcePage:r.source_page??null,archivedAt:r.archived_at}));
+  }
+
+  private readonly mistakeSelect=`SELECT m.id,m.card_id AS cardId,d.title AS documentTitle,
+      m.question,m.wrong_choice AS wrongChoice,m.answer AS correctAnswer,m.evidence,
+      m.source_ordinal AS sourceOrdinal,m.source_page AS sourcePage,m.created_at AS createdAt,
+      (c.needs_review=0 AND c.distractors_json IS NOT NULL AND c.question=m.question
+        AND c.answer=m.answer AND c.evidence=m.evidence AND c.source_hash=m.source_hash
+        AND c.source_ordinal=m.source_ordinal AND c.source_page IS m.source_page) AS canGenerate
+    FROM knowledge_review_mistakes m JOIN knowledge_cards c ON c.id=m.card_id
+      JOIN knowledge_documents d ON d.id=c.document_id`;
+  private mistake(id:string):ReviewMistake|null{
+    const row=this.db.prepare(this.mistakeSelect+" WHERE m.id=?").get(id) as
+      (Omit<ReviewMistake,"canGenerate">&{canGenerate:number})|undefined;
+    return row?{...row,canGenerate:row.canGenerate===1}:null;
+  }
+  listReviewMistakes():ReviewMistake[]{
+    const rows=this.db.prepare(this.mistakeSelect+" ORDER BY m.created_at DESC,m.id LIMIT ?")
+      .all(MAX_REVIEW_MISTAKES) as unknown as Array<Omit<ReviewMistake,"canGenerate">&{canGenerate:number}>;
+    return rows.map(row=>({...row,canGenerate:row.canGenerate===1}));
+  }
+  saveReviewMistake(raw:unknown,now=new Date()):ReviewMistake{
+    const input=parseReviewMistakeSave(raw),card=this.card(input.cardId);
+    if(!card||card.needsReview||input.expectedUpdatedAt!==card.updatedAt)
+      throw Error(REVIEW_MISTAKE_ERRORS.stale);
+    if(!card.distractors?.includes(input.wrongChoice)||card.answer===input.wrongChoice)
+      throw Error(REVIEW_MISTAKE_ERRORS.invalid);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const existing=this.db.prepare(`SELECT id FROM knowledge_review_mistakes WHERE
+        card_id=? AND source_hash=? AND source_ordinal=? AND question=? AND answer=?
+        AND evidence=? AND wrong_choice=?`).get(card.id,card.sourceHash,card.sourceOrdinal,
+          card.question,card.answer,card.evidence,input.wrongChoice) as {id:string}|undefined;
+      let id=existing?.id;
+      if(!id){
+        const count=this.db.prepare("SELECT COUNT(*) AS total FROM knowledge_review_mistakes")
+          .get() as {total:number};
+        if(count.total>=MAX_REVIEW_MISTAKES)throw Error(REVIEW_MISTAKE_ERRORS.full);
+        id=randomUUID();
+        this.db.prepare(`INSERT INTO knowledge_review_mistakes(
+          id,card_id,question,answer,wrong_choice,evidence,source_hash,source_ordinal,source_page,created_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(id,card.id,card.question,card.answer,input.wrongChoice,
+            card.evidence,card.sourceHash,card.sourceOrdinal,card.sourcePage,now.toISOString());
+      }
+      const saved=this.mistake(id);
+      if(!saved)throw Error(REVIEW_MISTAKE_ERRORS.unavailable);
+      this.db.exec("COMMIT");return saved;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+  removeReviewMistake(id:unknown):boolean{
+    return Number(this.db.prepare("DELETE FROM knowledge_review_mistakes WHERE id=?")
+      .run(requireKnowledgeId(id)).changes)===1;
+  }
+
+  requireReviewMistakeSource(id:unknown):{record:ReviewMistake;passage:KnowledgePassage}{
+    const record=this.mistake(requireKnowledgeId(id)),card=record?this.card(record.cardId):null;
+    if(!record?.canGenerate||!card)throw Error(REVIEW_MISTAKE_ERRORS.unavailable);
+    const passage=this.getPassage(card.documentId,card.sourceOrdinal);
+    if(!passage.body.includes(record.evidence)||passage.pageNumber!==record.sourcePage)
+      throw Error(REVIEW_MISTAKE_ERRORS.unavailable);
+    return {record,passage};
   }
 
   removeCard(value:unknown):boolean{
