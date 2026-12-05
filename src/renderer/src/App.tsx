@@ -1,3 +1,4 @@
+import TaskDeadlineReminders from "./TaskDeadlineReminders";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { FocusSession, FocusSummary, LocalTask, TaskPriority,
   FocusGuardMode,FocusGuardListMode,FocusGuardStatus,FocusEarlyExit } from "../../shared/local-model";
@@ -394,6 +395,7 @@ export default function App() {
   const [description, setDescription] = useState("");
   const [dueDate, setDueDate] = useState(today);
   const [dueTime,setDueTime]=useState("");
+  const [reminderMinutes,setReminderMinutes]=useState<number[]>([]);
   const [priority, setPriority] = useState<TaskPriority>("normal");
   const [selectedDate, setSelectedDate] = useState(today);
   const [calendarView, setCalendarView] = useState<CalendarView|"semester">("month");
@@ -519,7 +521,7 @@ export default function App() {
     setEditingId(null);
     setTitle("");
     setDescription("");
-    setDueDate(selectedDate);setDueTime("");
+    setDueDate(selectedDate);setDueTime("");setReminderMinutes([]);
     setPriority("normal");
   }
 
@@ -537,6 +539,7 @@ export default function App() {
     setDescription(task.description);
     setDueDate(task.dueDate ?? "");
     setDueTime(task.dueMinute!==undefined?minuteString(task.dueMinute):"");
+    setReminderMinutes(task.reminderMinutes??[]);
     setPriority(task.priority);
   }
 
@@ -546,7 +549,8 @@ export default function App() {
     setError("");
     setBusy(true);
     try {
-      const timePatch=editedTask?.source?{}:{dueMinute:dueDate&&dueTime?parseMinute(dueTime):null};
+      const minute=dueDate&&dueTime?parseMinute(dueTime):null;
+      const timePatch=editedTask?.source?{}:{dueMinute:minute,reminderMinutes:minute===null?[]:reminderMinutes};
       if (editingId) {
         await window.desktop.tasks.update({
           id: editingId, title, description, dueDate: dueDate || null, priority,...timePatch,
@@ -559,6 +563,7 @@ export default function App() {
       await refresh();
       resetTaskForm();
       setEditorOpen(false);
+      setWorkbenchRefreshSignal(n=>n+1);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -900,12 +905,14 @@ export default function App() {
                     <label>任务名称<input required maxLength={120} autoComplete="off" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：完成项目报告" /></label>
                     <label>备注<textarea rows={4} maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="补充信息（可选）" /></label>
                     <label>{editedTask?.source?"个人截止日期":"截止日期"}<input type="date" value={dueDate} onChange={event=>{
-                      setDueDate(event.target.value);if(!event.target.value)setDueTime("");
+                      setDueDate(event.target.value);if(!event.target.value){setDueTime("");setReminderMinutes([]);}
                     }}/></label>
                     {!editedTask?.source&&<label>截止时刻（可选，仅本机）
                       <input type="time" step={60} value={dueTime} disabled={!dueDate||busy}
-                        onChange={event=>setDueTime(event.target.value)}/>
+                        onChange={event=>{setDueTime(event.target.value);if(!event.target.value)setReminderMinutes([]);}}/>
                     </label>}
+                    {!editedTask?.source&&<TaskDeadlineReminders day={dueDate} minute={dueTime?parseMinute(dueTime)??undefined:undefined}
+                      minutes={reminderMinutes} busy={busy} onChange={setReminderMinutes}/>}
                     {editedTask?.source?.officialDueAt&&<p className="privacy-note">{formatCanvasDeadline(editedTask.source.officialDueAt)}。编辑个人日期不会更改 Canvas 截止时间。</p>}
                     <label>优先级<select value={priority} onChange={(event) => setPriority(event.target.value as TaskPriority)}><option value="low">低</option><option value="normal">普通</option><option value="high">高</option></select></label>
                     <button className="primary-button full-width" disabled={busy || runtime !== "connected"} type="submit">{busy ? "保存中…" : editingId ? "保存修改" : "创建任务"}</button>

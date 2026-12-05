@@ -55,7 +55,7 @@ export function parseContextPrepare(input:unknown):ContextPrepareInput{
 }
 
 export function parseContextTaskCreate(input:unknown):
-  {projectId:string;candidateId:string;draft:Required<Omit<CreateTaskInput,"dueMinute">>}{
+  {projectId:string;candidateId:string;draft:Required<Pick<CreateTaskInput,"title"|"description"|"dueDate"|"priority">>}{
   if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid project task confirmation");
   const x=input as Record<string,unknown>;
   if(Object.keys(x).sort().join(",")!=="candidateId,dueDate,priority,projectId,title"||

@@ -82,6 +82,24 @@ describe("DASH-07 local notification snapshot",()=>{
     ]);
     expect(new Set(list.map(x=>x.id)).size).toBe(4);
   });
+  it("exposes each selected personal reminder only after its lead time and before the deadline",()=>{
+    const center=new NotificationCenter();
+    const lead=task("personal lead",{dueMinute:720,reminderMinutes:[15,60,1440]});
+    const data=inputs({tasks:()=>[lead,task("default",{dueMinute:720}),
+      task("deferred",{...lead,id:"deferred",title:"deferred",localProgress:"deferred"}),
+      task("done",{...lead,id:"done",title:"done",completed:true}),
+      task("hidden",{...lead,id:"hidden",title:"hidden",visible:false})]});
+    const active=(at:Date)=>center.snapshot(data,at).items.filter(x=>x.detail.startsWith("提前"));
+    expect(active(new Date(2026,11,2,11,59))).toHaveLength(0);
+    expect(active(new Date(2026,11,2,12)).map(x=>x.detail)).toEqual(["提前 24 小时 · 个人截止 2026-12-03 12:00"]);
+    const two=active(new Date(2026,11,3,11));
+    expect(two.map(x=>x.detail)).toEqual(["提前 1 小时 · 个人截止 2026-12-03 12:00","提前 24 小时 · 个人截止 2026-12-03 12:00"]);
+    const three=active(new Date(2026,11,3,11,45));
+    expect(three.map(x=>x.id).slice(1)).toEqual(two.map(x=>x.id));
+    expect(three.every(x=>x.target.kind==="record"&&x.target.hit.kind==="tasks"&&x.target.hit.id==="personal lead")).toBe(true);
+    expect(active(clock)).toEqual([]);
+  });
+
   it("never reads mail without an active account, filters foreign/old/future records and returns no message ID",()=>{
     const n=new NotificationCenter(), read=vi.fn(()=>[
       mail(1),mail(2,"other@example.test"),mail(3,account,"2020-03-01T00:00:00Z"),
