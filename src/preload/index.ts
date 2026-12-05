@@ -359,7 +359,7 @@ const desktopApi = Object.freeze({
     previewICS:()=>ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarPreviewICS) as Promise<ICSPreview|null>,
     confirmICS:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarConfirmICS,id) as Promise<ICSImportResult>,
     cancelICS:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarCancelICS,id) as Promise<{canceled:true}>,
-    exportICS:()=>ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarExportICS) as Promise<ICSExportResult>,
+    exportICS:(includeDetails=false)=>ipcRenderer.invoke(IPC_CHANNELS.fixedCalendarExportICS,includeDetails) as Promise<ICSExportResult>,
   }),
   planning: Object.freeze({
     generate: (settings: PlanningSettings) =>
