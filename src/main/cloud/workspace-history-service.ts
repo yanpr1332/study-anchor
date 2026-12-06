@@ -145,6 +145,15 @@ export class WorkspaceHistoryService {
     return result;
   }
 
+  /** Cancel previously authorized reads before removing this one partition.
+   * Other workspaces retain their SQLite records and can refresh as usual. */
+  revokeCurrentWorkspace(workspaceInput:unknown):void{
+    const workspace=requireUuid(workspaceInput).toLowerCase();
+    const scoped=this.cacheOwner(this.currentOwner());
+    this.cancel();
+    this.store.revoke(scoped,workspace);
+  }
+
   /** Intentionally removes every cached team/workspace snapshot and pending
    * checkpoint for the CURRENT signed-in account in this Supabase project.
    * There is no cloud delete. In-flight network results are invalidated before

@@ -197,6 +197,8 @@ const desktopApi = Object.freeze({
     workspaces: () => ipcRenderer.invoke(IPC_CHANNELS.cloudWorkspaces) as Promise<SharedWorkspace[]>,
     createWorkspace: (name: string, displayName: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudCreateWorkspace, name, displayName) as Promise<string>,
+    leaveWorkspace: (workspaceId:string,confirmation:"LEAVE_WORKSPACE") =>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudLeaveWorkspace,workspaceId,confirmation) as Promise<{left:boolean;cacheCleared:boolean}>,
     revokeMember: (workspaceId:string,userId:string) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudRevokeMember, workspaceId, userId) as Promise<{revoked:true}>,
     createInvite: (workspaceId: string) =>

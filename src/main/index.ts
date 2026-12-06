@@ -2,7 +2,7 @@ import {teamFileName,teamFileFolder,teamFileAudience,TEAM_FILE_EXTENSIONS,TEAM_F
   type TeamFileChoice} from "../shared/team-files";
 import {prepareCollection} from "./team-knowledge-collection-preview";
 import {prepareTeamKnowledgePreview} from "./team-knowledge-preview";
-import type {SharedTask} from "../shared/cloud-model";
+import {requireUuid,type SharedTask} from "../shared/cloud-model";
 import {AIReviewCards} from "./ai/ai-review-cards";
 import {AIGraphDrafts} from "./ai/ai-graph-drafts";
 import {AIGraphEdges} from "./ai/ai-graph-edges";
@@ -1793,6 +1793,24 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.cloudJoinWorkspace, (event, token: unknown, displayName: unknown) => {
     requireTrustedSender(event);
     return sharedCloud.joinWorkspace(token, displayName);
+  });
+  handle(IPC_CHANNELS.cloudLeaveWorkspace, (event,workspaceInput:unknown,confirmation:unknown)=>{
+    requireTrustedSender(event);
+    if(confirmation!=="LEAVE_WORKSPACE")throw Error("退出小组前需要明确确认。");
+    const workspace=requireUuid(workspaceInput).toLowerCase();
+    return sharedCloud.withinTaskSession(async check=>{
+      const left=await sharedCloud.leaveWorkspace(workspace);
+      check();
+      workspaceRealtime.stopWatching(workspace);
+      notificationCenter.revokeTeam(workspace);
+      let cacheCleared=true;
+      try{workspaceHistoryService?.revokeCurrentWorkspace(workspace);}
+      catch{
+        cacheCleared=false;
+        report("TEAM_HISTORY_CACHE_PURGE_FAILED","storage");
+      }
+      return {left,cacheCleared};
+    });
   });
   handle(IPC_CHANNELS.cloudRevokeMember, async (event, workspaceId:unknown,userId:unknown) => {
     requireTrustedSender(event);
