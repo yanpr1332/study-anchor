@@ -7,6 +7,7 @@ import {
   COLLECTION_MIN_ENTRIES,COLLECTION_MAX_ENTRIES,COLLECTION_MAX_ACTIVE,COLLECTION_TITLE_LIMIT,COLLECTION_EXCERPT_LIMIT,
   type CollectionText,type CollectionResult,type TeamKnowledgeCollection,type CollectionEntry,
 } from "../../shared/team-knowledge-collections";
+import type {ChatFileSendResult,ChatFilesResult,ChatFileReference} from "../../shared/team-chat-files";
 import {decodeTeamFile,teamFileDigest} from "../team-file-io";
 import {
   knowledgeShareKind,knowledgeShareAudience,TEAM_KNOWLEDGE_TEXT_LIMIT,TEAM_KNOWLEDGE_TITLE_LIMIT,
@@ -428,6 +429,65 @@ export class SharedCloudClient {
   async listMessages(workspaceId:unknown):Promise<SharedMessage[]>{
     const id=requireUuid(workspaceId);
     return this.getArray<SharedMessage>(`rest/v1/ate_workspace_messages?workspace_id=eq.${id}&select=id,workspace_id,author_id,body,created_at&order=created_at.desc&limit=100`);
+  }
+
+  async sendChatFile(workspaceInput:unknown,input:unknown):Promise<ChatFileSendResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),actor=this.currentUserId().toLowerCase(),epoch=this.authEpoch;
+    if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!=="body,fileId,id")
+      throw Error("Invalid chat attachment draft");
+    const r=input as Record<string,unknown>,id=requireUuid(r.id).toLowerCase(),
+      file=requireUuid(r.fileId).toLowerCase(),body=requireCloudMessage(r.body);
+    try{
+      const row=await this.rpc("ate_send_workspace_file_message",{p_workspace:workspace,p_message:id,p_body:body,p_file:file}) as
+        {accountId?:unknown;fileId?:unknown;message?:Partial<SharedMessage>}|null;
+      const m=row?.message;
+      if(row?.accountId!==actor||row.fileId!==file||m?.id!==id||m.workspace_id!==workspace||
+        m.author_id!==actor||m.body!==body||typeof m.created_at!=="string"||!Number.isFinite(Date.parse(m.created_at)))
+        return {kind:"unknown"};
+      return {kind:"sent",message:{id,workspace_id:workspace,author_id:actor,body,created_at:m.created_at}};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      if(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
+      return {kind:"unknown"};
+    }
+  }
+
+  async chatFiles(workspaceInput:unknown,input:unknown):Promise<ChatFilesResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),actor=this.currentUserId().toLowerCase();
+    if(!Array.isArray(input)||input.length<1||input.length>100)throw Error("Invalid chat attachment scope");
+    const ids=new Set(input.map(x=>requireUuid(x).toLowerCase()));
+    try{
+      const row=await this.rpc("ate_workspace_message_files",{p_workspace:workspace,p_messages:[...ids],p_download:null}) as
+        Record<string,unknown>|null;
+      if(!row||row.workspaceId!==workspace||row.accountId!==actor||!Array.isArray(row.items)||row.items.length>ids.size)
+        throw Error("Invalid chat attachment response");
+      const items:ChatFileReference[]=row.items.map((x:unknown)=>{
+        if(!x||typeof x!=="object"||Array.isArray(x))throw Error("Invalid chat attachment");
+        const v=x as Record<string,unknown>,messageId=requireUuid(v.messageId).toLowerCase();
+        if(!ids.has(messageId)||typeof v.bytes!=="number"||!Number.isInteger(v.bytes)||v.bytes<1||v.bytes>TEAM_FILE_MAX_BYTES||
+          typeof v.sha256!=="string"||!/^[0-9a-f]{64}$/.test(v.sha256))throw Error("Invalid chat attachment");
+        return {messageId,fileId:requireUuid(v.fileId).toLowerCase(),filename:teamFileName(v.filename),bytes:v.bytes,sha256:v.sha256};
+      });
+      if(new Set(items.map(x=>x.messageId)).size!==items.length)throw Error("Duplicate chat attachment");
+      return {kind:"ready",items};
+    }catch(e){
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      throw e;
+    }
+  }
+
+  async downloadChatFile(workspaceInput:unknown,messageInput:unknown,fileInput:unknown,nameInput:unknown,
+    digest:unknown):Promise<Buffer>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),message=requireUuid(messageInput).toLowerCase(),
+      file=requireUuid(fileInput).toLowerCase(),filename=teamFileName(nameInput),actor=this.currentUserId().toLowerCase();
+    if(typeof digest!=="string"||!/^[0-9a-f]{64}$/.test(digest))throw Error("无效的文件指纹。");
+    const row=await this.rpc("ate_workspace_message_files",{p_workspace:workspace,p_messages:null,p_download:message}) as
+      Record<string,unknown>|null;
+    if(!row||row.workspaceId!==workspace||row.accountId!==actor||row.id!==file||row.messageId!==message||
+      row.filename!==filename||row.sha256!==digest||typeof row.bytes!=="number")
+      throw Error("聊天附件已变化，请刷新。");
+    return decodeTeamFile(row.base64,row.bytes,digest);
   }
 
   async sendMessage(workspaceId:unknown,body:unknown):Promise<SharedMessage>{

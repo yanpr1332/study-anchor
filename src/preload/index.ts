@@ -1,3 +1,4 @@
+import type {ChatFileMessageDraft,ChatFilesResult,ChatFileSendResult} from "../shared/team-chat-files";
 import type {CollectionPreview,CollectionSelection,CollectionRequest,CollectionResult} from "../shared/team-knowledge-collections";
 import type {TeamTaskAttachmentResult,TeamTaskAttachmentRequest} from "../shared/team-task-attachments";
 import type {TeamFileAudience,TeamFileChoice,TeamFilesResult} from "../shared/team-files";
@@ -231,6 +232,12 @@ const desktopApi = Object.freeze({
     mySharedTasks:()=>ipcRenderer.invoke(IPC_CHANNELS.cloudMySharedTasks) as Promise<MySharedTaskPreview>,
     taskAttachments:(workspace:string,task:string,input:TeamTaskAttachmentRequest)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudTaskAttachments,workspace,task,input) as Promise<TeamTaskAttachmentResult>,
+    chatFileSend:(workspace:string,input:ChatFileMessageDraft)=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudChatFileSend,workspace,input) as Promise<ChatFileSendResult>,
+    chatFiles:(workspace:string,ids:string[])=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudChatFiles,workspace,ids) as Promise<ChatFilesResult>,
+    chatFileSave:(workspace:string,message:string,file:string,name:string,digest:string)=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudChatFileSave,workspace,message,file,name,digest) as Promise<boolean>,
     taskAttachmentSave:(workspace:string,task:string,link:string,file:string,name:string,digest:string)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudTaskAttachmentSave,workspace,task,link,file,name,digest) as Promise<boolean>,
     teamFiles:(workspace:string)=>ipcRenderer.invoke(IPC_CHANNELS.cloudTeamFiles,workspace) as Promise<TeamFilesResult>,

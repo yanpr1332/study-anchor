@@ -1915,6 +1915,29 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return sharedCloud.taskAttachments(workspace,task,input);
   });
+  handle(IPC_CHANNELS.cloudChatFileSend,(event,workspace:unknown,input:unknown)=>{
+    requireTrustedSender(event);
+    return sharedCloud.sendChatFile(workspace,input);
+  });
+  handle(IPC_CHANNELS.cloudChatFiles,(event,workspace:unknown,ids:unknown)=>{
+    requireTrustedSender(event);
+    return sharedCloud.chatFiles(workspace,ids);
+  });
+  handle(IPC_CHANNELS.cloudChatFileSave,(event,workspace:unknown,message:unknown,file:unknown,
+    filename:unknown,digest:unknown)=>{
+    const owner=teamFileWindow(event),name=teamFileName(filename);
+    return sharedCloud.withinTaskSession(async check=>{
+      const chosen=await dialog.showSaveDialog(owner,{title:"保存聊天附件副本（不覆盖）",defaultPath:name,
+        filters:[{name:"原始附件格式",extensions:[taskAttachmentExtension(name)]}]});
+      check();
+      if(chosen.canceled||!chosen.filePath||owner.isDestroyed())return false;
+      const bytes=await sharedCloud.downloadChatFile(workspace,message,file,name,digest);
+      check();
+      if(owner.isDestroyed())return false;
+      await saveTaskAttachmentCopy(chosen.filePath,name,bytes);
+      return true;
+    });
+  });
   handle(IPC_CHANNELS.cloudTaskAttachmentSave,(event,workspace:unknown,task:unknown,link:unknown,
     file:unknown,nameInput:unknown,digest:unknown)=>{
     const owner=teamFileWindow(event),name=teamFileName(nameInput);

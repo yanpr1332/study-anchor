@@ -1,3 +1,4 @@
+import TeamChatFileComposer,{ChatFileSave,useChatFileRefs} from "./TeamChatFiles";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import TeamKnowledgeCollections from "./TeamKnowledgeCollections";
 import TeamTaskAttachments from "./TeamTaskAttachments";
@@ -615,6 +616,8 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
   const visibleMessages=historyStatus?.rebuilding?[]:[...messages,...olderMessages.filter(old=>
     !messages.some(item=>item.id===old.id))].sort((a,b)=>
       b.created_at.localeCompare(a.created_at)||b.id.localeCompare(a.id));
+  const chatFiles=useChatFileRefs(selected,status.userId,visibleMessages.map(item=>item.id),
+    Boolean(workspaceLastVerifiedAt)&&!workspaceRefreshFailed&&!historyStatus?.rebuilding);
   const visibleTasks=historyStatus?.rebuilding?[]:[...tasks,...olderTasks.filter(old=>
     !tasks.some(item=>item.id===old.id))].sort((a,b)=>
       b.created_at.localeCompare(a.created_at)||b.id.localeCompare(a.id));
@@ -768,7 +771,9 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
               <ul className="cloud-message-list">{[...visibleMessages].reverse().map(item=><li key={item.id}>
                 <div><strong>{members.find(m=>m.user_id===item.author_id)?.display_name??"成员"}</strong>
                   <small>{timestamp(item.created_at)}</small></div>
-                <p>{item.body}</p></li>)}</ul>
+                <p>{item.body}</p>
+                {selected&&chatFiles?.has(item.id)&&<ChatFileSave workspace={selected} file={chatFiles.get(item.id)!}/>}
+              </li>)}</ul>
               {!visibleMessages.length&&!historyStatus?.rebuilding && <p className="empty-state">暂无消息，发送第一条小组消息。</p>}
               {messagesMore&&<button type="button" className="secondary-button"
                 disabled={busy||historyLoading} onClick={()=>void loadOlder("message")}>
@@ -779,6 +784,9 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
                   value={text} onChange={event=>setText(event.target.value)} />
                 <button className="primary-button" disabled={busy}>发送消息</button>
               </form>
+              {selected&&status.userId&&workspaceLastVerifiedAt&&!workspaceRefreshFailed&&
+                <TeamChatFileComposer key={"chat-files:"+status.userId+":"+selected} workspace={selected} disabled={busy}
+                  onSent={async()=>{if(selectedRef.current===selected)await refreshSelected(selected);}}/>}
             </section>
             <section ref={dashboardRegion} className="panel cloud-shared-tasks" aria-label="小组共享任务">
               <div className="eyebrow">SHARED TASKS</div><h2>小组共享任务</h2>
