@@ -67,6 +67,11 @@ export type SharedTaskCommentRequest=
 export type SharedTaskCommentResult=
   {kind:"list";comments:SharedTaskComment[];next:SharedTaskCommentCursor|null}|
   {kind:"posted";comment:SharedTaskComment}|{kind:"unavailable"}|{kind:"unknown"};
+export interface SharedChecklistItem {id:string;title:string;done:boolean;revision:number;}
+export type SharedChecklistRequest={kind:"list"}|{kind:"add";id:string;title:string}|
+  {kind:"set";id:string;done:boolean;revision:number}|{kind:"remove";id:string;revision:number};
+export type SharedChecklistResult={kind:"ready";editable:boolean;items:SharedChecklistItem[]}|
+  {kind:"unavailable"}|{kind:"unknown"};
 export interface SharedTaskInput {
   title:string;dueDate?:string|null;assignedTo?:string|null;reviewRequired?:boolean;
 }

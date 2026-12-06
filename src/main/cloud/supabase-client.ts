@@ -5,7 +5,7 @@ import {
   type CloudSessionStatus, type SharedMember, type SharedMessage,
   type SharedTask, type SharedTaskClaimResult, type SharedTaskReview,
   type SharedTaskReviewEvent, type SharedTaskReviewResult, type MySharedTaskPreview,
-  type SharedTaskComment, type SharedTaskCommentCursor, type SharedTaskCommentResult, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
+  type SharedTaskComment, type SharedTaskCommentCursor, type SharedTaskCommentResult, type SharedChecklistResult, type SharedChecklistItem, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
 } from "../../shared/cloud-model";
 import {workspaceCursor} from "../../shared/workspace-history-contract";
 import {
@@ -655,6 +655,57 @@ export class SharedCloudClient {
       if(this.authEpoch!==epoch)throw e;
       if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
       if(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
+      return {kind:"unknown"};
+    }
+  }
+
+  async taskChecklist(workspaceInput:unknown,taskInput:unknown,input:unknown):Promise<SharedChecklistResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),task=requireUuid(taskInput).toLowerCase();
+    if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid task checklist request");
+    const v=input as Record<string,unknown>,kind=v.kind;
+    let id:string|null=null,title:string|null=null,done:boolean|null=null,revision:number|null=null;
+    const keys=Object.keys(v);
+    if(kind==="list"&&keys.length===1){
+      // Read-only RPC branch needs no caller-controlled IDs beyond the task.
+    }else if(kind==="add"&&keys.every(k=>["kind","id","title"].includes(k))){
+      id=requireUuid(v.id).toLowerCase();title=requireWorkspaceName(v.title);
+    }else if((kind==="set"||kind==="remove")&&keys.every(k=>
+      (kind==="set"?["kind","id","done","revision"]:["kind","id","revision"]).includes(k))){
+      id=requireUuid(v.id).toLowerCase();
+      if(!Number.isSafeInteger(v.revision)||Number(v.revision)<0||Number(v.revision)>=2_147_483_647)
+        throw Error("Invalid checklist revision");
+      revision=Number(v.revision);
+      if(kind==="set"){
+        if(typeof v.done!=="boolean")throw Error("Invalid checklist state");
+        done=v.done;
+      }
+    }else throw Error("Invalid task checklist action");
+    const epoch=this.authEpoch;
+    try{
+      const raw=await this.call("rest/v1/rpc/ate_task_checklist","POST",{
+        p_workspace:workspace,p_task:task,p_action:kind,p_item:id,p_title:title,p_done:done,p_revision:revision,
+      });
+      if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Malformed task checklist");
+      const row=raw as Record<string,unknown>;
+      if(row.workspaceId!==workspace||row.taskId!==task||typeof row.editable!=="boolean"||
+        !Array.isArray(row.items)||row.items.length>30)throw Error("Malformed task checklist");
+      const items:SharedChecklistItem[]=row.items.map((item:unknown)=>{
+        if(!item||typeof item!=="object"||Array.isArray(item))throw Error("Malformed checklist item");
+        const x=item as Record<string,unknown>;
+        if(typeof x.done!=="boolean"||!Number.isSafeInteger(x.revision)||Number(x.revision)<0||
+          Number(x.revision)>2_147_483_647)throw Error("Malformed checklist item");
+        return {id:requireUuid(x.id),title:requireWorkspaceName(x.title),done:x.done,revision:Number(x.revision)};
+      });
+      if(new Set(items.map(x=>x.id)).size!==items.length)throw Error("Duplicate checklist entries");
+      const affected=items.find(item=>item.id===id);
+      if((kind==="add"&&affected?.title!==title)||
+        (kind==="set"&&(affected?.done!==done||affected?.revision!==Number(revision)+1))||
+        (kind==="remove"&&affected))return {kind:"unknown"};
+      return {kind:"ready",editable:row.editable,items};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      if(kind==="list"||(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message)))throw e;
       return {kind:"unknown"};
     }
   }
