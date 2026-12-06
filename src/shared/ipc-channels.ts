@@ -217,6 +217,7 @@ export const IPC_CHANNELS = {
   cloudSendMessage: "cloud:send-message",
   cloudTasks: "cloud:tasks",
   cloudCreateTask: "cloud:create-task",
+  cloudClaimTask: "cloud:claim-task",
   cloudMarkTask: "cloud:mark-task",
   cloudWorkspaceSnapshot: "cloud:workspace-snapshot",
   cloudWorkspaceHistoryOlder: "cloud:workspace-history-older",

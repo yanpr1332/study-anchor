@@ -35,6 +35,8 @@ export interface SharedWorkspaceSnapshot {
   history?:import("./workspace-history-contract").WorkspaceHistoryStatus;
 }
 
+/** Claimed means an exact current-user result row was actually acknowledged. */
+export type SharedTaskClaimResult={status:"claimed"|"unavailable"|"unknown"};
 export interface SharedTaskInput {
   title:string;dueDate?:string|null;assignedTo?:string|null;
 }
