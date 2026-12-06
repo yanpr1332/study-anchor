@@ -36,7 +36,7 @@ import type {WorkspaceHistoryItems,WorkspaceHistoryMarker} from "../../shared/wo
 import type {PersonalFilesOverview,StagedPersonalFile} from "../../shared/personal-file-sync";
 import type {
   CloudCredentials, CloudProjectConfig, CloudSessionStatus,
-  SharedWorkspace, SharedMember, SharedMessage, SharedTextDraft, SharedTextSendResult, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult, SharedChecklistRequest, SharedChecklistResult, SharedMilestoneRequest, SharedMilestoneResult, TeamAvailabilityRequest, TeamAvailabilityResult, SharedTaskParticipantsResult,
+  SharedWorkspace, SharedMember, SharedMessage, SharedTextDraft, SharedTextSendResult, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskLeadRequest, SharedTaskLeadResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult, SharedChecklistRequest, SharedChecklistResult, SharedMilestoneRequest, SharedMilestoneResult, TeamAvailabilityRequest, TeamAvailabilityResult, SharedTaskParticipantsResult,
   SharedWorkspaceSnapshot, WorkspaceLiveUpdate,
 } from "../../shared/cloud-model";
 import type {
@@ -165,6 +165,7 @@ declare global {
         onWorkspaceLiveUpdated: (listener:(state:WorkspaceLiveUpdate)=>void) => () => void;
         tasks: (workspaceId: string) => Promise<SharedTask[]>;
         createTask: (workspaceId: string, input: SharedTaskInput) => Promise<SharedTask>;
+        reassignTaskLead:(workspace:string,input:SharedTaskLeadRequest)=>Promise<SharedTaskLeadResult>;
         claimTask:(workspaceId:string,taskId:string)=>Promise<SharedTaskClaimResult>;
         mySharedTasks:()=>Promise<MySharedTaskPreview>;
         taskAttachments:(workspace:string,task:string,input:TeamTaskAttachmentRequest)=>Promise<TeamTaskAttachmentResult>;

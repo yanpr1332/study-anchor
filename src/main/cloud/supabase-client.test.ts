@@ -155,6 +155,41 @@ describe("Supabase candidate: individual JWT + RLS REST boundaries",()=>{
     })));
   });
 
+  it("reassigns a lead only via a scoped snapshot-checked RPC",async()=>{
+    const request={taskId,expectedAssignee:userId,expectedUpdated:"2026-12-06T17:00:00.123456+00:00",
+      expectedRevision:2,assignee:memberId};
+    let outcome="updated",replyTask=taskId,notDeployed=false;
+    const calls:unknown[]=[];
+    const cloud=new SharedCloudClient(async(url,init)=>{
+      if(url.includes("/auth/v1/"))return new Response(JSON.stringify({
+        access_token:"owner-jwt",refresh_token:"refresh",expires_in:3600,
+        user:{id:userId,email:"owner@example.edu"},
+      }));
+      expect(url).toBe(projectUrl+"/rest/v1/rpc/ate_reassign_workspace_task");
+      expect((init.headers as Record<string,string>).Authorization).toBe("Bearer owner-jwt");
+      calls.push(JSON.parse(init.body as string));
+      if(notDeployed)return new Response(null,{status:404});
+      return new Response(JSON.stringify({workspaceId:workspace,taskId:replyTask,outcome,assignedTo:memberId}));
+    });
+    cloud.configure({projectUrl,publishableKey});
+    await expect(cloud.reassignTaskLead(workspace,request)).rejects.toThrow("Log in");
+    await cloud.login({email:"owner@example.edu",password:"strong-password"});
+    await expect(cloud.reassignTaskLead(workspace,{...request,expectedUpdated:"yesterday"})).rejects.toThrow("snapshot");
+    expect(await cloud.reassignTaskLead(workspace,request)).toEqual({status:"updated"});
+    outcome="stale";
+    expect(await cloud.reassignTaskLead(workspace,request)).toEqual({status:"stale"});
+    outcome="locked";
+    expect(await cloud.reassignTaskLead(workspace,request)).toEqual({status:"locked"});
+    replyTask=memberId;
+    expect(await cloud.reassignTaskLead(workspace,request)).toEqual({status:"unknown"});
+    notDeployed=true;
+    expect(await cloud.reassignTaskLead(workspace,request)).toEqual({status:"unavailable"});
+    expect(calls).toEqual(Array.from({length:5},()=>({
+      p_workspace:workspace,p_task:taskId,p_expected_assignee:userId,
+      p_expected_updated:request.expectedUpdated,p_expected_revision:2,p_assignee:memberId,
+    })));
+  });
+
   it("shared task mutation sends only user-owned fields via RLS-protected REST",async()=>{
     const fetcher=vi.fn(async(url:string,init:RequestInit)=>{
       if(url.includes("/auth/v1/"))return new Response(JSON.stringify({
