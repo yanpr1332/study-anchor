@@ -1,3 +1,4 @@
+import {prepareTeamKnowledgePreview} from "./team-knowledge-preview";
 import type {SharedTask} from "../shared/cloud-model";
 import {AIReviewCards} from "./ai/ai-review-cards";
 import {AIGraphDrafts} from "./ai/ai-graph-drafts";
@@ -1854,6 +1855,30 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.cloudMySharedTasks,event=>{
     requireTrustedSender(event);
     return sharedCloud.mySharedTasks();
+  });
+  const previewWorkspaceKnowledge=(workspaceId:unknown,input:unknown)=>
+    prepareTeamKnowledgePreview(input,workspaceId,sharedCloud.currentUserId(),{
+      document:id=>knowledge().documentShareText(id),node:id=>knowledge().graphNodeShareText(id),
+    });
+  handle(IPC_CHANNELS.cloudKnowledgePreview,(event,workspaceId:unknown,input:unknown)=>{
+    requireTrustedSender(event);
+    return previewWorkspaceKnowledge(workspaceId,input);
+  });
+  handle(IPC_CHANNELS.cloudTeamKnowledge,(event,workspaceId:unknown,input:unknown)=>{
+    requireTrustedSender(event);
+    if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid knowledge share request");
+    const x=input as Record<string,unknown>;
+    if(x.kind==="list"&&Object.keys(x).length===1)
+      return sharedCloud.teamKnowledge(workspaceId,"list");
+    if(x.kind==="withdraw"&&Object.keys(x).length===2)
+      return sharedCloud.teamKnowledge(workspaceId,"withdraw",requireKnowledgeId(x.id));
+    if(x.kind!=="share"||Object.keys(x).length!==6)throw Error("Invalid knowledge share action");
+    const id=requireKnowledgeId(x.id);
+    const {digest,title,excerpt,sourceKind,audience}=previewWorkspaceKnowledge(workspaceId,{
+      sourceKind:x.sourceKind,sourceId:x.sourceId,audience:x.audience,
+    });
+    if(x.digest!==digest)throw Error("资料或共享范围已改变。请重新预览后再共享。");
+    return sharedCloud.teamKnowledge(workspaceId,"share",id,{title,excerpt,sourceKind,audience});
   });
   handle(IPC_CHANNELS.cloudTeamAvailability,(event,workspaceId:unknown,from:unknown,until:unknown,request:unknown)=>{
     requireTrustedSender(event);

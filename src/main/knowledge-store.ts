@@ -951,6 +951,16 @@ export class KnowledgeStore {
     return {mode:"hybrid",hits:fuseKnowledgeHits(lexical,semantic.slice(0,40).map(x=>x.hit))};
   }
 
+  documentShareText(id:unknown):Pick<KnowledgeSnapshot,"title"|"text">|undefined{
+    return this.db.prepare("SELECT title,content AS text FROM knowledge_documents WHERE id=?")
+      .get(requireKnowledgeId(id)) as Pick<KnowledgeSnapshot,"title"|"text">|undefined;
+  }
+
+  graphNodeShareText(id:unknown):Pick<GraphNode,"title"|"note"|"evidence">|undefined{
+    return this.db.prepare("SELECT title,note,evidence FROM knowledge_graph_nodes WHERE id=?")
+      .get(requireKnowledgeId(id)) as Pick<GraphNode,"title"|"note"|"evidence">|undefined;
+  }
+
   /** All graph records are local. Evidence is copied from the current trusted FTS passage. */
   graph():KnowledgeGraphSnapshot{
     const aiIds=new Set((this.db.prepare("SELECT original_id FROM knowledge_graph_ai_origins").all() as

@@ -1,3 +1,4 @@
+import type {KnowledgeSharePreview,KnowledgeShareSelection,TeamKnowledgeRequest,TeamKnowledgeResult} from "../../shared/team-knowledge";
 import type {ReviewMistake,ReviewMistakeSave} from "../../shared/review-mistake-model";
 import type {AIReviewSelection,AIReviewDraft,AIReviewSave} from "../../shared/knowledge-ai-card";
 import type {AIGraphSource,AIGraphDraft,AIGraphSave} from "../../shared/knowledge-ai-graph";
@@ -161,6 +162,8 @@ declare global {
         createTask: (workspaceId: string, input: SharedTaskInput) => Promise<SharedTask>;
         claimTask:(workspaceId:string,taskId:string)=>Promise<SharedTaskClaimResult>;
         mySharedTasks:()=>Promise<MySharedTaskPreview>;
+        teamKnowledgePreview:(workspaceId:string,input:KnowledgeShareSelection)=>Promise<KnowledgeSharePreview>;
+        teamKnowledge:(workspaceId:string,input:TeamKnowledgeRequest)=>Promise<TeamKnowledgeResult>;
         teamAvailability:(workspaceId:string,from:string,until:string,request:TeamAvailabilityRequest)=>Promise<TeamAvailabilityResult>;
         milestoneWeek:(workspaceId:string,week:string,request:SharedMilestoneRequest)=>Promise<SharedMilestoneResult>;
         taskParticipants:(workspaceId:string,taskId:string,expected:string[],participants:string[])=>Promise<SharedTaskParticipantsResult>;

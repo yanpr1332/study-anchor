@@ -225,6 +225,8 @@ export const IPC_CHANNELS = {
   cloudTaskChecklist: "cloud:task-checklist",
   cloudTaskParticipants: "cloud:task-participants",
   cloudMilestoneWeek: "cloud:milestone-week",
+  cloudKnowledgePreview: "cloud:knowledge-share-preview",
+  cloudTeamKnowledge: "cloud:team-knowledge",
   cloudTeamAvailability: "cloud:team-availability",
   cloudWorkspaceSnapshot: "cloud:workspace-snapshot",
   cloudWorkspaceHistoryOlder: "cloud:workspace-history-older",
