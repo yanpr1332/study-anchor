@@ -23,10 +23,11 @@ import {
   passageHash,sameEmbeddingModel,MAX_EMBED_BATCH,MAX_LOCAL_EMBEDDINGS,NoOfflineVocabularyError,
   type LocalEmbeddingModel,type LocalEmbeddingProvider,
 } from "./knowledge-embeddings";
+import {suggestCrossDocumentLinks} from "./knowledge-graph-suggestions";
 import {parseGraphNode,parseGraphNodeEdit,parseGraphEdge,parseGraphEdgeEdit,
   GRAPH_EDGE_EDIT_CHANGED,GRAPH_EDGE_EDIT_DUPLICATE,GRAPH_EDGE_EDIT_UNAVAILABLE,
   parseGraphMerge,parseGraphMergeConfirm,GRAPH_MERGE_CHANGED,GRAPH_MERGE_CONFLICT,GRAPH_MERGE_STALE,
-  type GraphMergePreview,type GraphMergedSource,
+  type GraphMergePreview,type GraphMergedSource,type GraphLinkSuggestion,parseGraphLinkConfirm,GRAPH_LINK_CHANGED,
   type KnowledgeGraphSnapshot,type GraphNode,type GraphEdge} from "../shared/knowledge-graph-model";
 
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
@@ -1036,6 +1037,21 @@ export class KnowledgeStore {
     return Number(this.db.prepare("DELETE FROM knowledge_graph_nodes WHERE id=?")
       .run(requireKnowledgeId(id)).changes)===1;
   }
+  previewGraphLinks(id:unknown):GraphLinkSuggestion[]{
+    return suggestCrossDocumentLinks(this.graph(),requireKnowledgeId(id));
+  }
+  confirmGraphLink(raw:unknown):GraphEdge{
+    const {fingerprint,...edge}=parseGraphLinkConfirm(raw);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const candidate=this.previewGraphLinks(edge.sourceId).find(p=>p.target.id===edge.targetId);
+      if(!candidate||candidate.fingerprint!==fingerprint)throw Error(GRAPH_LINK_CHANGED);
+      const saved=this.createGraphEdge(edge);
+      this.db.exec("COMMIT");
+      return saved;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+
   createGraphEdge(raw:unknown,now=new Date()):GraphEdge{
     const input=parseGraphEdge(raw);
     const allowed=this.db.prepare(`SELECT id,needs_review FROM knowledge_graph_nodes

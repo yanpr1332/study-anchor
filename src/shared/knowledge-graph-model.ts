@@ -55,6 +55,20 @@ export const GRAPH_EDGE_EDIT_CHANGED="关系已变更或删除，请重新打开
 export const GRAPH_EDGE_EDIT_DUPLICATE="这两个节点已有同类型关系，未覆盖任何记录。";
 export const GRAPH_EDGE_EDIT_UNAVAILABLE="只能编辑原文仍有效、已人工确认的关系。";
 
+export type GraphLinkEvidence=Pick<GraphNode,"id"|"documentId"|"documentTitle"|"title"|"evidence"|
+  "sourceOrdinal"|"sourcePage"|"sourceHash"|"sourceRevision">;
+export interface GraphLinkSuggestion{
+  source:GraphLinkEvidence;target:GraphLinkEvidence;
+  basis:"same-title"|"shared-phrase";match:string;fingerprint:string;
+}
+export interface GraphLinkConfirm extends GraphEdgeInput{fingerprint:string;}
+export const GRAPH_LINK_CHANGED="这条建议已失效或已有关联，请刷新建议后再确认。";
+export function parseGraphLinkConfirm(value:unknown):GraphLinkConfirm{
+  const {sourceId,targetId,relation,note,fingerprint}=exact(value,["sourceId","targetId","relation","note","fingerprint"]);
+  if(typeof fingerprint!=="string"||!/^[a-f0-9]{64}$/.test(fingerprint))throw Error(GRAPH_LINK_CHANGED);
+  return {...parseGraphEdge({sourceId,targetId,relation,note}),fingerprint};
+}
+
 function exact(value:unknown,keys:string[]):Record<string,unknown>{
   if(!value||typeof value!=="object"||Array.isArray(value))throw Error("Invalid graph input");
   const r=value as Record<string,unknown>;
