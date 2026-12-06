@@ -160,6 +160,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "knowledge:graph-create-edge",
       "knowledge:graph-create-node",
       "knowledge:graph-delete-edge",
+      "knowledge:graph-edit-edge",
       "knowledge:graph-delete-node",
       "knowledge:graph-edit-node",
       "knowledge:get",
@@ -265,7 +266,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
 
   it("keeps knowledge and backup operations narrowly allowlisted", () => {
     const channels=Object.values(IPC_CHANNELS);
-    expect(channels.filter(name=>name.startsWith("knowledge:"))).toHaveLength(52);
+    expect(channels.filter(name=>name.startsWith("knowledge:"))).toHaveLength(53);
     expect(channels.filter(name=>name.startsWith("backup:"))).toEqual([
       "backup:create","backup:inspect","backup:restore","backup:cancel",
     ]);

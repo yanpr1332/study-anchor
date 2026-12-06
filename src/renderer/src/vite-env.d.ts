@@ -52,7 +52,7 @@ import type {
 } from "../../shared/knowledge-model";
 
 import type {
-  KnowledgeGraphSnapshot, GraphNode, GraphEdge, GraphNodeInput, GraphNodeEdit, GraphEdgeInput,
+  KnowledgeGraphSnapshot, GraphNode, GraphEdge, GraphNodeInput, GraphNodeEdit, GraphEdgeInput, GraphEdgeEdit,
 } from "../../shared/knowledge-graph-model";
 
 import type {CalendarDisplayEvent} from "../../shared/canvas-calendar-model";
@@ -278,6 +278,7 @@ declare global {
         editNode: (input:GraphNodeEdit) => Promise<GraphNode>;
         deleteNode: (id:string) => Promise<boolean>;
         createEdge: (input:GraphEdgeInput) => Promise<GraphEdge>;
+        editEdge: (input:GraphEdgeEdit) => Promise<GraphEdge>;
         deleteEdge: (id:string) => Promise<boolean>;
         documents: () => Promise<KnowledgeDocument[]>;
         editLocalNote:(input:import("../../shared/quick-capture-model").LocalNoteEdit)=>

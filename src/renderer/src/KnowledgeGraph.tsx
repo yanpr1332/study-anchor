@@ -1,6 +1,6 @@
 import { useEffect,useState,type FormEvent } from "react";
 import type { KnowledgeDocument,KnowledgePassage } from "../../shared/knowledge-model";
-import type { KnowledgeGraphSnapshot,GraphNode,KnowledgeRelation } from "../../shared/knowledge-graph-model";
+import { GRAPH_EDGE_EDIT_CHANGED,type GraphEdgeEdit,type KnowledgeGraphSnapshot,type GraphNode,type KnowledgeRelation } from "../../shared/knowledge-graph-model";
 
 function errorMessage(e:unknown):string{return e instanceof Error?e.message:"知识图谱操作失败";}
 const relationText:Record<KnowledgeRelation,string>={
@@ -26,6 +26,7 @@ export default function KnowledgeGraph({onOpenSource}:{
   const [to,setTo]=useState("");
   const [relation,setRelation]=useState<KnowledgeRelation>("related");
   const [edgeNote,setEdgeNote]=useState("");
+  const [edgeEdit,setEdgeEdit]=useState<GraphEdgeEdit|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
@@ -43,6 +44,7 @@ export default function KnowledgeGraph({onOpenSource}:{
     const snapshot=await window.desktop.knowledge.graph();
     setGraph(snapshot);
     setSelectedId(id=>snapshot.nodes.some(n=>n.id===id)?id:"");
+    setEdgeEdit(edit=>edit&&snapshot.edges.some(e=>e.id===edit.id)?edit:null);
   }
   async function run(work:()=>Promise<void>):Promise<void>{
     if(busy)return;
@@ -101,6 +103,20 @@ export default function KnowledgeGraph({onOpenSource}:{
       });
       await refresh();setEdgeNote("");
       setNotice("已创建人工确认的关系边，证据由两端知识节点追溯。");
+    });
+  }
+  async function updateEdge(event:FormEvent<HTMLFormElement>):Promise<void>{
+    event.preventDefault();
+    if(!edgeEdit)return;
+    await run(async()=>{
+      try{await window.desktop.knowledge.editEdge(edgeEdit);}
+      catch(e){
+        await refresh().catch(()=>{});
+        if(errorMessage(e).includes(GRAPH_EDGE_EDIT_CHANGED))setEdgeEdit(null);
+        throw e;
+      }
+      setEdgeEdit(null);await refresh();
+      setNotice("关系已更新，两端的来源证据不变。");
     });
   }
   async function deleteEdge(id:string):Promise<void>{
@@ -196,13 +212,34 @@ export default function KnowledgeGraph({onOpenSource}:{
         {graph.edges.length===0?<p className="empty-state">尚未建立关系，可以选两份文档中的不同节点进行关联。</p>:
         <ul className="kb-document-list">{graph.edges.map(edge=>{
           const a=graph.nodes.find(n=>n.id===edge.sourceId),b=graph.nodes.find(n=>n.id===edge.targetId);
+          const canEdit=edge.status==="confirmed"&&!!a&&!!b&&!a.needsReview&&!b.needsReview;
+          const edit=edgeEdit?.id===edge.id?edgeEdit:null;
           return <li key={edge.id}>
             <strong>{a?.title} — {relationText[edge.relation]} — {b?.title}</strong>
             <small>{a?.documentTitle} ↔ {b?.documentTitle} · {edge.status==="confirmed"?"人工已确认":"待核验"}
               {a?.needsReview||b?.needsReview?" · 原文已改变":""}</small>
             {edge.note&&<p>{edge.note}</p>}
-            <button className="text-button" disabled={busy}
-              onClick={()=>void deleteEdge(edge.id)}>删除关系</button>
+            {edit?<form className="kb-card-form" aria-label="编辑知识关系" onSubmit={event=>void updateEdge(event)}>
+              <label>关系类型<select value={edit.relation} disabled={busy||!canEdit}
+                onChange={e=>setEdgeEdit({...edit,relation:e.target.value as KnowledgeRelation})}>
+                {Object.entries(relationText).map(([v,label])=><option key={v} value={v}>{label}</option>)}
+              </select></label>
+              <label>关系说明<textarea rows={3} maxLength={600} value={edit.note} disabled={busy||!canEdit}
+                onChange={e=>setEdgeEdit({...edit,note:e.target.value})}/></label>
+              <p>只修改关系类型和说明，两端节点和原文证据不会改变。</p>
+              <div className="button-row">
+                <button type="submit" className="primary-button" disabled={busy||!canEdit||
+                  (edit.relation===edit.expectedRelation&&edit.note.trim()===edit.expectedNote)}>保存关系</button>
+                <button type="button" className="secondary-button" disabled={busy}
+                  onClick={()=>setEdgeEdit(null)}>取消编辑</button>
+              </div>
+            </form>:<div className="button-row">
+              {canEdit&&<button type="button" className="secondary-button" disabled={busy}
+                onClick={()=>setEdgeEdit({id:edge.id,relation:edge.relation,note:edge.note,
+                  expectedRelation:edge.relation,expectedNote:edge.note})}>编辑关系</button>}
+              <button type="button" className="text-button" disabled={busy}
+                onClick={()=>void deleteEdge(edge.id)}>删除关系</button>
+            </div>}
           </li>;
         })}</ul>}
       </section>

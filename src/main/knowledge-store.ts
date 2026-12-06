@@ -23,7 +23,8 @@ import {
   passageHash,sameEmbeddingModel,MAX_EMBED_BATCH,MAX_LOCAL_EMBEDDINGS,NoOfflineVocabularyError,
   type LocalEmbeddingModel,type LocalEmbeddingProvider,
 } from "./knowledge-embeddings";
-import {parseGraphNode,parseGraphNodeEdit,parseGraphEdge,
+import {parseGraphNode,parseGraphNodeEdit,parseGraphEdge,parseGraphEdgeEdit,
+  GRAPH_EDGE_EDIT_CHANGED,GRAPH_EDGE_EDIT_DUPLICATE,GRAPH_EDGE_EDIT_UNAVAILABLE,
   type KnowledgeGraphSnapshot,type GraphNode,type GraphEdge} from "../shared/knowledge-graph-model";
 
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
@@ -969,6 +970,25 @@ export class KnowledgeStore {
     ) VALUES(?,?,?,?,?,'confirmed',?)`)
       .run(id,input.sourceId,input.targetId,input.relation,input.note,now.toISOString());
     return this.graph().edges.find(e=>e.id===id)!;
+  }
+  /** Change the human annotation only; never replace evidence or merge edges implicitly. */
+  editGraphEdge(raw:unknown):GraphEdge{
+    const input=parseGraphEdgeEdit(raw);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const {nodes,edges}=this.graph(),edge=edges.find(e=>e.id===input.id);
+      if(!edge||edge.relation!==input.expectedRelation||edge.note!==input.expectedNote)
+        throw Error(GRAPH_EDGE_EDIT_CHANGED);
+      if(edge.status!=="confirmed"||![edge.sourceId,edge.targetId].every(id=>
+        nodes.some(n=>n.id===id&&!n.needsReview)))throw Error(GRAPH_EDGE_EDIT_UNAVAILABLE);
+      if(edges.some(e=>e.id!==edge.id&&e.sourceId===edge.sourceId&&e.targetId===edge.targetId&&
+        e.relation===input.relation))throw Error(GRAPH_EDGE_EDIT_DUPLICATE);
+      if(edge.relation!==input.relation||edge.note!==input.note)
+        this.db.prepare("UPDATE knowledge_graph_edges SET relation=?,note=? WHERE id=?")
+          .run(input.relation,input.note,edge.id);
+      this.db.exec("COMMIT");
+      return {...edge,relation:input.relation,note:input.note};
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
   deleteGraphEdge(id:unknown):boolean{
     return Number(this.db.prepare("DELETE FROM knowledge_graph_edges WHERE id=?")

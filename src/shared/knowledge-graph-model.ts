@@ -36,6 +36,14 @@ export interface GraphEdgeInput {
   sourceId:string; targetId:string; relation:KnowledgeRelation; note:string;
 }
 
+export interface GraphEdgeEdit {
+  id:string;relation:KnowledgeRelation;note:string;
+  expectedRelation:KnowledgeRelation;expectedNote:string;
+}
+export const GRAPH_EDGE_EDIT_CHANGED="关系已变更或删除，请重新打开编辑。";
+export const GRAPH_EDGE_EDIT_DUPLICATE="这两个节点已有同类型关系，未覆盖任何记录。";
+export const GRAPH_EDGE_EDIT_UNAVAILABLE="只能编辑原文仍有效、已人工确认的关系。";
+
 function exact(value:unknown,keys:string[]):Record<string,unknown>{
   if(!value||typeof value!=="object"||Array.isArray(value))throw Error("Invalid graph input");
   const r=value as Record<string,unknown>;
@@ -58,13 +66,21 @@ export function parseGraphNode(value:unknown):GraphNodeInput{
     sourceOrdinal:r.sourceOrdinal as number,expectedRevision:r.expectedRevision as number,
     title:cleanText(r.title,120,true),note:cleanText(r.note,600,false)};
 }
+function parseRelation(value:unknown):KnowledgeRelation{
+  if(value!=="related"&&value!=="supports"&&value!=="contrasts")
+    throw Error("Unsupported relation");
+  return value;
+}
+export function parseGraphEdgeEdit(value:unknown):GraphEdgeEdit{
+  const r=exact(value,["id","relation","note","expectedRelation","expectedNote"]);
+  return {id:requireKnowledgeId(r.id),relation:parseRelation(r.relation),note:cleanText(r.note,600,false),
+    expectedRelation:parseRelation(r.expectedRelation),expectedNote:cleanText(r.expectedNote,600,false)};
+}
 export function parseGraphEdge(value:unknown):GraphEdgeInput{
   const r=exact(value,["sourceId","targetId","relation","note"]);
   const sourceId=requireKnowledgeId(r.sourceId),targetId=requireKnowledgeId(r.targetId);
   if(sourceId===targetId)throw Error("A relation must connect different nodes");
-  if(r.relation!=="related"&&r.relation!=="supports"&&r.relation!=="contrasts")
-    throw Error("Unsupported relation");
-  return {sourceId,targetId,relation:r.relation as KnowledgeRelation,
+  return {sourceId,targetId,relation:parseRelation(r.relation),
     note:cleanText(r.note,600,false)};
 }
 

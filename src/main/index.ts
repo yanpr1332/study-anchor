@@ -919,6 +919,10 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return knowledge().createGraphEdge(input);
   });
+  handle(IPC_CHANNELS.knowledgeGraphEditEdge,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return knowledge().editGraphEdge(input);
+  });
   handle(IPC_CHANNELS.knowledgeGraphDeleteEdge, (event,id:unknown)=>{
     requireTrustedSender(event);
     return knowledge().deleteGraphEdge(id);
