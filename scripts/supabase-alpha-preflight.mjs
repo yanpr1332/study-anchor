@@ -27,6 +27,7 @@ export const MIGRATIONS = Object.freeze([
   "20261214_ate_workspace_task_attachments.sql",
   "20261215_ate_workspace_knowledge_editing.sql",
   "20261216_ate_workspace_knowledge_collections.sql",
+  "20261217_ate_workspace_message_attachments.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -160,6 +161,13 @@ export function inspectMigrations(directory) {
     !/withdrawn=true,title=null,entries=null/i.test(collections) ||
     !/c\.audience=v_role/i.test(collections)
   )) issues.push("knowledge collection isolation, audience or full withdrawal guard missing");
+  const chatFiles = readText(directory, MIGRATIONS[19]);
+  if (chatFiles && (
+    !/ate_workspace_message_attachments\s+enable\s+row\s+level\s+security/i.test(chatFiles) ||
+    !/foreign\s+key\s*\(message_id,workspace_id\)/i.test(chatFiles) ||
+    !/foreign\s+key\s*\(file_id,workspace_id\)/i.test(chatFiles) ||
+    !/v_message\.author_id<>v_actor/i.test(chatFiles) || !/audience='team' and not withdrawn/i.test(chatFiles)
+  )) issues.push("chat attachment workspace constraints, author receipt or file visibility guard missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {

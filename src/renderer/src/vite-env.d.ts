@@ -1,3 +1,4 @@
+import type {ChatFileMessageDraft,ChatFilesResult,ChatFileSendResult} from "../../shared/team-chat-files";
 import type {CollectionPreview,CollectionSelection,CollectionRequest,CollectionResult} from "../../shared/team-knowledge-collections";
 import type {TeamTaskAttachmentResult,TeamTaskAttachmentRequest} from "../../shared/team-task-attachments";
 import type {TeamFileAudience,TeamFileChoice,TeamFilesResult} from "../../shared/team-files";
@@ -166,6 +167,9 @@ declare global {
         claimTask:(workspaceId:string,taskId:string)=>Promise<SharedTaskClaimResult>;
         mySharedTasks:()=>Promise<MySharedTaskPreview>;
         taskAttachments:(workspace:string,task:string,input:TeamTaskAttachmentRequest)=>Promise<TeamTaskAttachmentResult>;
+        chatFileSend:(workspace:string,input:ChatFileMessageDraft)=>Promise<ChatFileSendResult>;
+        chatFiles:(workspace:string,ids:string[])=>Promise<ChatFilesResult>;
+        chatFileSave:(workspace:string,message:string,file:string,name:string,digest:string)=>Promise<boolean>;
         taskAttachmentSave:(workspace:string,task:string,link:string,file:string,name:string,digest:string)=>Promise<boolean>;
         teamFiles:(workspace:string)=>Promise<TeamFilesResult>;
         teamFilePick:(workspace:string,folder:string|null,audience:TeamFileAudience)=>Promise<TeamFileChoice|null>;
