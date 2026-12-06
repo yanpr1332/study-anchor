@@ -1,4 +1,8 @@
 import {
+  knowledgeShareKind,knowledgeShareAudience,TEAM_KNOWLEDGE_TEXT_LIMIT,TEAM_KNOWLEDGE_TITLE_LIMIT,
+  type KnowledgeShareText,type TeamKnowledgeResult,type WorkspaceKnowledgeShare,
+} from "../../shared/team-knowledge";
+import {
   requireCloudCredentials, requireCloudMessage, requireDisplayName,
   requireInvite, requireUuid, requireWorkspaceName, parseCloudTask,
   validateCloudProject,
@@ -722,6 +726,48 @@ export class SharedCloudClient {
       if(this.authEpoch!==epoch)throw e;
       if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
       if(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
+      return {kind:"unknown"};
+    }
+  }
+
+  async teamKnowledge(workspaceInput:unknown,kind:"list"|"share"|"withdraw",idInput?:string,
+    payload?:KnowledgeShareText):Promise<TeamKnowledgeResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),self=requireUuid(this.currentUserId()).toLowerCase();
+    const id=kind==="list"?null:requireUuid(idInput).toLowerCase();
+    const epoch=this.authEpoch;
+    const validateText=(value:unknown,limit:number):string=>{
+      if(typeof value!=="string"||!value.trim()||Array.from(value).length>limit)throw Error("Invalid knowledge share text");
+      return value;
+    };
+    try{
+      const raw=await this.call("rest/v1/rpc/ate_workspace_knowledge_share","POST",{
+        p_workspace:workspace,p_action:kind,p_id:id,p_source_kind:payload?.sourceKind??null,
+        p_audience:payload?.audience??null,p_title:payload?.title??null,p_excerpt:payload?.excerpt??null,
+      });
+      if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Malformed knowledge sharing response");
+      const row=raw as Record<string,unknown>;
+      if(row.workspaceId!==workspace||row.accountId!==self||row.changedId!==id||
+        !Array.isArray(row.items)||row.items.length>40)throw Error("Malformed knowledge sharing scope");
+      const items:WorkspaceKnowledgeShare[]=row.items.map((item:unknown)=>{
+        if(!item||typeof item!=="object"||Array.isArray(item))throw Error("Malformed knowledge share");
+        const x=item as Record<string,unknown>;
+        if(typeof x.createdAt!=="string"||!Number.isFinite(Date.parse(x.createdAt)))
+          throw Error("Malformed knowledge share timestamp");
+        return {id:requireUuid(x.id).toLowerCase(),authorId:requireUuid(x.authorId).toLowerCase(),
+          sourceKind:knowledgeShareKind(x.sourceKind),audience:knowledgeShareAudience(x.audience),
+          title:validateText(x.title,TEAM_KNOWLEDGE_TITLE_LIMIT),excerpt:validateText(x.excerpt,TEAM_KNOWLEDGE_TEXT_LIMIT),
+          createdAt:x.createdAt};
+      });
+      if(new Set(items.map(x=>x.id)).size!==items.length)throw Error("Duplicate knowledge share ID");
+      const changed=items.find(x=>x.id===id);
+      if((kind==="share"&&(!payload||changed?.authorId!==self||changed.title!==payload.title||
+        changed.excerpt!==payload.excerpt||changed.sourceKind!==payload.sourceKind||changed.audience!==payload.audience))||
+        (kind==="withdraw"&&changed))return {kind:"unknown"};
+      return {kind:"ready",accountId:self,items};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      if(kind==="list"||(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message)))throw e;
       return {kind:"unknown"};
     }
   }

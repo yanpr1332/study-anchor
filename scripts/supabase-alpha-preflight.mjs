@@ -22,6 +22,7 @@ export const MIGRATIONS = Object.freeze([
   "20261209_ate_workspace_milestones.sql",
   "20261210_ate_workspace_availability.sql",
   "20261211_ate_workspace_task_participants.sql",
+  "20261212_ate_workspace_knowledge_shares.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -118,6 +119,13 @@ export function inspectMigrations(directory) {
     !/foreign\s+key\s*\(workspace_id,user_id\)\s+references\s+public\.ate_workspace_members/i.test(participants) ||
     !/v_current\s+is\s+distinct\s+from\s+v_expected/i.test(participants)
   )) issues.push("task participants RLS, membership or concurrency guard missing");
+  const knowledge = readText(directory, MIGRATIONS[14]);
+  if (knowledge && (
+    !/ate_workspace_knowledge_shares\s+enable\s+row\s+level\s+security/i.test(knowledge) ||
+    !/revoke\s+all\s+on\s+public\.ate_workspace_knowledge_shares\s+from\s+public,anon,authenticated/i.test(knowledge) ||
+    !/s\.audience=v_role/i.test(knowledge) ||
+    !/withdrawn\s*=\s*true,title\s*=\s*null,excerpt\s*=\s*null/i.test(knowledge)
+  )) issues.push("team knowledge table isolation, audience or withdrawal guard missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {

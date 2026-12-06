@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import TeamKnowledge from "./TeamKnowledge";
 import PersonalFilesPanel from "./PersonalFilesPanel";
 import TeamTaskCalendar from "./TeamTaskCalendar";
 import TeamTaskReview from "./TeamTaskReview";
@@ -847,6 +848,9 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
                 <button className="primary-button" disabled={busy||workspaceRefreshFailed}>创建共享任务</button>
               </form>
             </section>
+            {selected&&status.userId&&active&&workspaceLastVerifiedAt&&!workspaceRefreshFailed&&
+              <TeamKnowledge key={status.userId+":"+selected} workspaceId={selected}
+                workspaceName={active.name} userId={status.userId} members={members}/>}
             {selected&&status.userId&&<TeamTaskCalendar key={status.userId+":"+selected}
               workspaceId={selected} userId={status.userId} tasks={visibleTasks} members={members}
               verified={Boolean(workspaceLastVerifiedAt)&&!workspaceRefreshFailed&&!historyStatus?.rebuilding}

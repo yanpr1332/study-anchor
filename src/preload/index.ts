@@ -1,3 +1,4 @@
+import type {KnowledgeSharePreview,KnowledgeShareSelection,TeamKnowledgeRequest,TeamKnowledgeResult} from "../shared/team-knowledge";
 import type {ReviewMistake,ReviewMistakeSave} from "../shared/review-mistake-model";
 import type {AIReviewSelection,AIReviewDraft,AIReviewSave} from "../shared/knowledge-ai-card";
 import type {AIGraphSource,AIGraphDraft,AIGraphSave} from "../shared/knowledge-ai-graph";
@@ -225,6 +226,10 @@ const desktopApi = Object.freeze({
     claimTask:(workspaceId:string,taskId:string)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudClaimTask,workspaceId,taskId) as Promise<SharedTaskClaimResult>,
     mySharedTasks:()=>ipcRenderer.invoke(IPC_CHANNELS.cloudMySharedTasks) as Promise<MySharedTaskPreview>,
+    teamKnowledgePreview:(workspaceId:string,input:KnowledgeShareSelection)=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudKnowledgePreview,workspaceId,input) as Promise<KnowledgeSharePreview>,
+    teamKnowledge:(workspaceId:string,input:TeamKnowledgeRequest)=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudTeamKnowledge,workspaceId,input) as Promise<TeamKnowledgeResult>,
     teamAvailability:(workspaceId:string,from:string,until:string,request:TeamAvailabilityRequest)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudTeamAvailability,workspaceId,from,until,request) as Promise<TeamAvailabilityResult>,
     milestoneWeek:(workspaceId:string,week:string,request:SharedMilestoneRequest)=>
