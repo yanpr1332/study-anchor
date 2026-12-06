@@ -13,7 +13,7 @@ export default function LocalTranscription({disabled,perform,onSaved}:{
     if(disabled||running)return;
     void perform(async()=>{
       setRunning(true);setCancelRequested(false);
-      try{if(await window.desktop.knowledge.transcribeWav(language)==="saved")onSaved();}
+      try{if(await window.desktop.knowledge.transcribeRecording(language)==="saved")onSaved();}
       finally{setRunning(false);setCancelRequested(false);}
     });
   }
@@ -22,14 +22,14 @@ export default function LocalTranscription({disabled,perform,onSaved}:{
     <div className="kb-card-form">
       <p className="privacy-note">仅处理你有权使用的录音。需要先配置可信的本机 whisper.cpp 引擎与模型，
         不会自动下载或上传。支持不超过 10 分钟的 16 位 PCM WAV（单双声道，16/22.05/24/32/44.1/48 kHz）；
-        识别结果需人工核对，以独立 SRT 草稿保存。</p>
+        可选配置可信本机 FFmpeg 后还可选择 MP3 或 M4A。识别结果需人工核对，以独立 SRT 草稿保存。</p>
       <label>录音语种<select disabled={disabled||running} value={language} onChange={event=>{
         const value=ASR_LANGUAGES.find(option=>option===event.target.value);
         if(value)setLanguage(value);
       }}>{ASR_LANGUAGES.map(option=><option key={option} value={option}>{labels[option]}</option>)}</select></label>
       <div className="button-row">
         <button type="button" className="primary-button" disabled={disabled||running} onClick={start}>
-          选择 WAV 并离线转写
+          选择录音并离线转写
         </button>
         {running&&<button type="button" className="secondary-button" disabled={cancelRequested}
           onClick={()=>{setCancelRequested(true);void window.desktop.knowledge.cancelTranscription()

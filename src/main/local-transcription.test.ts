@@ -3,7 +3,7 @@ import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {describe,expect,it} from "vitest";
-import {asrLanguage,stageSpeechWav,subtitleDraft,transcribeLocalWav,whisperConfig} from "./local-transcription";
+import {asrLanguage,stageSpeechWav,subtitleDraft,transcribeLocalRecording,whisperConfig} from "./local-transcription";
 
 function wav(pcmSize=64_000,sampleRate=16_000,channels=1){
   const out=Buffer.alloc(44+pcmSize);
@@ -109,11 +109,11 @@ describe("opt-in offline CPU transcription",()=>{
       const fake="never execute this fixture";
       await writeFile(path,wav());await writeFile(executable,fake);await writeFile(model,"wrong model");
       const config={model,executable,executableSha256:"f".repeat(64)},signal=new AbortController().signal;
-      await expect(transcribeLocalWav(path,config,"en",signal)).rejects.toThrow("whisper-cli 的 SHA-256");
+      await expect(transcribeLocalRecording(path,config,"en",signal)).rejects.toThrow("whisper-cli 的 SHA-256");
       config.executableSha256=createHash("sha256").update(fake).digest("hex");
-      await expect(transcribeLocalWav(path,config,"en",signal)).rejects.toThrow("本机模型与预期");
+      await expect(transcribeLocalRecording(path,config,"en",signal)).rejects.toThrow("本机模型与预期");
       const stopped=new AbortController();stopped.abort();
-      await expect(transcribeLocalWav(join(dir,"never-open.wav"),config,"en",stopped.signal)).rejects.toMatchObject({name:"AbortError"});
+      await expect(transcribeLocalRecording(join(dir,"never-open.wav"),config,"en",stopped.signal)).rejects.toMatchObject({name:"AbortError"});
       expect(await readFile(path)).toEqual(wav());
     }finally{await rm(dir,{recursive:true,force:true});}
   });

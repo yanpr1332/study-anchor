@@ -1,6 +1,6 @@
 # 本机录音转写（KB-02）
 
-在「个人知识库 → 用本机录音生成转写草稿」选择一份你有权处理的 WAV，将得到可另存的 SRT 文件。先核对文字和时间码，再手动导入。可继续在知识库逐段校正，也可以选择原录音跳到对应时间。不会因此修改原文件、自动入库、下载模型或上传音频，不要求 WSL。
+在「个人知识库 → 用本机录音生成转写草稿」选择一份你有权处理的录音，将得到可另存的 SRT 文件。先核对文字和时间码，再手动导入。可继续在知识库逐段校正，也可以选择原录音跳到对应时间。不会因此修改原文件、自动入库、下载模型或上传音频，不要求 WSL。
 
 ## 一次性配置
 
@@ -26,14 +26,20 @@ export STUDY_ANCHOR_WHISPER_MODEL=/absolute/path/ggml-tiny-q5_1.bin
 '/Applications/Study Anchor.app/Contents/MacOS/Study Anchor'
 ~~~
 
+## 可选：在本机解码 MP3/M4A
+
+WAV 不需要 FFmpeg。如果已经有可信的本机 [FFmpeg](https://ffmpeg.org/download.html)，给启动应用的进程设置两个变量再启动：`STUDY_ANCHOR_FFMPEG_EXE`（普通文件的绝对路径，Windows 文件名为 `ffmpeg.exe`，macOS 为 `ffmpeg`）和 `STUDY_ANCHOR_FFMPEG_EXE_SHA256`（64 位十六进制值，应与已核对的可信构建一致）。和 whisper.cpp 一样，动态运行库也要来自可信构建；应用不会安装、联网查询或从 PATH 猜测程序。
+
+配置有效时，文件选择器也会列出 MP3 和 M4A。程序只读第一条音轨，用 [FFmpeg 的固定格式与本机文件选项](https://ffmpeg.org/ffmpeg-formats.html) 解码到临时 16 kHz 单声道 PCM。压缩输入不超过 96 MiB，解码后不超过十分钟，解码限时两分钟；不会把超限文件悄悄截成一份完整转写。SRT 的零点对应解码出的音轨起点，不承诺与外部视频剪辑时间线同步。取消或退出不保存草稿。
+
 ## 输入、取消与限制
 
-接受最长 10 分钟的 16 位 PCM WAV，支持单声道、双声道和 16/22.05/24/32/44.1/48 kHz。应用在本机生成转写所需的 16 kHz 单声道副本，不改原文件；普通和扩展 PCM 头见 [Microsoft WAV 格式说明](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible)。视频音轨、MP3、M4A、浮点 WAV 等仍需先在本机转换；例如，若你已安装 FFmpeg：
+接受最长 10 分钟的 16 位 PCM WAV，支持单声道、双声道和 16/22.05/24/32/44.1/48 kHz。应用在本机生成转写所需的 16 kHz 单声道副本，不改原文件；普通和扩展 PCM 头见 [Microsoft WAV 格式说明](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible)。视频音轨、浮点 WAV 等仍需先在本机转换；例如，若你已安装 FFmpeg：
 
 ~~~sh
 ffmpeg -i lecture.mp4 -vn -ac 1 -ar 16000 -c:a pcm_s16le lecture.wav
 ~~~
 
-可选普通话、英语或自动检测；当前使用小型 CPU 模型，长句、噪声、混合语种和专业术语可能识别错，不保证转写精度。没有说话人分离、直接视频输入或云端回退。每次只运行一份，15 分钟超时；可以取消，取消不会保存。程序只将去掉 WAV 元数据的受限音频和核验后的模型写入临时目录，正常结束、失败或取消后删除；系统崩溃或强行终止时，系统临时目录可能留下待清理的副本。目标文件必须是新 SRT 文件。
+可选普通话、英语或自动检测；当前使用小型 CPU 模型，长句、噪声、混合语种和专业术语可能识别错，不保证转写精度。没有说话人分离、直接视频输入或云端回退。每次只运行一份，15 分钟超时；可以取消，取消不会保存。程序只将受限音频和核验后的模型写入临时目录；可选解码阶段另有短暂的压缩录音副本，正常结束、失败或取消后删除；系统崩溃或强行终止时，系统临时目录可能留下待清理的副本。目标文件必须是新 SRT 文件。
 
 云端构建测试与 Linux 实际模型验证不替代 Windows/macOS 安装版的兼容性验收。

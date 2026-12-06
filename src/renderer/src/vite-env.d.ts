@@ -334,7 +334,7 @@ declare global {
           Promise<{document:KnowledgeDocument;changed:boolean}>;
         exportTranscript:(input:import("../../shared/timed-transcript").TranscriptCorrection)=>Promise<{saved:boolean}>;
         exportText:(input:{id:string;expectedRevision:number})=>Promise<{saved:boolean}>;
-        transcribeWav:(language:import("../../shared/local-transcription-model").AsrLanguage)=>
+        transcribeRecording:(language:import("../../shared/local-transcription-model").AsrLanguage)=>
           Promise<import("../../shared/local-transcription-model").AsrResult>;
         cancelTranscription:()=>Promise<boolean>;
         ocrImage:(language:import("../../shared/local-ocr-model").OcrLanguage,kind?:"image"|"pdf")=>
