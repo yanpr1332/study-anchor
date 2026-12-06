@@ -28,7 +28,7 @@ export STUDY_ANCHOR_WHISPER_MODEL=/absolute/path/ggml-tiny-q5_1.bin
 
 ## 输入、取消与限制
 
-仅接受最长 10 分钟、16 kHz、单声道、16 位 PCM WAV。视频音轨和其他编码先在本机转换；例如，若你已安装 FFmpeg：
+接受最长 10 分钟的 16 位 PCM WAV，支持单声道、双声道和 16/22.05/24/32/44.1/48 kHz。应用在本机生成转写所需的 16 kHz 单声道副本，不改原文件；普通和扩展 PCM 头见 [Microsoft WAV 格式说明](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible)。视频音轨、MP3、M4A、浮点 WAV 等仍需先在本机转换；例如，若你已安装 FFmpeg：
 
 ~~~sh
 ffmpeg -i lecture.mp4 -vn -ac 1 -ar 16000 -c:a pcm_s16le lecture.wav

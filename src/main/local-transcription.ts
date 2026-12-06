@@ -2,13 +2,17 @@ import {localAbsolute,mediaSha256,readBounded,runLocalMediaEngine} from "./local
 import {mkdtemp,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {basename,extname,join} from "node:path";
+import {setImmediate} from "node:timers/promises";
 import {parseTimedTranscript} from "../shared/timed-transcript";
 import {ASR_LANGUAGES,type AsrLanguage} from "../shared/local-transcription-model";
 
 const modelSize=32_152_673;
 const modelSha256="818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7";
-const maxPcmBytes=600*32_000;
-const maxWavBytes=maxPcmBytes+1024*1024;
+const maxSeconds=600;
+const speechRate=16_000;
+const speechRates=new Set([speechRate,22_050,24_000,32_000,44_100,48_000]);
+const maxMetadataBytes=1024*1024;
+const maxWavBytes=44+maxSeconds*48_000*4+maxMetadataBytes;
 const maxSrtBytes=2*1024*1024;
 const shaPattern=/^[a-f0-9]{64}$/u;
 
@@ -29,37 +33,81 @@ export function asrLanguage(value:unknown):AsrLanguage{
   return value as AsrLanguage;
 }
 
-const wavError=()=>Error("仅支持 16 kHz、单声道、16 位 PCM WAV，且单份音频不超过 10 分钟。");
+const pcmSubtype=Buffer.from("0100000000001000800000aa00389b71","hex");
+const wavError=()=>Error("请选择不超过 10 分钟的 16 位 PCM WAV（单声道或双声道，16/22.05/24/32/44.1/48 kHz）。");
 
-/** Canonicalize RIFF input so the child sees only bounded PCM, never original paths or metadata. */
-export function stageSpeechWav(buffer:Buffer):{wav:Buffer;durationMs:number}{
-  if(buffer.length<44||buffer.length>maxWavBytes||buffer.toString("ascii",0,4)!=="RIFF"||
-    buffer.toString("ascii",8,12)!=="WAVE"||buffer.readUInt32LE(4)!==buffer.length-8)throw wavError();
-  let format=false,pcm:Buffer|undefined;
+function readSpeechFormat(buffer:Buffer,start:number,size:number){
+  if(size!==16&&size!==18&&size!==40)throw wavError();
+  const tag=buffer.readUInt16LE(start),channels=buffer.readUInt16LE(start+2);
+  const rate=buffer.readUInt32LE(start+4),block=buffer.readUInt16LE(start+12);
+  if((channels!==1&&channels!==2)||!speechRates.has(rate)||block!==channels*2||
+    buffer.readUInt32LE(start+8)!==rate*block||buffer.readUInt16LE(start+14)!==16)throw wavError();
+  if(tag===1){
+    if(size===40||(size===18&&buffer.readUInt16LE(start+16)!==0))throw wavError();
+  }else if(tag===0xfffe&&size===40){
+    const mask=buffer.readUInt32LE(start+20);
+    if(buffer.readUInt16LE(start+16)!==22||buffer.readUInt16LE(start+18)!==16||
+      (mask!==0&&mask!==(channels===1?4:3))||
+      !buffer.subarray(start+24,start+40).equals(pcmSubtype))throw wavError();
+  }else throw wavError();
+  return {rate,channels,block};
+}
+
+/** Validate before converting; the child gets only bounded mono PCM, not the original path or chunks. */
+export async function stageSpeechWav(buffer:Buffer,signal?:AbortSignal):Promise<{wav:Buffer;durationMs:number}>{
+  signal?.throwIfAborted();
+  if(buffer.length<44||buffer.length>maxWavBytes||buffer.toString("latin1",0,4)!=="RIFF"||
+    buffer.toString("latin1",8,12)!=="WAVE"||buffer.readUInt32LE(4)!==buffer.length-8)throw wavError();
+  let format:ReturnType<typeof readSpeechFormat>|undefined,pcm:Buffer|undefined,chunks=0;
   for(let i=12;i<buffer.length;){
-    if(i+8>buffer.length)throw wavError();
-    const tag=buffer.toString("ascii",i,i+4),size=buffer.readUInt32LE(i+4),start=i+8;
+    if(++chunks>4096||i+8>buffer.length)throw wavError();
+    const tag=buffer.toString("latin1",i,i+4),size=buffer.readUInt32LE(i+4),start=i+8;
     i=start+size+(size%2);
     if(i>buffer.length)throw wavError();
     if(tag==="fmt "){
-      if(format||size!==16||buffer.readUInt16LE(start)!==1||buffer.readUInt16LE(start+2)!==1||
-        buffer.readUInt32LE(start+4)!==16_000||buffer.readUInt32LE(start+8)!==32_000||
-        buffer.readUInt16LE(start+12)!==2||buffer.readUInt16LE(start+14)!==16)throw wavError();
-      format=true;
+      if(format)throw wavError();
+      format=readSpeechFormat(buffer,start,size);
     }else if(tag==="data"){
-      if(!format||pcm||size<2||size%2||size>maxPcmBytes)throw wavError();
+      if(!format||pcm||size<format.block||size%format.block||size>maxSeconds*format.rate*format.block)
+        throw wavError();
       pcm=buffer.subarray(start,start+size);
     }
   }
-  if(!pcm)throw wavError();
-  const wav=Buffer.alloc(44+pcm.length);
+  if(!pcm||!format||buffer.length-pcm.length-44>maxMetadataBytes)throw wavError();
+  const {rate,channels,block}=format,frames=pcm.length/block;
+  const outputFrames=Math.ceil(frames*speechRate/rate);
+  const wav=Buffer.alloc(44+outputFrames*2);
   wav.write("RIFF",0);wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8);
   wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
-  wav.writeUInt32LE(16_000,24);wav.writeUInt32LE(32_000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);
-  wav.write("data",36);wav.writeUInt32LE(pcm.length,40);pcm.copy(wav,44);
-  return {wav,durationMs:pcm.length/32};
+  wav.writeUInt32LE(speechRate,24);wav.writeUInt32LE(speechRate*2,28);
+  wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);
+  wav.write("data",36);wav.writeUInt32LE(outputFrames*2,40);
+  if(rate===speechRate&&channels===1)pcm.copy(wav,44);
+  else{
+    // Area-average the source samples over each output interval. Integer time
+    // units preserve the sample-rate ratio without cumulative rounding drift.
+    // This smooths short fluctuations rather than skipping individual samples.
+    const endTime=frames*speechRate;
+    for(let out=0;out<outputFrames;out++){
+      if(out%32768===32767){
+        await setImmediate(undefined,{signal});
+        signal?.throwIfAborted();
+      }
+      const left=out*rate,right=Math.min(left+rate,endTime);
+      let sum=0;
+      for(let time=left;time<right;){
+        const frame=Math.floor(time/speechRate);
+        const limit=Math.min(right,(frame+1)*speechRate),offset=frame*block;
+        const sample=pcm.readInt16LE(offset)+(channels===2?pcm.readInt16LE(offset+2):0);
+        sum+=sample*(limit-time);
+        time=limit;
+      }
+      wav.writeInt16LE(Math.round(sum/((right-left)*channels)),44+out*2);
+    }
+  }
+  // Subtitle bounds refer to the source, not to a rounded output frame count.
+  return {wav,durationMs:frames*1000/rate};
 }
-
 
 export function subtitleDraft(raw:Buffer,durationMs:number):string{
   if(!raw.length||raw.length>maxSrtBytes)throw Error("转写没有有效字幕，或超过 2 MiB。");
@@ -76,7 +124,7 @@ export async function transcribeLocalWav(path:string,config:WhisperConfig,langua
   signal:AbortSignal):Promise<string>{
   signal.throwIfAborted();
   if(!localAbsolute(path)||extname(path).toLowerCase()!==".wav")throw wavError();
-  const {wav,durationMs}=stageSpeechWav(await readBounded(path,maxWavBytes));
+  const {wav,durationMs}=await stageSpeechWav(await readBounded(path,maxWavBytes),signal);
   if(mediaSha256(await readBounded(config.executable,64*1024*1024))!==config.executableSha256)
     throw Error("whisper-cli 的 SHA-256 与配置不一致。");
   const model=await readBounded(config.model,modelSize);
