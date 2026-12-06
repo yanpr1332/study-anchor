@@ -91,6 +91,31 @@ describe("Supabase candidate: individual JWT + RLS REST boundaries",()=>{
     expect(calls).toEqual(["revoke","revoke"]);
   });
 
+  it("leaves only as the signed-in caller and accepts an already-absent response",async()=>{
+    let reply:unknown=true;
+    const fetcher=vi.fn(async(url:string,init:RequestInit)=>{
+      if(url.includes("/auth/v1/"))return new Response(JSON.stringify({
+        access_token:"signed-in-user-jwt",refresh_token:"refresh",expires_in:3600,
+        user:{id:userId,email:"member@example.edu"},
+      }));
+      expect(url).toBe(projectUrl+"/rest/v1/rpc/ate_leave_workspace");
+      expect((init.headers as Record<string,string>).Authorization).toBe("Bearer signed-in-user-jwt");
+      expect(JSON.parse(init.body as string)).toEqual({p_workspace:workspace});
+      return new Response(JSON.stringify(reply));
+    });
+    const cloud=new SharedCloudClient(fetcher);
+    cloud.configure({projectUrl,publishableKey});
+    await expect(cloud.leaveWorkspace(workspace)).rejects.toThrow("Log in");
+    await cloud.login({email:"member@example.edu",password:"strong-password"});
+    await expect(cloud.leaveWorkspace("invalid")).rejects.toThrow();
+    expect(await cloud.leaveWorkspace(workspace)).toBe(true);
+    reply=false;
+    expect(await cloud.leaveWorkspace(workspace)).toBe(false);
+    reply={left:true};
+    await expect(cloud.leaveWorkspace(workspace)).rejects.toThrow("未能确认");
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
   it("shared task mutation sends only user-owned fields via RLS-protected REST",async()=>{
     const fetcher=vi.fn(async(url:string,init:RequestInit)=>{
       if(url.includes("/auth/v1/"))return new Response(JSON.stringify({

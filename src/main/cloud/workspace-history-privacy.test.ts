@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {mkdtempSync,readFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
@@ -178,6 +179,38 @@ describe("ALPHA-SYNC-003D protected and revocable local team history",()=>{
     expect(store.counts(A,W).messages).toBe(0);
     expect(store.getCursor(B,W2)).toBe("1");
     expect(store.list(B,W2,"message").items).toHaveLength(1);
+  });
+
+  it("revokes only the departed workspace and fences off previously authorized reads",async()=>{
+    const {store}=fixture();
+    const project="https://team.supabase.co";
+    const hash=createHash("sha256").update(project+"\u0000"+A).digest("hex");
+    const scoped=[hash.slice(0,8),hash.slice(8,12),hash.slice(12,16),hash.slice(16,20),hash.slice(20,32)].join("-");
+    store.applyPage(scoped,W,upsert());
+    store.applyPage(scoped,W2,upsert(W2));
+    store.applyPage(B,W,upsert());
+    store.beginCheckpoint(scoped,W,{status:"expired",checkpointCursor:"5",serverCursor:"5",totalItems:"1"});
+    let resolve!:(value:unknown)=>void;
+    let started!:()=>void;
+    const reading=new Promise<void>(r=>{started=r;});
+    const client={
+      currentUserId:()=>A,
+      currentProjectUrl:()=>project,
+      listMembers:async()=>[{workspace_id:W,user_id:A,role:"member",display_name:"Study",joined_at:AT}],
+      pullWorkspaceHistory:()=>new Promise<unknown>(r=>{resolve=r;started();}),
+      pullWorkspaceCheckpoint:vi.fn(),
+      workspaceSnapshot:vi.fn(),
+    };
+    const service=new WorkspaceHistoryService(client as unknown as SharedCloudClient,store);
+    const pending=service.snapshot(W);
+    await reading;
+    service.revokeCurrentWorkspace(W);
+    resolve(upsert());
+    await expect(pending).rejects.toThrow("project changed");
+    expect(store.hasProgress(scoped,W)).toBe(false);
+    expect(store.getCheckpoint(scoped,W)).toBeNull();
+    expect(store.list(scoped,W2,"message").items).toHaveLength(1);
+    expect(store.list(B,W,"message").items).toHaveLength(1);
   });
 
   it("cancel + purge fences off late network pages after logout",async()=>{

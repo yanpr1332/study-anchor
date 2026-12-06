@@ -350,6 +350,13 @@ export class SharedCloudClient {
     return requireInvite(token);
   }
 
+  /** The service derives the departing member solely from the user JWT. */
+  async leaveWorkspace(workspaceId:unknown):Promise<boolean>{
+    const result=await this.rpc("ate_leave_workspace",{p_workspace:requireUuid(workspaceId)});
+    if(typeof result!=="boolean")throw Error("未能确认是否已退出小组。可用相同操作重试。");
+    return result;
+  }
+
   /** Owner-only RPC; server determines authority from user JWT and invalidates invites. */
   async revokeWorkspaceMember(workspaceId:unknown,userId:unknown):Promise<{revoked:true}>{
     const result=await this.rpc("ate_revoke_workspace_member",{

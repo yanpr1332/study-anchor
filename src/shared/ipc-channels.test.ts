@@ -103,6 +103,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "cloud:personal-sync-conflicts",
       "cloud:personal-sync-legacy-review",
       "cloud:personal-sync-now",
+      "cloud:leave-workspace",
       "cloud:revoke-member",
       "cloud:resolve-personal-sync-conflict",
       "cloud:review-personal-sync-device-replacement",
@@ -268,7 +269,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
     const all = Object.values(IPC_CHANNELS);
     expect(new Set(all).size).toBe(all.length);
     expect(all.filter((name) => name.startsWith("mail:"))).toHaveLength(19);
-    expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(67);
+    expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(68);
     expect(all.filter(name=>name.startsWith("cloud:file-"))).toHaveLength(7);
   });
 

@@ -145,7 +145,7 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
     selectedRef.current=null;
     workspaceFetchSeq.current++;
     setSelected(null);setMembers([]);setMessages([]);setTasks([]);setInvite("");setDashboardTask(null);
-    setOlderMessages([]);setOlderTasks([]);setHistoryStatus(null);
+    setText("");setOlderMessages([]);setOlderTasks([]);setHistoryStatus(null);
     setWorkspaceLivePhase("revoked");
     setWorkspaceLastVerifiedAt(null);setWorkspaceRefreshFailed(false);
     setNotice("小组成员权限可能已撤销，已清除当前界面中的共享数据。请重新登录或确认小组成员资格。");
@@ -380,6 +380,31 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
       setMembers([]);setMessages([]);setTasks([]);
       await refreshSelected(id);
       setNotice("已加入工作空间，服务端将按成员身份判断数据访问权限。");
+    });
+  }
+
+  async function leaveWorkspace():Promise<void>{
+    const workspaceId=selected;
+    const group=workspaces.find(item=>item.id===workspaceId);
+    if(!workspaceId||!group||!members.some(m=>m.user_id===status.userId&&m.role==="member"))return;
+    if(!window.confirm("确定退出「"+group.name+"」？退出后无法访问这个小组。你的任务分工、共享空闲和个人知识分享会解除，小组消息与文件会保留。旧邀请码会作废，重新加入需新邀请码。"))return;
+    await run(async()=>{
+      let result:{left:boolean;cacheCleared:boolean};
+      try{result=await window.desktop.cloud.leaveWorkspace(workspaceId,"LEAVE_WORKSPACE");}
+      catch(reason){
+        if(isCloudSessionExpired(reason))throw reason;
+        throw Error("未收到退出确认。若仍能看到小组，可以重试。"+issue(reason));
+      }
+      setWorkspaces(items=>items.filter(item=>item.id!==workspaceId));
+      if(selectedRef.current===workspaceId){
+        selectedRef.current=null;
+        workspaceFetchSeq.current++;
+        setSelected(null);setMembers([]);setMessages([]);setTasks([]);setInvite("");setDashboardTask(null);
+        setText("");setOlderMessages([]);setOlderTasks([]);setHistoryStatus(null);
+        setWorkspaceLivePhase("stopped");setWorkspaceLastVerifiedAt(null);setWorkspaceRefreshFailed(false);
+      }
+      setNotice((result.left?"已退出小组。":"你已不在这个小组。")+
+        (result.cacheCleared?"":" 本机缓存清理失败，可用「清除此设备的团队历史」重试。"));
     });
   }
 
@@ -731,6 +756,10 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
                   type="button" onClick={()=>void revokeMember(member)}
                   aria-label={"撤销成员 "+member.display_name+" 的工作空间权限"}>撤销成员</button>}
               </span>)}</div>
+              {active&&workspaceLastVerifiedAt&&!workspaceRefreshFailed&&
+                members.some(member=>member.user_id===status.userId&&member.role==="member")&&
+                <button type="button" className="secondary-button" disabled={busy}
+                  onClick={()=>void leaveWorkspace()}>退出小组</button>}
               {owner && <div className="cloud-invite">
                 <button className="secondary-button" disabled={busy} onClick={()=>void makeInvite()}>生成邀请码</button>
                 {invite && <div className="cloud-invite-secret" role="status"><strong>仅显示本次生成的邀请码：</strong>
