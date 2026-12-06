@@ -18,6 +18,7 @@ export interface GraphNode {
   createdAt:string;
   updatedAt:string;
   mergedSources?:GraphMergedSource[];
+  fromAI?:true;
 }
 export type GraphMergedSource=Omit<GraphNode,"mergedSources"|"createdAt"|"updatedAt">;
 export interface GraphMergeInput{keepId:string;mergeId:string;}

@@ -1,4 +1,5 @@
 import { useEffect,useState,type FormEvent } from "react";
+import KnowledgeAIGraphDraft from "./KnowledgeAIGraphDraft";
 import GraphLinkSuggestions from "./GraphLinkSuggestions";
 import type { KnowledgeDocument,KnowledgePassage } from "../../shared/knowledge-model";
 import { GRAPH_EDGE_EDIT_CHANGED,type GraphEdgeEdit,type GraphMergePreview,type KnowledgeGraphSnapshot,type GraphNode,type KnowledgeRelation } from "../../shared/knowledge-graph-model";
@@ -162,7 +163,7 @@ export default function KnowledgeGraph({onOpenSource}:{
     <div className="connector-warning" role="note">
       <strong>人工知识图谱：</strong>节点必须引用本地资料的实际原文片段，关系由你确认。
       图谱不调用 AI、不扫描文件、不上传网络。更新来源后旧节点会显示待核对，
-      不能用过期资料建立新的关系。AI 待核验关系是未来扩展状态，当前不会自动生成。
+      不能用过期资料建立新的关系。若另行使用 AI 概念草稿，须先预览并手动确认发送。
     </div>
     {error&&<div className="error-banner" role="alert">{error}
       <button onClick={()=>setError("")}>关闭</button></div>}
@@ -209,7 +210,7 @@ export default function KnowledgeGraph({onOpenSource}:{
         <ul className="kb-document-list">{graph.nodes.map(node=><li key={node.id}>
           <button className={node.id===selectedId?"kb-doc-active":"kb-doc"}
             aria-pressed={node.id===selectedId} disabled={busy} onClick={()=>selectNode(node)}>
-            {node.title} {node.needsReview&&<span className="kg-review-label">旧版证据待核验</span>}
+            {node.title} {node.fromAI&&<span className="kg-review-label">AI 起草 · 人工确认</span>} {node.needsReview&&<span className="kg-review-label">旧版证据待核验</span>}
           </button>
           <small>{node.documentTitle} · {node.sourcePage?`来源第 ${node.sourcePage} 页 · `:""}片段 #{node.sourceOrdinal+1} · 来源 v{node.sourceRevision}</small>
         </li>)}</ul>
@@ -220,7 +221,7 @@ export default function KnowledgeGraph({onOpenSource}:{
           {!!selected.mergedSources?.length&&<section aria-label="合并保留的证据">
             <h3>合并保留的证据</h3>
             {selected.mergedSources.map(source=><div className="kg-evidence" key={source.id}>
-              <strong>{source.title}</strong>
+              <strong>{source.title}{source.fromAI?" · AI 起草、人工确认":""}</strong>
               <small>{source.documentTitle} · {source.sourcePage? `第 ${source.sourcePage} 页 · `:""}
                 片段 #{source.sourceOrdinal+1} · 来源 v{source.sourceRevision}</small>
               {source.needsReview&&<p className="retention-warning">原文已变化，以下是合并时保留的旧证据。</p>}
@@ -345,6 +346,11 @@ export default function KnowledgeGraph({onOpenSource}:{
             建立带证据节点
           </button>
         </form>}
+        {source&&source.documentId===docId&&source.ordinal===ordinal&&
+          <KnowledgeAIGraphDraft key={source.documentId+":"+source.ordinal+":"+source.revision}
+            passage={source} disabled={busy} onSaved={async node=>{
+              await refresh();selectNode(node);setNotice("已把人工核对的概念保存到本机图谱。");
+            }}/>}
       </section>
       <section className="panel">
         <div className="eyebrow">MANUAL RELATIONS</div><h2>建立节点关系</h2>

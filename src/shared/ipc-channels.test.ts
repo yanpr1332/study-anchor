@@ -28,6 +28,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "ai:project-source-grants",
       "ai:projects-list",
       "ai:review-card-cancel","ai:review-card-confirm","ai:review-card-prepare","ai:review-card-save",
+      "ai:graph-draft-cancel","ai:graph-draft-confirm","ai:graph-draft-prepare","ai:graph-draft-save",
       "ai:status",
       "app:desktop-reminder-set-enabled",
       "app:desktop-reminder-set-quiet",
@@ -250,6 +251,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
     expect(Object.values(IPC_CHANNELS).filter(x=>x.startsWith("ai:"))).toEqual([
       "ai:status","ai:connect","ai:disconnect","ai:prepare","ai:confirm","ai:cancel",
       "ai:plan-prepare","ai:plan-confirm","ai:plan-cancel",
+      "ai:graph-draft-prepare","ai:graph-draft-confirm","ai:graph-draft-save","ai:graph-draft-cancel",
       "ai:review-card-prepare","ai:review-card-confirm","ai:review-card-save","ai:review-card-cancel",
       "ai:goal-prepare","ai:goal-confirm","ai:goal-apply","ai:goal-cancel",
       "ai:project-knowledge-prepare","ai:project-knowledge-confirm","ai:project-knowledge-cancel",
