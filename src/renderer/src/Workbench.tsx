@@ -3,7 +3,7 @@ import type {FocusSummary,LocalTask} from "../../shared/local-model";
 import type {PlanBlock} from "../../shared/planning-model";
 import type {CalendarDisplayEvent} from "../../shared/canvas-calendar-model";
 import type {ReviewProgress,KnowledgeDocument} from "../../shared/knowledge-model";
-import type {CloudSessionStatus} from "../../shared/cloud-model";
+import type {CloudSessionStatus,MySharedTaskReference} from "../../shared/cloud-model";
 import type {CanvasConnectionStatus} from "../../shared/canvas-model";
 import type {MailSyncState} from "../../shared/mail-model";
 import type {AIStatus} from "../../shared/ai-model";
@@ -17,6 +17,7 @@ import {
 } from "./workbench-layout";
 import {workbenchTaskSummary,workbenchDaySchedule} from "./workbench-data";
 import {useWorkbenchDrag} from "./workbench-drag";
+import WorkbenchTeamTasks from "./WorkbenchTeamTasks";
 import WorkbenchPresets,{WORKBENCH_PRESET_LABELS} from "./WorkbenchPresets";
 import "./workbench.css";
 
@@ -49,6 +50,7 @@ type Props={
   refreshSignal:number;
   busy:boolean;
   onNavigate:(page:WorkbenchDestination)=>void;
+  onOpenSharedTask?:(task:MySharedTaskReference)=>void;
   onEditTask:(task:LocalTask)=>void;
   onCompleteTask:(task:LocalTask)=>void;
 };
@@ -78,7 +80,7 @@ function timestamp(value:string|null):string{
  * never uploads, modifies or caches private task/mail/team data itself. */
 export default function Workbench({
   tasks,summary,plannedBlocks,fixedEvents,version,runtime,refreshSignal,
-  busy,onNavigate,onEditTask,onCompleteTask,
+  busy,onNavigate,onEditTask,onCompleteTask,onOpenSharedTask,
 }:Props){
   const [layout,setLayout]=useState(()=>{
     try{
@@ -230,6 +232,9 @@ export default function Workbench({
           <p className="wb-intro">{sources.cloud.state==="ready"&&sources.cloud.value.authenticated?
             stateCopy(sources.workspaces,n=>"当前有权访问的小组："+n+" 个"):
             "登录后才能从已授权云端读取小组数量。"}</p>
+          {sources.cloud.state==="ready"&&sources.cloud.value.authenticated&&sources.cloud.value.userId&&
+            <WorkbenchTeamTasks key={sources.cloud.value.userId} accountId={sources.cloud.value.userId}
+              open={onOpenSharedTask??(()=>onNavigate("team"))}/>}
           <small>不会显示其他成员的私信、个人任务或邮箱内容。五人联机与 RLS 仍需真实验收。</small>
         </>;
       case "canvas":

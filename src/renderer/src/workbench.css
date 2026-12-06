@@ -73,3 +73,6 @@
 .wb-preset-preview h3{font-size:13px;margin:0}
 .wb-preset-preview h3:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:3px}
 .wb-preset-preview ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:7px 20px;margin:0;padding-left:23px;font-size:12px;color:var(--ink)}
+
+.wb-team-tasks{margin:12px 0 10px;padding-top:10px;border-top:1px solid var(--line)}
+.wb-team-tasks .wb-entries{max-height:290px;overflow-y:auto}

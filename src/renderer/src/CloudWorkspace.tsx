@@ -60,7 +60,10 @@ function timestamp(value:string):string {
  * Cloud data remains separate from local SQLite/Canvas/mail.
  * All calls use the signed-in user's JWT through Electron Main.
  */
-export default function CloudWorkspace() {
+export type TeamWorkspaceTarget={workspaceId:string;taskId:string};
+export default function CloudWorkspace({entry,onEntryConsumed}:{
+  entry?:TeamWorkspaceTarget|null;onEntryConsumed?:()=>void;
+}={}) {
   const [status,setStatus]=useState<CloudSessionStatus>(empty);
   const [projectUrl,setProjectUrl]=useState("");
   const [publishableKey,setPublishableKey]=useState("");
@@ -71,6 +74,8 @@ export default function CloudWorkspace() {
   const [joinCode,setJoinCode]=useState("");
   const [workspaces,setWorkspaces]=useState<SharedWorkspace[]>([]);
   const [selected,setSelected]=useState<string|null>(null);
+  const [dashboardTask,setDashboardTask]=useState<string|null>(null);
+  const dashboardRegion=useRef<HTMLElement|null>(null);
   const [members,setMembers]=useState<SharedMember[]>([]);
   const [messages,setMessages]=useState<SharedMessage[]>([]);
   const [tasks,setTasks]=useState<SharedTask[]>([]);
@@ -130,7 +135,7 @@ export default function CloudWorkspace() {
   const clearSelectedWorkspace=useCallback(()=>{
     selectedRef.current=null;
     workspaceFetchSeq.current++;
-    setSelected(null);setMembers([]);setMessages([]);setTasks([]);setInvite("");
+    setSelected(null);setMembers([]);setMessages([]);setTasks([]);setInvite("");setDashboardTask(null);
     setOlderMessages([]);setOlderTasks([]);setHistoryStatus(null);
     setWorkspaceLivePhase("revoked");
     setWorkspaceLastVerifiedAt(null);setWorkspaceRefreshFailed(false);
@@ -296,7 +301,7 @@ export default function CloudWorkspace() {
     await run(async()=>{
       const next=await window.desktop.cloud.logout();
       selectedRef.current=null;workspaceFetchSeq.current++;setWorkspaceLivePhase("stopped");
-      setStatus(next);setWorkspaces([]);setSelected(null);
+      setStatus(next);setWorkspaces([]);setSelected(null);setDashboardTask(null);
       setOlderMessages([]);setOlderTasks([]);setHistoryStatus(null);
       setMembers([]);setMessages([]);setTasks([]);setInvite("");
       setPersonalCandidates([]);setPersonalConflicts([]);setPersonalSyncResult(null);
@@ -337,6 +342,13 @@ export default function CloudWorkspace() {
       await refreshSelected(id);
     });
   }
+
+  useEffect(()=>{
+    if(!entry||!status.authenticated||busy||!workspaces.some(item=>item.id===entry.workspaceId))return;
+    setDashboardTask(entry.taskId);
+    onEntryConsumed?.();
+    void enterWorkspace(entry.workspaceId);
+  },[entry,status.authenticated,busy,workspaces,onEntryConsumed]);
 
   async function createWorkspace(event:FormEvent<HTMLFormElement>):Promise<void>{
     event.preventDefault();
@@ -604,6 +616,17 @@ export default function CloudWorkspace() {
   const tasksMore=historyStatus?.mode==="durable"&&
     (historyStatus.totalTasks??0)>visibleTasks.length;
 
+  useEffect(()=>{
+    if(!dashboardTask||!workspaceLastVerifiedAt||workspaceRefreshFailed||historyStatus?.rebuilding)return;
+    const element=document.getElementById("shared-task-"+dashboardTask);
+    if(element&&dashboardRegion.current?.contains(element)&&
+       visibleTasks.some(item=>item.id===dashboardTask&&item.assigned_to===status.userId)){
+      element.focus();
+      element.scrollIntoView({block:"nearest"});
+      setDashboardTask(null);
+    }else dashboardRegion.current?.scrollIntoView({block:"start"});
+  },[dashboardTask,workspaceLastVerifiedAt,workspaceRefreshFailed,historyStatus?.rebuilding,visibleTasks.length,status.userId]);
+
   const active=workspaces.find(item=>item.id===selected);
   const owner=members.some(member=>member.user_id===status.userId && member.role==="owner");
   const reviewOwner=members.find(member=>member.role==="owner");
@@ -668,7 +691,7 @@ export default function CloudWorkspace() {
           {workspaces.length ? <div className="cloud-workspace-list">
             {workspaces.map(item=><button key={item.id}
               className={selected===item.id ? "chip selected" : "chip"} aria-pressed={selected===item.id}
-              onClick={()=>void enterWorkspace(item.id)}>{item.name}</button>)}
+              onClick={()=>{setDashboardTask(null);void enterWorkspace(item.id);}}>{item.name}</button>)}
           </div> : <p className="empty-state">尚未加入工作空间。创建一个小组或使用邀请码加入。</p>}
           <form className="cloud-form" onSubmit={event=>void createWorkspace(event)}>
             <h3>创建新小组</h3>
@@ -749,11 +772,14 @@ export default function CloudWorkspace() {
                 <button className="primary-button" disabled={busy}>发送消息</button>
               </form>
             </section>
-            <section className="panel cloud-shared-tasks" aria-label="小组共享任务">
+            <section ref={dashboardRegion} className="panel cloud-shared-tasks" aria-label="小组共享任务">
               <div className="eyebrow">SHARED TASKS</div><h2>小组共享任务</h2>
               <label><input type="checkbox" checked={onlyMyTasks} disabled={!status.userId}
                 onChange={event=>setOnlyMyTasks(event.target.checked)}/> 只看我负责的任务（限已加载）</label>
-              {shownTasks.length ? <ul className="cloud-task-list">{shownTasks.map(item=><li key={item.id}>
+              {dashboardTask&&workspaceLastVerifiedAt&&!workspaceRefreshFailed&&!shownTasks.some(item=>item.id===dashboardTask&&item.assigned_to===status.userId)&&
+                <p role="status" className="privacy-note">工作台任务不在当前已加载列表中，可能已调整分配或需要加载历史任务。</p>}
+              {shownTasks.length ? <ul className="cloud-task-list">{shownTasks.map(item=><li key={item.id}
+                id={"shared-task-"+item.id} tabIndex={-1}>
                 {!item.review&&<input type="checkbox" checked={item.completed} disabled={busy||workspaceRefreshFailed}
                   onChange={()=>void toggleTask(item)} aria-label={`完成共享任务：${item.title}`} /> }
                 <div><strong className={item.completed?"done":""}>{item.title}</strong>
