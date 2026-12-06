@@ -234,6 +234,8 @@ export const IPC_CHANNELS = {
   cloudTeamFileSave: "cloud:team-file-save",
   cloudTeamFileWithdraw: "cloud:team-file-withdraw",
   cloudKnowledgePreview: "cloud:knowledge-share-preview",
+  cloudCollectionPreview: "cloud:knowledge-collection-preview",
+  cloudKnowledgeCollections: "cloud:knowledge-collections",
   cloudTeamKnowledgeEdit: "cloud:team-knowledge-edit",
   cloudTeamKnowledge: "cloud:team-knowledge",
   cloudTeamAvailability: "cloud:team-availability",

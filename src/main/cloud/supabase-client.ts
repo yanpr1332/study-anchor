@@ -3,6 +3,10 @@ import {
   type TeamFileChoice,type TeamFilesResult,type TeamFileItem,
 } from "../../shared/team-files";
 import type {TeamTaskAttachment,TeamTaskFileOption,TeamTaskAttachmentResult} from "../../shared/team-task-attachments";
+import {
+  COLLECTION_MIN_ENTRIES,COLLECTION_MAX_ENTRIES,COLLECTION_MAX_ACTIVE,COLLECTION_TITLE_LIMIT,COLLECTION_EXCERPT_LIMIT,
+  type CollectionText,type CollectionResult,type TeamKnowledgeCollection,type CollectionEntry,
+} from "../../shared/team-knowledge-collections";
 import {decodeTeamFile,teamFileDigest} from "../team-file-io";
 import {
   knowledgeShareKind,knowledgeShareAudience,TEAM_KNOWLEDGE_TEXT_LIMIT,TEAM_KNOWLEDGE_TITLE_LIMIT,
@@ -852,6 +856,54 @@ export class SharedCloudClient {
       response.filename!==name||typeof response.bytes!=="number"||response.sha256!==digest)
       throw Error("文件已变化，请刷新后重试。");
     return decodeTeamFile(response.base64,response.bytes,response.sha256);
+  }
+
+  async knowledgeCollections(workspaceInput:unknown,action:"list"|"share"|"withdraw",idInput?:unknown,
+    collection?:CollectionText):Promise<CollectionResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),self=requireUuid(this.currentUserId()).toLowerCase();
+    const id=action==="list"?null:requireUuid(idInput).toLowerCase(),epoch=this.authEpoch;
+    if((action==="share")!==Boolean(collection))throw Error("Invalid knowledge collection action");
+    const readText=(x:unknown,limit:number):string=>{
+      if(typeof x!=="string"||!x.trim()||x.length>limit*2||Array.from(x).length>limit)
+        throw Error("Malformed knowledge collection text");
+      return x;
+    };
+    try{
+      const raw=await this.rpc("ate_knowledge_collection",{p_workspace:workspace,p_action:action,p_id:id,
+        p_audience:collection?.audience??null,p_title:collection?.title??null,p_entries:collection?.entries??null});
+      const row=raw as Record<string,unknown>|null;
+      if(!row||row.workspaceId!==workspace||row.accountId!==self||row.changedId!==id||
+        !Array.isArray(row.items)||row.items.length>COLLECTION_MAX_ACTIVE)throw Error("Malformed collection scope");
+      const items:TeamKnowledgeCollection[]=row.items.map((item:unknown)=>{
+        if(!item||typeof item!=="object"||Array.isArray(item))throw Error("Malformed collection");
+        const x=item as Record<string,unknown>;
+        if(typeof x.createdAt!=="string"||!Number.isFinite(Date.parse(x.createdAt))||
+          !Array.isArray(x.entries)||x.entries.length<COLLECTION_MIN_ENTRIES||x.entries.length>COLLECTION_MAX_ENTRIES)
+          throw Error("Malformed collection entries");
+        const entries:CollectionEntry[]=x.entries.map((v:unknown)=>{
+          if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).sort().join(",")!=="excerpt,sourceKind,title")
+            throw Error("Invalid collection entry");
+          const e=v as Record<string,unknown>;
+          return {sourceKind:knowledgeShareKind(e.sourceKind),title:readText(e.title,TEAM_KNOWLEDGE_TITLE_LIMIT),
+            excerpt:readText(e.excerpt,COLLECTION_EXCERPT_LIMIT)};
+        });
+        return {id:requireUuid(x.id).toLowerCase(),authorId:requireUuid(x.authorId).toLowerCase(),
+          audience:knowledgeShareAudience(x.audience),title:readText(x.title,COLLECTION_TITLE_LIMIT),
+          createdAt:x.createdAt,entries};
+      });
+      if(new Set(items.map(x=>x.id)).size!==items.length)throw Error("Duplicate knowledge collection");
+      const saved=items.find(x=>x.id===id);
+      if((action==="share"&&(!collection||saved?.authorId!==self||saved.audience!==collection.audience||
+        saved.title!==collection.title||JSON.stringify(saved.entries)!==JSON.stringify(collection.entries)))||
+        (action==="withdraw"&&saved))return {kind:"unknown"};
+      return {kind:"ready",accountId:self,items};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      if(action==="share"&&e instanceof Error&&e.message==="Cloud request rejected (HTTP 409)")return {kind:"full"};
+      if(action==="list"||e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
+      return {kind:"unknown"};
+    }
   }
 
   async teamKnowledgeEdit(workspaceInput:unknown,input:unknown):Promise<TeamKnowledgeEditResult>{

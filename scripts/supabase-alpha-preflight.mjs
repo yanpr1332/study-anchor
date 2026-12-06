@@ -26,6 +26,7 @@ export const MIGRATIONS = Object.freeze([
   "20261213_ate_workspace_files.sql",
   "20261214_ate_workspace_task_attachments.sql",
   "20261215_ate_workspace_knowledge_editing.sql",
+  "20261216_ate_workspace_knowledge_collections.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -152,6 +153,13 @@ export function inspectMigrations(directory) {
     !/p_action='set_access' and v_share\.author_id<>v_actor/i.test(editableKnowledge) ||
     !/public\.ate_workspace_knowledge_share\(p_workspace,'list'/i.test(editableKnowledge)
   )) issues.push("team knowledge edit default, author-only grant, revision or legacy reader guard missing");
+  const collections = readText(directory, MIGRATIONS[18]);
+  if (collections && (
+    !/ate_workspace_knowledge_collections\s+enable\s+row\s+level\s+security/i.test(collections) ||
+    !/after\s+delete\s+on\s+public\.ate_workspace_members/i.test(collections) ||
+    !/withdrawn=true,title=null,entries=null/i.test(collections) ||
+    !/c\.audience=v_role/i.test(collections)
+  )) issues.push("knowledge collection isolation, audience or full withdrawal guard missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {

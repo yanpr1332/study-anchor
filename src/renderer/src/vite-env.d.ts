@@ -1,3 +1,4 @@
+import type {CollectionPreview,CollectionSelection,CollectionRequest,CollectionResult} from "../../shared/team-knowledge-collections";
 import type {TeamTaskAttachmentResult,TeamTaskAttachmentRequest} from "../../shared/team-task-attachments";
 import type {TeamFileAudience,TeamFileChoice,TeamFilesResult} from "../../shared/team-files";
 import type {TeamKnowledgeEditRequest,TeamKnowledgeEditResult,KnowledgeSharePreview,KnowledgeShareSelection,TeamKnowledgeRequest,TeamKnowledgeResult} from "../../shared/team-knowledge";
@@ -172,6 +173,8 @@ declare global {
         teamFileCancel:(id:string)=>Promise<void>;
         teamFileSave:(workspace:string,id:string,filename:string,digest:string)=>Promise<boolean>;
         teamFileWithdraw:(workspace:string,id:string)=>Promise<TeamFilesResult>;
+        knowledgeCollectionPreview:(workspace:string,input:CollectionSelection)=>Promise<CollectionPreview>;
+        knowledgeCollections:(workspace:string,input:CollectionRequest)=>Promise<CollectionResult>;
         teamKnowledgeEdit:(workspaceId:string,input:TeamKnowledgeEditRequest)=>Promise<TeamKnowledgeEditResult>;
         teamKnowledgePreview:(workspaceId:string,input:KnowledgeShareSelection)=>Promise<KnowledgeSharePreview>;
         teamKnowledge:(workspaceId:string,input:TeamKnowledgeRequest)=>Promise<TeamKnowledgeResult>;

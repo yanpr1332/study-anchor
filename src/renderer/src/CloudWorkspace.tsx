@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import TeamKnowledgeCollections from "./TeamKnowledgeCollections";
 import TeamTaskAttachments from "./TeamTaskAttachments";
 import TeamFiles from "./TeamFiles";
 import TeamKnowledge from "./TeamKnowledge";
@@ -857,6 +858,9 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
             {selected&&status.userId&&active&&workspaceLastVerifiedAt&&!workspaceRefreshFailed&&
               <TeamKnowledge key={status.userId+":"+selected} workspaceId={selected}
                 workspaceName={active.name} userId={status.userId} members={members}/>}
+            {selected&&status.userId&&active&&workspaceLastVerifiedAt&&!workspaceRefreshFailed&&
+              <TeamKnowledgeCollections key={"collections:"+status.userId+":"+selected} workspace={selected}
+                name={active.name} userId={status.userId}/>}
             {selected&&status.userId&&<TeamTaskCalendar key={status.userId+":"+selected}
               workspaceId={selected} userId={status.userId} tasks={visibleTasks} members={members}
               verified={Boolean(workspaceLastVerifiedAt)&&!workspaceRefreshFailed&&!historyStatus?.rebuilding}
