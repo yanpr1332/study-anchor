@@ -1,4 +1,5 @@
 import { useEffect,useState,type FormEvent } from "react";
+import KnowledgeAIGraphEdge from "./KnowledgeAIGraphEdge";
 import KnowledgeAIGraphDraft from "./KnowledgeAIGraphDraft";
 import GraphLinkSuggestions from "./GraphLinkSuggestions";
 import type { KnowledgeDocument,KnowledgePassage } from "../../shared/knowledge-model";
@@ -152,6 +153,8 @@ export default function KnowledgeGraph({onOpenSource}:{
   }
 
   const selected=graph.nodes.find(n=>n.id===selectedId);
+  const aiFrom=graph.nodes.find(n=>n.id===from&&!n.needsReview),aiTo=graph.nodes.find(n=>n.id===to&&!n.needsReview);
+  const linked=graph.edges.some(e=>(e.sourceId===from&&e.targetId===to)||(e.sourceId===to&&e.targetId===from));
   const currentDoc=docs.find(d=>d.id===docId);
   const visible=graph.nodes.slice(-24);
   const coords=new Map(visible.map((node,index)=>[
@@ -286,9 +289,22 @@ export default function KnowledgeGraph({onOpenSource}:{
           const edit=edgeEdit?.id===edge.id?edgeEdit:null;
           return <li key={edge.id}>
             <strong>{a?.title} — {relationText[edge.relation]} — {b?.title}</strong>
-            <small>{a?.documentTitle} ↔ {b?.documentTitle} · {edge.status==="confirmed"?"人工已确认":"待核验"}
+            <small>{a?.documentTitle} ↔ {b?.documentTitle} · {edge.status==="confirmed"?(edge.aiCitations?"AI 起草 · 人工确认":"人工已确认"):"待核验"}
               {a?.needsReview||b?.needsReview?" · 原文已改变":""}</small>
             {edge.note&&<p>{edge.note}</p>}
+            {edge.aiCitations&&<details className="kg-evidence">
+              <summary>查看起草时核对的原文证据</summary>
+              {edge.aiCitations.length<2&&<p className="retention-warning">一侧或两侧原始资料已删除。</p>}
+              {edge.aiCitations.map(citation=><div key={citation.side}>
+                <small>{citation.side==="source"?"原起点":"原终点"} · {citation.documentTitle} ·
+                  {citation.sourcePage?`第 ${citation.sourcePage} 页 · `:""}
+                  片段 #{citation.sourceOrdinal+1} · 版本 {citation.sourceRevision}</small>
+                <p>{citation.quote}</p>
+                {citation.needsReview?<p className="retention-warning">这是旧版引文，当前资料已更新。</p>:
+                  <button type="button" className="text-button" disabled={busy}
+                    onClick={()=>void onOpenSource(citation.documentId,citation.sourceOrdinal)}>打开此条原文</button>}
+              </div>)}
+            </details>}
             {edit?<form className="kb-card-form" aria-label="编辑知识关系" onSubmit={event=>void updateEdge(event)}>
               <label>关系类型<select value={edit.relation} disabled={busy||!canEdit}
                 onChange={e=>setEdgeEdit({...edit,relation:e.target.value as KnowledgeRelation})}>
@@ -374,6 +390,11 @@ export default function KnowledgeGraph({onOpenSource}:{
             确认并创建关系
           </button>
         </form>
+        {aiFrom&&aiTo&&aiFrom.id!==aiTo.id&&!linked&&<KnowledgeAIGraphEdge
+          key={aiFrom.id+":"+aiFrom.updatedAt+":"+aiTo.id+":"+aiTo.updatedAt}
+          source={aiFrom} target={aiTo} disabled={busy} onSaved={async()=>{
+            await refresh();setNotice("已保存人工核对的关系，两侧引文均留在本机。");
+          }}/>}
         <p className="privacy-note">来源文档不同也可关联，点击图谱节点可查看两侧来源。手工建立的关系为「已确认」，不是 AI 自动发现。</p>
       </section>
     </div>

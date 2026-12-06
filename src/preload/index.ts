@@ -1,6 +1,7 @@
 import type {ReviewMistake,ReviewMistakeSave} from "../shared/review-mistake-model";
 import type {AIReviewSelection,AIReviewDraft,AIReviewSave} from "../shared/knowledge-ai-card";
 import type {AIGraphSource,AIGraphDraft,AIGraphSave} from "../shared/knowledge-ai-graph";
+import type {AIGraphEdgePair,AIGraphEdgeDraft,AIGraphEdgeSave} from "../shared/knowledge-ai-graph-edge";
 import type {TaskCSVImportResult,TaskCSVExportResult} from "../shared/task-csv";
 import type {GoalApplyInput,GoalDraft,GoalInput} from "../shared/ai-goal-model";
 import type {ReviewTaskConfirm,ReviewTaskResult} from "../shared/review-task-model";
@@ -295,6 +296,12 @@ const desktopApi = Object.freeze({
     confirm: (approvalId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiConfirm,approvalId) as Promise<AIAnswer>,
     cancel: () => ipcRenderer.invoke(IPC_CHANNELS.aiCancel) as Promise<AIStatus>,
+    graphEdge:Object.freeze({
+      prepare:(input:AIGraphEdgePair)=>ipcRenderer.invoke(IPC_CHANNELS.aiGraphEdgePrepare,input) as Promise<AIPreview>,
+      confirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiGraphEdgeConfirm,id) as Promise<AIGraphEdgeDraft>,
+      save:(input:AIGraphEdgeSave)=>ipcRenderer.invoke(IPC_CHANNELS.aiGraphEdgeSave,input) as Promise<GraphEdge>,
+      cancel:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiGraphEdgeCancel,id) as Promise<{cancelled:true}>,
+    }),
     graphDraft:Object.freeze({
       prepare:(input:AIGraphSource)=>ipcRenderer.invoke(IPC_CHANNELS.aiGraphDraftPrepare,input) as Promise<AIPreview>,
       confirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiGraphDraftConfirm,id) as Promise<AIGraphDraft>,

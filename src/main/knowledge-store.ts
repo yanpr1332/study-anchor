@@ -23,11 +23,12 @@ import {
   passageHash,sameEmbeddingModel,MAX_EMBED_BATCH,MAX_LOCAL_EMBEDDINGS,NoOfflineVocabularyError,
   type LocalEmbeddingModel,type LocalEmbeddingProvider,
 } from "./knowledge-embeddings";
+import {GRAPH_EDGE_AI_ERRORS,parseGraphEdgePair} from "../shared/knowledge-ai-graph-edge";
 import {suggestCrossDocumentLinks} from "./knowledge-graph-suggestions";
 import {parseGraphNode,parseGraphNodeEdit,parseGraphEdge,parseGraphEdgeEdit,
   GRAPH_EDGE_EDIT_CHANGED,GRAPH_EDGE_EDIT_DUPLICATE,GRAPH_EDGE_EDIT_UNAVAILABLE,
   parseGraphMerge,parseGraphMergeConfirm,GRAPH_MERGE_CHANGED,GRAPH_MERGE_CONFLICT,GRAPH_MERGE_STALE,
-  type GraphMergePreview,type GraphMergedSource,type GraphLinkSuggestion,parseGraphLinkConfirm,GRAPH_LINK_CHANGED,
+  type GraphMergePreview,type GraphMergedSource,type GraphLinkSuggestion,type GraphEdgeCitation,parseGraphLinkConfirm,GRAPH_LINK_CHANGED,
   type KnowledgeGraphSnapshot,type GraphNode,type GraphEdge} from "../shared/knowledge-graph-model";
 
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
@@ -346,6 +347,28 @@ export class KnowledgeStore {
           );
           CREATE INDEX knowledge_graph_ai_origins_owner ON knowledge_graph_ai_origins(owner_node_id);
           PRAGMA user_version=10;
+        `);
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
+    }
+    if(version<=10){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        this.db.exec(`
+          CREATE TABLE knowledge_graph_ai_edges(
+            edge_id TEXT PRIMARY KEY REFERENCES knowledge_graph_edges(id) ON DELETE CASCADE
+          );
+          CREATE TABLE knowledge_graph_ai_edge_sources(
+            edge_id TEXT NOT NULL REFERENCES knowledge_graph_ai_edges(edge_id) ON DELETE CASCADE,
+            side TEXT NOT NULL CHECK(side IN ('source','target')),
+            document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+            source_ordinal INTEGER NOT NULL,
+            source_revision INTEGER NOT NULL,
+            source_page INTEGER,
+            quote TEXT NOT NULL,
+            PRIMARY KEY(edge_id,side)
+          );
+          PRAGMA user_version=11;
         `);
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");throw error;}
@@ -964,6 +987,18 @@ export class KnowledgeStore {
         ...(archived.has(n.id)?{mergedSources:archived.get(n.id)}:{}),
         ...(aiIds.has(n.id)?{fromAI:true as const}:{}),
       } satisfies GraphNode));
+    const edgeCitations=new Map((this.db.prepare("SELECT edge_id FROM knowledge_graph_ai_edges").all() as
+      Array<{edge_id:string}>).map(e=>[e.edge_id,[] as GraphEdgeCitation[]]));
+    for(const row of this.db.prepare(`SELECT v.*,d.title AS document_title,d.revision AS current_revision
+      FROM knowledge_graph_ai_edge_sources v JOIN knowledge_documents d ON d.id=v.document_id
+      ORDER BY v.side`).all() as unknown as Array<{
+      edge_id:string;side:GraphEdgeCitation["side"];document_id:string;document_title:string;
+      source_ordinal:number;source_revision:number;source_page:number|null;quote:string;current_revision:number;
+    }>){
+      edgeCitations.get(row.edge_id)?.push({side:row.side,documentId:row.document_id,documentTitle:row.document_title,
+        sourceRevision:row.source_revision,sourceOrdinal:row.source_ordinal,sourcePage:row.source_page,
+        quote:row.quote,needsReview:row.current_revision!==row.source_revision});
+    }
     const edges=(this.db.prepare(`SELECT * FROM knowledge_graph_edges ORDER BY created_at,id`)
       .all() as unknown as Array<{
         id:string;source_id:string;target_id:string;relation:GraphEdge["relation"];
@@ -971,6 +1006,7 @@ export class KnowledgeStore {
       }>).map(e=>({
         id:e.id,sourceId:e.source_id,targetId:e.target_id,
         relation:e.relation,note:e.note,status:e.status,createdAt:e.created_at,
+        ...(edgeCitations.has(e.id)?{aiCitations:edgeCitations.get(e.id)}:{}),
       } satisfies GraphEdge));
     return {nodes,edges};
   }
@@ -1083,6 +1119,37 @@ export class KnowledgeStore {
       const candidate=this.previewGraphLinks(edge.sourceId).find(p=>p.target.id===edge.targetId);
       if(!candidate||candidate.fingerprint!==fingerprint)throw Error(GRAPH_LINK_CHANGED);
       const saved=this.createGraphEdge(edge);
+      this.db.exec("COMMIT");
+      return saved;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+
+  readGraphAIEndpoints(raw:unknown):readonly [GraphNode,GraphNode]{
+    const {sourceId,targetId}=parseGraphEdgePair(raw),{nodes,edges}=this.graph();
+    const source=nodes.find(n=>n.id===sourceId),target=nodes.find(n=>n.id===targetId);
+    if(!source||!target||source.needsReview||target.needsReview)throw Error(GRAPH_EDGE_AI_ERRORS.changed);
+    for(const node of [source,target]){
+      const current=this.getPassage(node.documentId,node.sourceOrdinal);
+      if(current.revision!==node.sourceRevision||current.pageNumber!==node.sourcePage||
+        !current.body.includes(node.evidence))throw Error(GRAPH_EDGE_AI_ERRORS.changed);
+    }
+    if(edges.some(e=>(e.sourceId===sourceId&&e.targetId===targetId)||
+      (e.sourceId===targetId&&e.targetId===sourceId)))throw Error(GRAPH_EDGE_AI_ERRORS.changed);
+    return [source,target];
+  }
+  createGraphEdgeFromAI(raw:unknown,quotes:readonly [string,string],now=new Date()):GraphEdge{
+    const {sourceId,targetId,relation,note}=parseGraphEdge(raw);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const nodes=this.readGraphAIEndpoints({sourceId,targetId});
+      if(quotes.length!==2||!quotes.every((q,i)=>typeof q==="string"&&q.trim()&&q.length<=200&&nodes[i].evidence.includes(q)))
+        throw Error(GRAPH_EDGE_AI_ERRORS.invalid);
+      const edge=this.createGraphEdge({sourceId,targetId,relation,note},now);
+      this.db.prepare("INSERT INTO knowledge_graph_ai_edges(edge_id) VALUES(?)").run(edge.id);
+      const insert=this.db.prepare(`INSERT INTO knowledge_graph_ai_edge_sources(edge_id,side,document_id,
+        source_ordinal,source_revision,source_page,quote) VALUES(?,?,?,?,?,?,?)`);
+      nodes.forEach((n,i)=>insert.run(edge.id,i===0?"source":"target",n.documentId,n.sourceOrdinal,n.sourceRevision,n.sourcePage,quotes[i]));
+      const saved=this.graph().edges.find(e=>e.id===edge.id)!;
       this.db.exec("COMMIT");
       return saved;
     }catch(error){this.db.exec("ROLLBACK");throw error;}

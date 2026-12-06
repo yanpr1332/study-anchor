@@ -166,7 +166,7 @@ describe("ALPHA-KB-005A persisted local vectors and revision-safe search",()=>{
     importText(store,"/archive.md","Archive","Local import survives");
     close(store);
     const old=new DatabaseSync(path);
-    old.exec("DROP TABLE knowledge_graph_ai_origins; DROP TABLE knowledge_graph_merged_sources; DROP TABLE knowledge_review_mistakes; ALTER TABLE knowledge_cards DROP COLUMN distractors_json; DROP TABLE knowledge_card_evidence_history; DROP TABLE knowledge_vector_skips; DROP TABLE knowledge_vectors; DROP TABLE knowledge_vector_config; PRAGMA user_version=3");
+    old.exec("DROP TABLE knowledge_graph_ai_edge_sources; DROP TABLE knowledge_graph_ai_edges; DROP TABLE knowledge_graph_ai_origins; DROP TABLE knowledge_graph_merged_sources; DROP TABLE knowledge_review_mistakes; ALTER TABLE knowledge_cards DROP COLUMN distractors_json; DROP TABLE knowledge_card_evidence_history; DROP TABLE knowledge_vector_skips; DROP TABLE knowledge_vectors; DROP TABLE knowledge_vector_config; PRAGMA user_version=3");
     old.close();
     const reopened=new KnowledgeStore(path);stores.push(reopened);
     expect(reopened.embeddingStatus()).toMatchObject({model:null,indexed:0,total:1});
