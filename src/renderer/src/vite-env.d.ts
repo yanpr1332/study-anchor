@@ -1,3 +1,4 @@
+import type {TeamFileAudience,TeamFileChoice,TeamFilesResult} from "../../shared/team-files";
 import type {KnowledgeSharePreview,KnowledgeShareSelection,TeamKnowledgeRequest,TeamKnowledgeResult} from "../../shared/team-knowledge";
 import type {ReviewMistake,ReviewMistakeSave} from "../../shared/review-mistake-model";
 import type {AIReviewSelection,AIReviewDraft,AIReviewSave} from "../../shared/knowledge-ai-card";
@@ -162,6 +163,12 @@ declare global {
         createTask: (workspaceId: string, input: SharedTaskInput) => Promise<SharedTask>;
         claimTask:(workspaceId:string,taskId:string)=>Promise<SharedTaskClaimResult>;
         mySharedTasks:()=>Promise<MySharedTaskPreview>;
+        teamFiles:(workspace:string)=>Promise<TeamFilesResult>;
+        teamFilePick:(workspace:string,folder:string|null,audience:TeamFileAudience)=>Promise<TeamFileChoice|null>;
+        teamFileConfirm:(workspace:string,id:string)=>Promise<TeamFilesResult>;
+        teamFileCancel:(id:string)=>Promise<void>;
+        teamFileSave:(workspace:string,id:string,filename:string,digest:string)=>Promise<boolean>;
+        teamFileWithdraw:(workspace:string,id:string)=>Promise<TeamFilesResult>;
         teamKnowledgePreview:(workspaceId:string,input:KnowledgeShareSelection)=>Promise<KnowledgeSharePreview>;
         teamKnowledge:(workspaceId:string,input:TeamKnowledgeRequest)=>Promise<TeamKnowledgeResult>;
         teamAvailability:(workspaceId:string,from:string,until:string,request:TeamAvailabilityRequest)=>Promise<TeamAvailabilityResult>;

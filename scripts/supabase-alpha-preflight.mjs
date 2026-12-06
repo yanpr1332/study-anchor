@@ -23,6 +23,7 @@ export const MIGRATIONS = Object.freeze([
   "20261210_ate_workspace_availability.sql",
   "20261211_ate_workspace_task_participants.sql",
   "20261212_ate_workspace_knowledge_shares.sql",
+  "20261213_ate_workspace_files.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -126,6 +127,13 @@ export function inspectMigrations(directory) {
     !/s\.audience=v_role/i.test(knowledge) ||
     !/withdrawn\s*=\s*true,title\s*=\s*null,excerpt\s*=\s*null/i.test(knowledge)
   )) issues.push("team knowledge table isolation, audience or withdrawal guard missing");
+  const teamFiles = readText(directory, MIGRATIONS[15]);
+  if (teamFiles && (
+    !/ate_workspace_files\s+enable\s+row\s+level\s+security/i.test(teamFiles) ||
+    !/revoke\s+all\s+on\s+public\.ate_workspace_files\s+from\s+public,anon,authenticated/i.test(teamFiles) ||
+    !/v_digest<>p_digest/i.test(teamFiles) || !/withdrawn=true,folder=null,filename=null,content=null/i.test(teamFiles) ||
+    !/workspace_id=p_workspace and user_id=v_actor/i.test(teamFiles)
+  )) issues.push("team file RLS, group scope, integrity or withdrawal guard missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {
