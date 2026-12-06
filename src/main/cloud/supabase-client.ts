@@ -19,7 +19,7 @@ import {
   requireInvite, requireUuid, requireWorkspaceName, parseCloudTask,
   validateCloudProject,
   type CloudSessionStatus, type SharedMember, type SharedMessage,
-  type SharedTask, type SharedTaskClaimResult, type SharedTaskReview,
+  type SharedTask, type SharedTaskClaimResult, type SharedTaskReview, parseSharedTaskLeadRequest, type SharedTaskLeadResult,
   type SharedTaskReviewEvent, type SharedTaskReviewResult, type MySharedTaskPreview,
   type SharedTaskComment, type SharedTaskCommentCursor, type SharedTaskCommentResult, type SharedChecklistResult, type SharedChecklistItem, type SharedMilestone, type SharedMilestoneResult, type TeamAvailabilityResult, type TeamAvailabilitySlot, type SharedTaskParticipantsResult, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
 } from "../../shared/cloud-model";
@@ -554,6 +554,25 @@ export class SharedCloudClient {
     if(!Array.isArray(created) || created.length!==1)
       throw Error("Cloud did not confirm the shared task");
     return created[0] as SharedTask;
+  }
+
+  async reassignTaskLead(workspaceInput:unknown,input:unknown):Promise<SharedTaskLeadResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),request=parseSharedTaskLeadRequest(input),epoch=this.authEpoch;
+    try{
+      const result=await this.rpc("ate_reassign_workspace_task",{
+        p_workspace:workspace,p_task:request.taskId,p_expected_assignee:request.expectedAssignee,
+        p_expected_updated:request.expectedUpdated,p_expected_revision:request.expectedRevision,p_assignee:request.assignee,
+      }) as {workspaceId?:unknown;taskId?:unknown;outcome?:unknown;assignedTo?:unknown}|null;
+      if(result?.workspaceId!==workspace||result.taskId!==request.taskId)return {status:"unknown"};
+      if(result.outcome==="locked"||result.outcome==="stale")return {status:result.outcome};
+      if(result.outcome==="updated"&&result.assignedTo===request.assignee)return {status:"updated"};
+      return {status:"unknown"};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {status:"unavailable"};
+      if(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
+      return {status:"unknown"};
+    }
   }
 
   async claimTask(workspaceId:unknown,taskId:unknown):Promise<SharedTaskClaimResult>{

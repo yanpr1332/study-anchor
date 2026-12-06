@@ -219,6 +219,7 @@ export const IPC_CHANNELS = {
   cloudTasks: "cloud:tasks",
   cloudMySharedTasks: "cloud:my-shared-tasks",
   cloudCreateTask: "cloud:create-task",
+  cloudReassignTaskLead: "cloud:reassign-task-lead",
   cloudClaimTask: "cloud:claim-task",
   cloudMarkTask: "cloud:mark-task",
   cloudTaskReview: "cloud:task-review",

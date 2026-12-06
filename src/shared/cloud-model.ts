@@ -38,6 +38,27 @@ export interface SharedWorkspaceSnapshot {
 }
 
 /** Claimed means an exact current-user result row was actually acknowledged. */
+export type SharedTaskLeadRequest={
+  taskId:string;expectedAssignee:string|null;expectedUpdated:string;expectedRevision:number|null;assignee:string|null;
+};
+export type SharedTaskLeadResult={status:"updated"|"stale"|"locked"|"unavailable"|"unknown"};
+
+export function parseSharedTaskLeadRequest(input:unknown):SharedTaskLeadRequest{
+  if(!input||typeof input!=="object"||Array.isArray(input)||
+    Object.keys(input).sort().join(",")!=="assignee,expectedAssignee,expectedRevision,expectedUpdated,taskId")
+    throw Error("Invalid task reassignment");
+  const r=input as Record<string,unknown>;
+  if(typeof r.expectedUpdated!=="string"||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(r.expectedUpdated)||
+    !Number.isFinite(Date.parse(r.expectedUpdated)))throw Error("Invalid task snapshot timestamp");
+  if(r.expectedRevision!==null&&
+    (typeof r.expectedRevision!=="number"||!Number.isInteger(r.expectedRevision)||r.expectedRevision<0||r.expectedRevision>2147483647))
+    throw Error("Invalid task review revision");
+  const uuid=(v:unknown)=>v===null?null:requireUuid(v).toLowerCase();
+  return {taskId:requireUuid(r.taskId).toLowerCase(),assignee:uuid(r.assignee),
+    expectedAssignee:uuid(r.expectedAssignee),expectedUpdated:r.expectedUpdated,expectedRevision:r.expectedRevision};
+}
+
 export type SharedTaskClaimResult={status:"claimed"|"unavailable"|"unknown"};
 export type SharedTaskReviewState="ready"|"submitted"|"returned"|"approved";
 /** A current-user reference, never a copied personal task. */

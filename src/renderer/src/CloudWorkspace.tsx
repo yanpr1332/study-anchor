@@ -6,6 +6,7 @@ import TeamFiles from "./TeamFiles";
 import TeamKnowledge from "./TeamKnowledge";
 import PersonalFilesPanel from "./PersonalFilesPanel";
 import TeamTaskCalendar from "./TeamTaskCalendar";
+import TeamTaskLead from "./TeamTaskLead";
 import TeamTaskReview from "./TeamTaskReview";
 import TeamTaskComments from "./TeamTaskComments";
 import TeamTaskChecklist from "./TeamTaskChecklist";
@@ -905,6 +906,24 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
                   aria-label={`认领共享任务：${item.title}`} disabled={busy||workspaceRefreshFailed}
                   onClick={()=>void claimTask(item)}>认领给我</button>}
                 {status.userId&&!workspaceRefreshFailed&&workspaceLastVerifiedAt&&<>
+                  {owner&&!item.completed&&(!item.review||item.review.state==="ready"||item.review.state==="returned")&&
+                    <TeamTaskLead key={"lead:"+status.userId+":"+item.workspace_id+":"+item.id}
+                      task={item} members={members} disabled={busy}
+                      onResult={async(status)=>{
+                        if(selectedRef.current!==item.workspace_id)return;
+                        const labels={
+                          updated:"主负责人已更新。",
+                          stale:"小组任务已变化，请刷新后重新选择。",
+                          locked:"任务已提交验收或完成，不能更换主负责人。",
+                          unavailable:"当前测试项目未启用重新指派。",
+                          unknown:"没有收到重新指派确认。请先核对小组任务，不要直接重试。",
+                        };
+                        setNotice(labels[status]);
+                        if(status==="unavailable")return;
+                        setOlderTasks([]);
+                        try{await refreshSelected(item.workspace_id);}
+                        catch{if(selectedRef.current===item.workspace_id)setNotice(labels[status]+" 暂未从云端刷新。");}
+                      }} />}
                   {item.participantIds!==undefined&&<TeamTaskParticipants
                     key={"participants:"+status.userId+":"+item.id}
                     task={item} members={members} busy={busy}

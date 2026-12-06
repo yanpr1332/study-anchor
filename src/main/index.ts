@@ -2063,6 +2063,10 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return sharedCloud.createTask(workspaceId, input);
   });
+  handle(IPC_CHANNELS.cloudReassignTaskLead,(event,workspace:unknown,input:unknown)=>{
+    requireTrustedSender(event);
+    return sharedCloud.reassignTaskLead(workspace,input);
+  });
   handle(IPC_CHANNELS.cloudClaimTask,(event,workspaceId:unknown,taskId:unknown)=>{
     requireTrustedSender(event);
     return sharedCloud.claimTask(workspaceId,taskId);

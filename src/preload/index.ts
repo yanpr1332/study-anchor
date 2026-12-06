@@ -40,7 +40,7 @@ import type {
 } from "../shared/personal-file-sync";
 import type {
   CloudCredentials, CloudProjectConfig, CloudSessionStatus,
-  SharedWorkspace, SharedMember, SharedMessage, SharedTextDraft, SharedTextSendResult, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult, SharedChecklistRequest, SharedChecklistResult, SharedMilestoneRequest, SharedMilestoneResult, TeamAvailabilityRequest, TeamAvailabilityResult, SharedTaskParticipantsResult,
+  SharedWorkspace, SharedMember, SharedMessage, SharedTextDraft, SharedTextSendResult, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskLeadRequest, SharedTaskLeadResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult, SharedChecklistRequest, SharedChecklistResult, SharedMilestoneRequest, SharedMilestoneResult, TeamAvailabilityRequest, TeamAvailabilityResult, SharedTaskParticipantsResult,
   SharedWorkspaceSnapshot, WorkspaceLiveUpdate,
 } from "../shared/cloud-model";
 import type {
@@ -229,6 +229,8 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.cloudTasks, workspaceId) as Promise<SharedTask[]>,
     createTask: (workspaceId: string, input: SharedTaskInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudCreateTask, workspaceId, input) as Promise<SharedTask>,
+    reassignTaskLead:(workspace:string,input:SharedTaskLeadRequest)=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudReassignTaskLead,workspace,input) as Promise<SharedTaskLeadResult>,
     claimTask:(workspaceId:string,taskId:string)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudClaimTask,workspaceId,taskId) as Promise<SharedTaskClaimResult>,
     mySharedTasks:()=>ipcRenderer.invoke(IPC_CHANNELS.cloudMySharedTasks) as Promise<MySharedTaskPreview>,
