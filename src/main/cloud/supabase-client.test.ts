@@ -116,6 +116,45 @@ describe("Supabase candidate: individual JWT + RLS REST boundaries",()=>{
     expect(fetcher).toHaveBeenCalledTimes(4);
   });
 
+  it("verifies exact text receipts and permits a same-ID retry after a lost response",async()=>{
+    const draft={id:taskId,body:"Group notes"};
+    const message={id:draft.id,workspace_id:workspace,author_id:userId,body:draft.body,
+      created_at:"2026-12-06T00:00:00Z"};
+    const requestBodies:unknown[]=[];
+    let mode:"timeout"|"success"|"not-deployed"|"wrong-receipt"|"denied"="timeout";
+    const fetcher=vi.fn(async(url:string,init:RequestInit)=>{
+      if(url.includes("/auth/v1/"))return new Response(JSON.stringify({
+        access_token:"text-jwt",refresh_token:"refresh",expires_in:3600,
+        user:{id:userId,email:"member@example.edu"},
+      }));
+      expect(url).toBe(projectUrl+"/rest/v1/rpc/ate_send_workspace_text_message");
+      expect((init.headers as Record<string,string>).Authorization).toBe("Bearer text-jwt");
+      requestBodies.push(JSON.parse(init.body as string));
+      if(mode==="timeout")throw Error("lost response");
+      if(mode==="not-deployed")return new Response(null,{status:404});
+      if(mode==="denied")return new Response(null,{status:403});
+      return new Response(JSON.stringify({accountId:userId,message:mode==="wrong-receipt"
+        ?{...message,workspace_id:memberId}:message}));
+    });
+    const cloud=new SharedCloudClient(fetcher);
+    cloud.configure({projectUrl,publishableKey});
+    await expect(cloud.sendMessage(workspace,draft)).rejects.toThrow("Log in");
+    await cloud.login({email:"member@example.edu",password:"strong-password"});
+    await expect(cloud.sendMessage(workspace,{...draft,author:memberId})).rejects.toThrow("Invalid");
+    expect(await cloud.sendMessage(workspace,draft)).toEqual({kind:"unknown"});
+    mode="success";
+    expect(await cloud.sendMessage(workspace,draft)).toEqual({kind:"sent",message});
+    mode="wrong-receipt";
+    expect(await cloud.sendMessage(workspace,draft)).toEqual({kind:"unknown"});
+    mode="not-deployed";
+    expect(await cloud.sendMessage(workspace,draft)).toEqual({kind:"unavailable"});
+    mode="denied";
+    await expect(cloud.sendMessage(workspace,draft)).rejects.toThrow("authorization failed");
+    expect(requestBodies).toEqual(Array.from({length:5},()=>({
+      p_workspace:workspace,p_message:draft.id,p_body:draft.body,
+    })));
+  });
+
   it("shared task mutation sends only user-owned fields via RLS-protected REST",async()=>{
     const fetcher=vi.fn(async(url:string,init:RequestInit)=>{
       if(url.includes("/auth/v1/"))return new Response(JSON.stringify({

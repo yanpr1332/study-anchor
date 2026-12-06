@@ -40,7 +40,7 @@ import type {
 } from "../shared/personal-file-sync";
 import type {
   CloudCredentials, CloudProjectConfig, CloudSessionStatus,
-  SharedWorkspace, SharedMember, SharedMessage, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult, SharedChecklistRequest, SharedChecklistResult, SharedMilestoneRequest, SharedMilestoneResult, TeamAvailabilityRequest, TeamAvailabilityResult, SharedTaskParticipantsResult,
+  SharedWorkspace, SharedMember, SharedMessage, SharedTextDraft, SharedTextSendResult, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult, SharedChecklistRequest, SharedChecklistResult, SharedMilestoneRequest, SharedMilestoneResult, TeamAvailabilityRequest, TeamAvailabilityResult, SharedTaskParticipantsResult,
   SharedWorkspaceSnapshot, WorkspaceLiveUpdate,
 } from "../shared/cloud-model";
 import type {
@@ -223,8 +223,8 @@ const desktopApi = Object.freeze({
       ipcRenderer.on(IPC_CHANNELS.cloudWorkspaceLiveUpdated,handler);
       return ()=>ipcRenderer.removeListener(IPC_CHANNELS.cloudWorkspaceLiveUpdated,handler);
     },
-    sendMessage: (workspaceId: string, body: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.cloudSendMessage, workspaceId, body) as Promise<SharedMessage>,
+    sendMessage: (workspaceId: string, draft:SharedTextDraft) =>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudSendMessage,workspaceId,draft) as Promise<SharedTextSendResult>,
     tasks: (workspaceId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudTasks, workspaceId) as Promise<SharedTask[]>,
     createTask: (workspaceId: string, input: SharedTaskInput) =>

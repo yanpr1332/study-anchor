@@ -112,6 +112,18 @@ export function requireCloudMessage(input:unknown):string {
     throw Error("Message must have 1–2000 characters");
   return input.trim();
 }
+export type SharedTextDraft = {id:string;body:string};
+export type SharedTextSendResult =
+  | {kind:"sent";message:SharedMessage}
+  | {kind:"unknown"|"unavailable"};
+
+export function parseSharedTextDraft(input:unknown):SharedTextDraft{
+  if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join(",")!=="body,id")
+    throw Error("Invalid text message draft");
+  const {id,body}=input as Record<string,unknown>;
+  return {id:requireUuid(id).toLowerCase(),body:requireCloudMessage(body)};
+}
+
 export function requireInvite(input:unknown):string {
   if(typeof input!=="string" || !/^[0-9a-f]{48}$/.test(input))
     throw Error("Invalid workspace invitation");
