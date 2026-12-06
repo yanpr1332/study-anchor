@@ -77,6 +77,11 @@ export type SharedMilestoneRequest={kind:"list"}|{kind:"add";id:string;title:str
   {kind:"set";id:string;completed:boolean;revision:number};
 export type SharedMilestoneResult={kind:"ready";editable:boolean;items:SharedMilestone[]}|
   {kind:"unavailable"}|{kind:"unknown"};
+export interface TeamAvailabilitySlot {id:string;userId:string;startsAt:string;endsAt:string;}
+export type TeamAvailabilityRequest={kind:"list"}|{kind:"share";id:string;startsAt:string;endsAt:string}|
+  {kind:"withdraw";id:string};
+export type TeamAvailabilityResult={kind:"ready";accountId:string;items:TeamAvailabilitySlot[]}|
+  {kind:"unavailable"}|{kind:"unknown"};
 export interface SharedTaskInput {
   title:string;dueDate?:string|null;assignedTo?:string|null;reviewRequired?:boolean;
 }

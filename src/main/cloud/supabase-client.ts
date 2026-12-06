@@ -5,7 +5,7 @@ import {
   type CloudSessionStatus, type SharedMember, type SharedMessage,
   type SharedTask, type SharedTaskClaimResult, type SharedTaskReview,
   type SharedTaskReviewEvent, type SharedTaskReviewResult, type MySharedTaskPreview,
-  type SharedTaskComment, type SharedTaskCommentCursor, type SharedTaskCommentResult, type SharedChecklistResult, type SharedChecklistItem, type SharedMilestone, type SharedMilestoneResult, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
+  type SharedTaskComment, type SharedTaskCommentCursor, type SharedTaskCommentResult, type SharedChecklistResult, type SharedChecklistItem, type SharedMilestone, type SharedMilestoneResult, type TeamAvailabilityResult, type TeamAvailabilitySlot, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
 } from "../../shared/cloud-model";
 import {workspaceCursor} from "../../shared/workspace-history-contract";
 import {
@@ -655,6 +655,57 @@ export class SharedCloudClient {
       if(this.authEpoch!==epoch)throw e;
       if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
       if(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
+      return {kind:"unknown"};
+    }
+  }
+
+  async teamAvailability(workspaceInput:unknown,fromInput:unknown,untilInput:unknown,input:unknown):
+    Promise<TeamAvailabilityResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),self=requireUuid(this.currentUserId()).toLowerCase();
+    const instant=(value:unknown):string=>{
+      if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)||
+        !Number.isFinite(Date.parse(value)))throw Error("Invalid availability time");
+      return new Date(value).toISOString();
+    };
+    const from=instant(fromInput),until=instant(untilInput),windowMs=Date.parse(until)-Date.parse(from);
+    if(windowMs<6*86400000||windowMs>8*86400000)throw Error("Invalid availability window");
+    if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid availability request");
+    const v=input as Record<string,unknown>,kind=v.kind,keys=Object.keys(v);
+    let id:string|null=null,start:string|null=null,end:string|null=null;
+    if(kind==="list"&&keys.length===1){
+      // Read-only branch. No calendar entries are supplied or read.
+    }else if(kind==="share"&&keys.every(k=>["kind","id","startsAt","endsAt"].includes(k))){
+      id=requireUuid(v.id).toLowerCase();start=instant(v.startsAt);end=instant(v.endsAt);
+      if(start<from||end>until||end<=start||Date.parse(end)-Date.parse(start)>8*3600000)
+        throw Error("Invalid availability slot");
+    }else if(kind==="withdraw"&&keys.every(k=>["kind","id"].includes(k))){
+      id=requireUuid(v.id).toLowerCase();
+    }else throw Error("Invalid availability action");
+    const epoch=this.authEpoch;
+    try{
+      const raw=await this.call("rest/v1/rpc/ate_team_availability_window","POST",{
+        p_workspace:workspace,p_from:from,p_until:until,p_action:kind,p_id:id,p_start:start,p_end:end,
+      });
+      if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Malformed availability response");
+      const row=raw as Record<string,unknown>;
+      if(row.workspaceId!==workspace||row.accountId!==self||instant(row.from)!==from||instant(row.until)!==until||
+        row.changedId!==id||!Array.isArray(row.items)||row.items.length>100)throw Error("Malformed availability response");
+      const items:TeamAvailabilitySlot[]=row.items.map((item:unknown)=>{
+        if(!item||typeof item!=="object"||Array.isArray(item))throw Error("Malformed availability slot");
+        const x=item as Record<string,unknown>,startsAt=instant(x.startsAt),endsAt=instant(x.endsAt);
+        if(startsAt>=until||endsAt<=from||endsAt<=startsAt||Date.parse(endsAt)-Date.parse(startsAt)>8*3600000)
+          throw Error("Malformed availability slot");
+        return {id:requireUuid(x.id),userId:requireUuid(x.userId),startsAt,endsAt};
+      });
+      if(new Set(items.map(x=>x.id)).size!==items.length)throw Error("Duplicate availability slots");
+      const changed=items.find(item=>item.id===id);
+      if((kind==="share"&&(changed?.userId!==self||changed.startsAt!==start||changed.endsAt!==end))||
+        (kind==="withdraw"&&changed))return {kind:"unknown"};
+      return {kind:"ready",accountId:self,items};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      if(kind==="list"||(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message)))throw e;
       return {kind:"unknown"};
     }
   }

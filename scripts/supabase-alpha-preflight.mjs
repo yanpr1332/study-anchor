@@ -20,6 +20,7 @@ export const MIGRATIONS = Object.freeze([
   "20261207_ate_workspace_task_comments.sql",
   "20261208_ate_workspace_task_checklist.sql",
   "20261209_ate_workspace_milestones.sql",
+  "20261210_ate_workspace_availability.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -104,6 +105,12 @@ export function inspectMigrations(directory) {
     !/role\s*=\s*'owner'/i.test(milestones) ||
     !/revision\s*=\s*p_revision/i.test(milestones)
   )) issues.push("team milestones RLS, owner or version check missing");
+  const availability = readText(directory, MIGRATIONS[12]);
+  if (availability && (
+    !/ate_workspace_availability\s+enable\s+row\s+level\s+security/i.test(availability) ||
+    !/after\s+delete\s+on\s+public\.ate_workspace_members/i.test(availability) ||
+    !/withdrawn\s*=\s*true,starts_at\s*=\s*null,ends_at\s*=\s*null/i.test(availability)
+  )) issues.push("team availability RLS, membership or withdrawal guard missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {
