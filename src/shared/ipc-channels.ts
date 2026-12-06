@@ -225,6 +225,8 @@ export const IPC_CHANNELS = {
   cloudTaskChecklist: "cloud:task-checklist",
   cloudTaskParticipants: "cloud:task-participants",
   cloudMilestoneWeek: "cloud:milestone-week",
+  cloudTaskAttachments: "cloud:task-attachments",
+  cloudTaskAttachmentSave: "cloud:task-attachment-save",
   cloudTeamFiles: "cloud:team-files",
   cloudTeamFilePick: "cloud:team-file-pick",
   cloudTeamFileConfirm: "cloud:team-file-confirm",

@@ -2,6 +2,7 @@ import {
   teamFileName,teamFileFolder,teamFileAudience,TEAM_FILE_MAX_BYTES,
   type TeamFileChoice,type TeamFilesResult,type TeamFileItem,
 } from "../../shared/team-files";
+import type {TeamTaskAttachment,TeamTaskFileOption,TeamTaskAttachmentResult} from "../../shared/team-task-attachments";
 import {decodeTeamFile,teamFileDigest} from "../team-file-io";
 import {
   knowledgeShareKind,knowledgeShareAudience,TEAM_KNOWLEDGE_TEXT_LIMIT,TEAM_KNOWLEDGE_TITLE_LIMIT,
@@ -733,6 +734,64 @@ export class SharedCloudClient {
       if(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
       return {kind:"unknown"};
     }
+  }
+
+  async taskAttachments(workspaceInput:unknown,taskInput:unknown,input:unknown):Promise<TeamTaskAttachmentResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),task=requireUuid(taskInput).toLowerCase();
+    const user=this.currentUserId().toLowerCase(),epoch=this.authEpoch;
+    if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid task attachment request");
+    const x=input as Record<string,unknown>,kind=x.kind;
+    const keys=Object.keys(x).sort().join(",");
+    let id:string|null=null,file:string|null=null;
+    if((kind==="list"||kind==="options")&&keys==="kind"){ /* read */ }
+    else if(kind==="attach"&&keys==="fileId,id,kind"){
+      id=requireUuid(x.id).toLowerCase();file=requireUuid(x.fileId).toLowerCase();
+    }else if(kind==="detach"&&keys==="id,kind"){id=requireUuid(x.id).toLowerCase();}
+    else throw Error("Invalid task attachment request");
+    try{
+      const raw=await this.rpc("ate_task_attachments",{p_workspace:workspace,p_task:task,p_action:kind,p_id:id,p_file:file});
+      const row=raw as Record<string,unknown>|null;
+      if(!row||row.accountId!==user||row.workspaceId!==workspace||row.taskId!==task||row.changedId!==id||
+        typeof row.editable!=="boolean"||!Array.isArray(row.items)||row.items.length>10||
+        !Array.isArray(row.options)||row.options.length>50||(kind!=="options"&&row.options.length)||
+        (kind==="options"&&!row.editable))throw Error("Malformed task attachment scope");
+      const items:TeamTaskAttachment[]=row.items.map((v:unknown)=>{
+        if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Malformed attachment");
+        const r=v as Record<string,unknown>;
+        if(typeof r.bytes!=="number"||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>TEAM_FILE_MAX_BYTES||
+          typeof r.sha256!=="string"||!/^[0-9a-f]{64}$/.test(r.sha256))throw Error("Malformed attachment");
+        return {id:requireUuid(r.id),fileId:requireUuid(r.fileId),filename:teamFileName(r.filename),bytes:r.bytes,sha256:r.sha256};
+      });
+      const options:TeamTaskFileOption[]=row.options.map((v:unknown)=>{
+        if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Malformed attachment candidate");
+        const r=v as Record<string,unknown>;
+        return {fileId:requireUuid(r.fileId),filename:teamFileName(r.filename),folder:teamFileFolder(r.folder)};
+      });
+      if(new Set(items.map(x=>x.id)).size!==items.length||
+        new Set([...items,...options].map(x=>x.fileId)).size!==items.length+options.length)throw Error("Duplicate task attachment");
+      if((kind==="attach"&&!items.some(a=>a.id===id&&a.fileId===file))||
+        (kind==="detach"&&items.some(a=>a.id===id)))return {kind:"unknown"};
+      return {kind:"ready",editable:row.editable,items,options};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      if(kind==="list"||kind==="options"||e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
+      return {kind:"unknown"};
+    }
+  }
+
+  async downloadTaskAttachment(workspaceInput:unknown,taskInput:unknown,linkInput:unknown,
+    fileInput:unknown,nameInput:unknown,digest:unknown):Promise<Buffer>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),task=requireUuid(taskInput).toLowerCase();
+    const link=requireUuid(linkInput).toLowerCase(),file=requireUuid(fileInput).toLowerCase(),name=teamFileName(nameInput);
+    const user=this.currentUserId().toLowerCase();
+    if(typeof digest!=="string"||!/^[0-9a-f]{64}$/.test(digest))throw Error("无效的附件指纹。");
+    const r=await this.rpc("ate_task_attachments",{p_workspace:workspace,p_task:task,p_action:"download",
+      p_id:link,p_file:null}) as Record<string,unknown>|null;
+    if(!r||r.accountId!==user||r.workspaceId!==workspace||r.taskId!==task||r.linkId!==link||
+      r.id!==file||r.filename!==name||r.sha256!==digest||typeof r.bytes!=="number")
+      throw Error("任务附件已变化，请刷新后再试。");
+    return decodeTeamFile(r.base64,r.bytes,digest);
   }
 
   async teamFiles(workspaceInput:unknown,action:"list"|"upload"|"withdraw",idInput?:unknown,

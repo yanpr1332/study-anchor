@@ -121,6 +121,8 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "cloud:milestone-week",
       "cloud:team-availability",
       "cloud:knowledge-share-preview",
+      "cloud:task-attachments",
+      "cloud:task-attachment-save",
       "cloud:team-files",
       "cloud:team-file-pick",
       "cloud:team-file-confirm",
@@ -260,7 +262,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
     const all = Object.values(IPC_CHANNELS);
     expect(new Set(all).size).toBe(all.length);
     expect(all.filter((name) => name.startsWith("mail:"))).toHaveLength(19);
-    expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(59);
+    expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(61);
     expect(all.filter(name=>name.startsWith("cloud:file-"))).toHaveLength(7);
   });
 

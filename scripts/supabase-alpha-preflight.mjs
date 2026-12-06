@@ -24,6 +24,7 @@ export const MIGRATIONS = Object.freeze([
   "20261211_ate_workspace_task_participants.sql",
   "20261212_ate_workspace_knowledge_shares.sql",
   "20261213_ate_workspace_files.sql",
+  "20261214_ate_workspace_task_attachments.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -134,6 +135,15 @@ export function inspectMigrations(directory) {
     !/v_digest<>p_digest/i.test(teamFiles) || !/withdrawn=true,folder=null,filename=null,content=null/i.test(teamFiles) ||
     !/workspace_id=p_workspace and user_id=v_actor/i.test(teamFiles)
   )) issues.push("team file RLS, group scope, integrity or withdrawal guard missing");
+  const attachments = readText(directory, MIGRATIONS[16]);
+  if (attachments && (
+    !/ate_workspace_task_attachments\s+enable\s+row\s+level\s+security/i.test(attachments) ||
+    !/foreign\s+key\s*\(file_id,workspace_id\)/i.test(attachments) ||
+    !/foreign\s+key\s*\(task_id,workspace_id\)/i.test(attachments) ||
+    !/audience='team' and not withdrawn/i.test(attachments) ||
+    !/state in \('submitted','approved'\)/i.test(attachments) ||
+    !/ate_workspace_file\(p_workspace,'download'/i.test(attachments)
+  )) issues.push("task attachment workspace isolation, audience, review or download guard missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {

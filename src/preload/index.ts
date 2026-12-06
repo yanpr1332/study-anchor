@@ -1,3 +1,4 @@
+import type {TeamTaskAttachmentResult,TeamTaskAttachmentRequest} from "../shared/team-task-attachments";
 import type {TeamFileAudience,TeamFileChoice,TeamFilesResult} from "../shared/team-files";
 import type {KnowledgeSharePreview,KnowledgeShareSelection,TeamKnowledgeRequest,TeamKnowledgeResult} from "../shared/team-knowledge";
 import type {ReviewMistake,ReviewMistakeSave} from "../shared/review-mistake-model";
@@ -227,6 +228,10 @@ const desktopApi = Object.freeze({
     claimTask:(workspaceId:string,taskId:string)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudClaimTask,workspaceId,taskId) as Promise<SharedTaskClaimResult>,
     mySharedTasks:()=>ipcRenderer.invoke(IPC_CHANNELS.cloudMySharedTasks) as Promise<MySharedTaskPreview>,
+    taskAttachments:(workspace:string,task:string,input:TeamTaskAttachmentRequest)=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudTaskAttachments,workspace,task,input) as Promise<TeamTaskAttachmentResult>,
+    taskAttachmentSave:(workspace:string,task:string,link:string,file:string,name:string,digest:string)=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudTaskAttachmentSave,workspace,task,link,file,name,digest) as Promise<boolean>,
     teamFiles:(workspace:string)=>ipcRenderer.invoke(IPC_CHANNELS.cloudTeamFiles,workspace) as Promise<TeamFilesResult>,
     teamFilePick:(workspace:string,folder:string|null,audience:TeamFileAudience)=>ipcRenderer.invoke(IPC_CHANNELS.cloudTeamFilePick,workspace,folder,audience) as Promise<TeamFileChoice|null>,
     teamFileConfirm:(workspace:string,id:string)=>ipcRenderer.invoke(IPC_CHANNELS.cloudTeamFileConfirm,workspace,id) as Promise<TeamFilesResult>,
