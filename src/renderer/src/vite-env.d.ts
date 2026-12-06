@@ -1,6 +1,7 @@
 import type {ReviewMistake,ReviewMistakeSave} from "../../shared/review-mistake-model";
 import type {AIReviewSelection,AIReviewDraft,AIReviewSave} from "../../shared/knowledge-ai-card";
 import type {AIGraphSource,AIGraphDraft,AIGraphSave} from "../../shared/knowledge-ai-graph";
+import type {AIGraphEdgePair,AIGraphEdgeDraft,AIGraphEdgeSave} from "../../shared/knowledge-ai-graph-edge";
 import type {GoalApplyInput,GoalDraft,GoalInput} from "../../shared/ai-goal-model";
 import type {MailCalendarAcceptance,MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import type {TaskDependency,TaskDependencyMutation} from "../../shared/task-dependency-model";
@@ -205,6 +206,12 @@ declare global {
         prepare: (prompt: string) => Promise<AIPreview>;
         confirm: (approvalId: string) => Promise<AIAnswer>;
         cancel: () => Promise<AIStatus>;
+        graphEdge:{
+          prepare:(input:AIGraphEdgePair)=>Promise<AIPreview>;
+          confirm:(id:string)=>Promise<AIGraphEdgeDraft>;
+          save:(input:AIGraphEdgeSave)=>Promise<GraphEdge>;
+          cancel:(id:string)=>Promise<{cancelled:true}>;
+        };
         graphDraft:{
           prepare:(input:AIGraphSource)=>Promise<AIPreview>;
           confirm:(id:string)=>Promise<AIGraphDraft>;

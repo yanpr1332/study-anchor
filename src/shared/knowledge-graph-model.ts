@@ -38,6 +38,11 @@ export interface GraphEdge {
   note:string;
   status:GraphEdgeStatus;
   createdAt:string;
+  aiCitations?:GraphEdgeCitation[];
+}
+export interface GraphEdgeCitation {
+  side:"source"|"target";documentId:string;documentTitle:string;
+  sourceRevision:number;sourceOrdinal:number;sourcePage:number|null;quote:string;needsReview:boolean;
 }
 export interface KnowledgeGraphSnapshot { nodes:GraphNode[]; edges:GraphEdge[]; }
 export interface GraphNodeInput {

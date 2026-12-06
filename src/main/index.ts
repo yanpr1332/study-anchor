@@ -1,5 +1,6 @@
 import {AIReviewCards} from "./ai/ai-review-cards";
 import {AIGraphDrafts} from "./ai/ai-graph-drafts";
+import {AIGraphEdges} from "./ai/ai-graph-edges";
 import {parseAIApprovalId} from "../shared/ai-model";
 import {MarkdownFolderImport} from "./knowledge-folder-import";
 import {exportCorrectedTranscript,exportKnowledgeText} from "./knowledge-text-export";
@@ -199,6 +200,11 @@ let aiService: AIService | null = null;
 let aiPlanning: AIPlanningCoordinator | null = null;
 let aiReviewCards:AIReviewCards|null=null;
 let aiGraphDrafts:AIGraphDrafts|null=null;
+let aiGraphEdges:AIGraphEdges|null=null;
+function edgeAI():AIGraphEdges{
+  if(!aiGraphEdges)throw Error("AI graph edges unavailable");
+  return aiGraphEdges;
+}
 function graphAI():AIGraphDrafts{
   if(!aiGraphDrafts)throw Error("AI graph drafts unavailable");
   return aiGraphDrafts;
@@ -867,6 +873,7 @@ function registerIpcHandlers(): void {
     aiGoals?.cancel();
     aiReviewCards?.cancel();
     aiGraphDrafts?.cancel();
+    aiGraphEdges?.cancel();
     aiProjectKnowledge?.cancel();
     aiContext?.cancel();
     return assistant().connect(input);
@@ -878,6 +885,7 @@ function registerIpcHandlers(): void {
     aiGoals?.cancel();
     aiReviewCards?.cancel();
     aiGraphDrafts?.cancel();
+    aiGraphEdges?.cancel();
     aiProjectKnowledge?.cancel();
     aiContext?.cancel();
     return assistant().disconnect();
@@ -894,6 +902,18 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     assistant().cancelScope("chat");
     return assistant().status();
+  });
+  handle(IPC_CHANNELS.aiGraphEdgePrepare,(event,input:unknown)=>{
+    requireTrustedSender(event);return edgeAI().prepare(input);
+  });
+  handle(IPC_CHANNELS.aiGraphEdgeConfirm,(event,id:unknown)=>{
+    requireTrustedSender(event);return edgeAI().confirm(id);
+  });
+  handle(IPC_CHANNELS.aiGraphEdgeSave,(event,input:unknown)=>{
+    requireTrustedSender(event);return edgeAI().save(input);
+  });
+  handle(IPC_CHANNELS.aiGraphEdgeCancel,(event,id:unknown)=>{
+    requireTrustedSender(event);edgeAI().cancel(parseAIApprovalId(id));return {cancelled:true};
   });
   handle(IPC_CHANNELS.aiGraphDraftPrepare,(event,input:unknown)=>{
     requireTrustedSender(event);return graphAI().prepare(input);
@@ -2134,6 +2154,7 @@ app.whenReady().then(async () => {
     await aiService.initialize().catch(()=>report("AI_INIT_DEGRADED","ai"));
     aiReviewCards=new AIReviewCards(aiService,knowledge());
     aiGraphDrafts=new AIGraphDrafts(aiService,knowledge());
+    aiGraphEdges=new AIGraphEdges(aiService,knowledge());
     try{
       aiProjectStore=new AIProjectStore(join(app.getPath("userData"),"study-anchor-ai-projects.sqlite"));
       aiPlanning = new AIPlanningCoordinator(
@@ -2248,6 +2269,7 @@ app.on("before-quit", (event) => {
   aiGoals?.cancel();aiGoals=null;
   aiReviewCards?.cancel();aiReviewCards=null;
   aiGraphDrafts?.cancel();aiGraphDrafts=null;
+  aiGraphEdges?.cancel();aiGraphEdges=null;
   aiService?.cancel();
   aiPlanning = null;
   aiContext?.cancel();aiContext=null;

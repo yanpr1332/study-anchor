@@ -97,7 +97,7 @@ it("upgrades v8 with a backup without changing existing graph nodes",async()=>{
   const name="study-anchor-knowledge.sqlite",path=join(dir,name);
   const {s}=fixture(path);const before=s.graph();clean.pop()!();
   const old=new DatabaseSync(path);
-  old.exec("DROP TABLE knowledge_graph_ai_origins; DROP TABLE knowledge_graph_merged_sources; PRAGMA user_version=8");old.close();
+  old.exec("DROP TABLE knowledge_graph_ai_edge_sources; DROP TABLE knowledge_graph_ai_edges; DROP TABLE knowledge_graph_ai_origins; DROP TABLE knowledge_graph_merged_sources; PRAGMA user_version=8");old.close();
   const backup=await backupBeforeMigration(dir,name,KNOWLEDGE_DB_SCHEMA_VERSION);
   expect(backup).toBeTruthy();
   const backupDb=new DatabaseSync(join(backup!,name),{readOnly:true});

@@ -165,7 +165,7 @@ describe("KB-006 review cards, editing and explicit evidence re-confirmation",()
       question:"Legacy?",answer:"Yes."},NOW);
     close(store);
     const prior=new DatabaseSync(path);
-    prior.exec("DROP TABLE knowledge_graph_ai_origins; DROP TABLE knowledge_graph_merged_sources; DROP TABLE knowledge_review_mistakes; ALTER TABLE knowledge_cards DROP COLUMN distractors_json; DROP TABLE knowledge_card_evidence_history; PRAGMA user_version=5");
+    prior.exec("DROP TABLE knowledge_graph_ai_edge_sources; DROP TABLE knowledge_graph_ai_edges; DROP TABLE knowledge_graph_ai_origins; DROP TABLE knowledge_graph_merged_sources; DROP TABLE knowledge_review_mistakes; ALTER TABLE knowledge_cards DROP COLUMN distractors_json; DROP TABLE knowledge_card_evidence_history; PRAGMA user_version=5");
     prior.close();
     const backup=await backupBeforeMigration(dir,"study-anchor-knowledge.sqlite",KNOWLEDGE_DB_SCHEMA_VERSION);
     expect(backup).toBeTruthy();

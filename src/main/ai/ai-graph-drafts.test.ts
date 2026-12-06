@@ -107,7 +107,7 @@ it("backs up and upgrades a v9 profile without relabeling existing graph records
   const doc=prior.importText({sourcePath:"/fixture/a.txt",title:"Old",text:quote,format:"text"}).document;
   const node=prior.createGraphNode({documentId:doc.id,sourceOrdinal:0,expectedRevision:doc.revision,title:"手工",note:""});
   prior.close();
-  const old=new DatabaseSync(path);old.exec("DROP TABLE knowledge_graph_ai_origins; PRAGMA user_version=9");old.close();
+  const old=new DatabaseSync(path);old.exec("DROP TABLE knowledge_graph_ai_edge_sources; DROP TABLE knowledge_graph_ai_edges; DROP TABLE knowledge_graph_ai_origins; PRAGMA user_version=9");old.close();
   expect(await backupBeforeMigration(dir,name,KNOWLEDGE_DB_SCHEMA_VERSION)).toBeTruthy();
   const upgraded=new KnowledgeStore(path);clean.push(()=>upgraded.close());
   expect(upgraded.graph()).toEqual({nodes:[node],edges:[]});
