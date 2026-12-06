@@ -1,3 +1,4 @@
+import type {SharedTask} from "../shared/cloud-model";
 import {AIReviewCards} from "./ai/ai-review-cards";
 import {AIGraphDrafts} from "./ai/ai-graph-drafts";
 import {AIGraphEdges} from "./ai/ai-graph-edges";
@@ -1806,9 +1807,13 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.cloudWorkspaceSnapshot, (event, workspaceId:unknown) => {
     requireTrustedSender(event);
-    return workspaceHistoryService
-      ? workspaceHistoryService.snapshot(workspaceId)
-      : sharedCloud.workspaceSnapshot(workspaceId);
+    return sharedCloud.withinTaskSession(async check=>{
+      const snapshot=await (workspaceHistoryService
+        ? workspaceHistoryService.snapshot(workspaceId)
+        : sharedCloud.workspaceSnapshot(workspaceId));
+      check();
+      return {...snapshot,tasks:await sharedCloud.withTaskReviews(workspaceId,snapshot.tasks)};
+    });
   });
   handle(IPC_CHANNELS.cloudClearTeamHistory, (event,confirmation:unknown)=>{
     requireTrustedSender(event);
@@ -1819,7 +1824,12 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.cloudWorkspaceHistoryOlder, (event,workspaceId:unknown,
     kind:"message"|"task",before:unknown) => {
     requireTrustedSender(event);
-    return teamHistory().older(workspaceId,kind,before);
+    return sharedCloud.withinTaskSession(async check=>{
+      const page=await teamHistory().older(workspaceId,kind,before);
+      check();
+      return kind==="task"?{...page,items:await sharedCloud.withTaskReviews(workspaceId,
+        page.items.filter((row):row is SharedTask=>"completed" in row))}:page;
+    });
   });
   handle(IPC_CHANNELS.cloudWatchWorkspace, (event, workspaceId:unknown) => {
     requireTrustedSender(event);
@@ -1835,7 +1845,15 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.cloudTasks, (event, workspaceId: unknown) => {
     requireTrustedSender(event);
-    return sharedCloud.listTasks(workspaceId);
+    return sharedCloud.withinTaskSession(async check=>{
+      const rows=await sharedCloud.listTasks(workspaceId);
+      check();
+      return sharedCloud.withTaskReviews(workspaceId,rows);
+    });
+  });
+  handle(IPC_CHANNELS.cloudTaskReview,(event,workspaceId:unknown,taskId:unknown,request:unknown)=>{
+    requireTrustedSender(event);
+    return sharedCloud.taskReview(workspaceId,taskId,request);
   });
   handle(IPC_CHANNELS.cloudCreateTask, (event, workspaceId: unknown, input: unknown) => {
     requireTrustedSender(event);

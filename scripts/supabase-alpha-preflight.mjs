@@ -16,6 +16,7 @@ export const MIGRATIONS = Object.freeze([
   "20261124_ate_workspace_checkpoint_recovery.sql",
   "20261125_ate_workspace_member_revoke.sql",
   "20261125_ate_personal_file_sync.sql",
+  "20261206_ate_workspace_task_review.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -75,6 +76,13 @@ export function inspectMigrations(directory) {
     !/delete\s+from\s+public\.ate_workspace_invites/i.test(revoke) ||
     !/update\s+public\.ate_workspace_tasks\s+set\s+assigned_to\s*=\s*null/i.test(revoke)
   )) issues.push("workspace member revocation authorization, assignment or invite rotation missing");
+  const review = readText(directory, MIGRATIONS[8]);
+  if (review && (
+    !/ate_workspace_task_reviews\s+enable\s+row\s+level\s+security/i.test(review) ||
+    !/ate_workspace_task_review_events\s+enable\s+row\s+level\s+security/i.test(review) ||
+    !/before\s+update\s+on\s+public\.ate_workspace_tasks/i.test(review) ||
+    !/p_revision\s+is\s+distinct\s+from\s+v_revision/i.test(review)
+  )) issues.push("workspace task review RLS, legacy completion guard or version check missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {

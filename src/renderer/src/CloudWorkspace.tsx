@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import PersonalFilesPanel from "./PersonalFilesPanel";
 import TeamTaskCalendar from "./TeamTaskCalendar";
+import TeamTaskReview from "./TeamTaskReview";
 import type {
   CloudSessionStatus, SharedMember, SharedMessage, SharedTask, SharedWorkspace,
   WorkspaceLiveUpdate,
@@ -81,6 +82,7 @@ export default function CloudWorkspace() {
   const [taskTitle,setTaskTitle]=useState("");
   const [taskDue,setTaskDue]=useState("");
   const [taskAssignee,setTaskAssignee]=useState("");
+  const [taskReviewRequired,setTaskReviewRequired]=useState(false);
   const [onlyMyTasks,setOnlyMyTasks]=useState(false);
   const claimingTask=useRef(false);
   const [invite,setInvite]=useState("");
@@ -105,7 +107,7 @@ export default function CloudWorkspace() {
   const selectedRef=useRef<string|null>(null);
   const workspaceFetchSeq=useRef(0);
 
-  useEffect(()=>{setOnlyMyTasks(false);},[selected,status.userId]);
+  useEffect(()=>{setOnlyMyTasks(false);setTaskReviewRequired(false);},[selected,status.userId]);
 
   useEffect(()=>{
     let active=true;
@@ -544,9 +546,9 @@ export default function CloudWorkspace() {
     if(!selected)return;
     await run(async()=>{
       await window.desktop.cloud.createTask(selected,{
-        title:taskTitle,dueDate:taskDue||null,assignedTo:taskAssignee||null,
+        title:taskTitle,dueDate:taskDue||null,assignedTo:taskAssignee||null,reviewRequired:taskReviewRequired,
       });
-      setTaskTitle("");setTaskDue("");setTaskAssignee("");
+      setTaskTitle("");setTaskDue("");setTaskAssignee("");setTaskReviewRequired(false);
       await refreshSelected(selected);
     });
   }
@@ -583,7 +585,7 @@ export default function CloudWorkspace() {
   }
 
   async function toggleTask(item:SharedTask):Promise<void>{
-    if(!selected)return;
+    if(!selected||item.review)return;
     await run(async()=>{
       await window.desktop.cloud.markTask(selected,item.id,!item.completed);
       await refreshSelected(selected);
@@ -604,6 +606,7 @@ export default function CloudWorkspace() {
 
   const active=workspaces.find(item=>item.id===selected);
   const owner=members.some(member=>member.user_id===status.userId && member.role==="owner");
+  const reviewOwner=members.find(member=>member.role==="owner");
 
   return <section className="cloud-page">
     <div className="page-heading">
@@ -751,12 +754,22 @@ export default function CloudWorkspace() {
               <label><input type="checkbox" checked={onlyMyTasks} disabled={!status.userId}
                 onChange={event=>setOnlyMyTasks(event.target.checked)}/> 只看我负责的任务（限已加载）</label>
               {shownTasks.length ? <ul className="cloud-task-list">{shownTasks.map(item=><li key={item.id}>
-                <input type="checkbox" checked={item.completed} disabled={busy}
-                  onChange={()=>void toggleTask(item)} aria-label={`完成共享任务：${item.title}`} />
+                {!item.review&&<input type="checkbox" checked={item.completed} disabled={busy||workspaceRefreshFailed}
+                  onChange={()=>void toggleTask(item)} aria-label={`完成共享任务：${item.title}`} /> }
                 <div><strong className={item.completed?"done":""}>{item.title}</strong>
                   <small>{item.due_date??"未设置截止日期"} · {item.assigned_to===null?"未分配":
                     item.assigned_to===status.userId?"我负责":members.find(m=>m.user_id===item.assigned_to)?.display_name??"其他成员"}</small></div>
-                {status.userId&&item.assigned_to===null&&!item.completed&&<button type="button" className="small-button"
+                {item.review&&!workspaceRefreshFailed&&<TeamTaskReview key={status.userId+":"+item.id}
+                  task={item} review={item.review} self={status.userId} disabled={busy}
+                  reviewerName={members.find(m=>m.user_id===item.review?.reviewer_id)?.display_name??"小组所有者"}
+                  onChanged={async()=>{
+                    if(!selected||selectedRef.current!==selected)return;
+                    setOlderTasks([]);
+                    await refreshSelected(selected);
+                  }} />}
+                {status.userId&&item.assigned_to===null&&!item.completed&&
+                  (!item.review||(item.review.reviewer_id!==status.userId&&["ready","returned"].includes(item.review.state)))&&
+                  <button type="button" className="small-button"
                   aria-label={`认领共享任务：${item.title}`} disabled={busy||workspaceRefreshFailed}
                   onClick={()=>void claimTask(item)}>认领给我</button>}
               </li>)}</ul> : !historyStatus?.rebuilding&&<p className="empty-state">{onlyMyTasks?
@@ -772,9 +785,19 @@ export default function CloudWorkspace() {
                 <label>截止日期<input type="date" value={taskDue} onChange={event=>setTaskDue(event.target.value)} /></label>
                 <label>分配给谁<select value={taskAssignee} onChange={event=>setTaskAssignee(event.target.value)}>
                   <option value="">暂不分配</option>
-                  {members.map(member=><option key={member.user_id} value={member.user_id}>{member.display_name}</option>)}
+                  {members.map(member=><option key={member.user_id} value={member.user_id}
+                    disabled={taskReviewRequired&&member.role==="owner"}>{member.display_name}</option>)}
                 </select></label>
-                <button className="primary-button" disabled={busy}>创建共享任务</button>
+                <label><span><input type="checkbox" checked={taskReviewRequired} disabled={!reviewOwner}
+                  onChange={event=>{
+                    const checked=event.target.checked;
+                    if(checked&&taskAssignee===reviewOwner?.user_id)setTaskAssignee("");
+                    setTaskReviewRequired(checked);
+                  }} /> 需要小组所有者验收</span></label>
+                {taskReviewRequired&&<p className="privacy-note">
+                  负责人：{reviewOwner?.display_name??"小组所有者"}。执行者提交成果后由负责人通过或退回；
+                  要求测试项目已安装验收迁移，未安装不会改为普通任务。</p>}
+                <button className="primary-button" disabled={busy||workspaceRefreshFailed}>创建共享任务</button>
               </form>
             </section>
             {selected&&status.userId&&<TeamTaskCalendar key={status.userId+":"+selected}

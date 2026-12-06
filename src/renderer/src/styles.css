@@ -1117,3 +1117,9 @@ input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disab
 .team-calendar-days ul li+li{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
 .team-calendar-days strong,.team-calendar-days small{display:block}
 .team-calendar-days small{font-size:11px;color:var(--muted)}
+.cloud-page .cloud-task-list li:has(>.team-review-controls){flex-wrap:wrap}
+.team-review-controls{flex:1 0 100%;padding:8px 12px;border-left:2px solid var(--line)}
+.team-review-controls form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px}
+.team-review-controls form label{flex:1 1 100%}
+.team-review-controls textarea{display:block;width:100%;min-height:55px}
+.team-review-controls p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
