@@ -1,5 +1,6 @@
 import {teamFileName,teamFileFolder,teamFileAudience,TEAM_FILE_EXTENSIONS,TEAM_FILE_MAX_BYTES,
   type TeamFileChoice} from "../shared/team-files";
+import {prepareCollection} from "./team-knowledge-collection-preview";
 import {prepareTeamKnowledgePreview} from "./team-knowledge-preview";
 import type {SharedTask} from "../shared/cloud-model";
 import {AIReviewCards} from "./ai/ai-review-cards";
@@ -1955,6 +1956,23 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.cloudKnowledgePreview,(event,workspaceId:unknown,input:unknown)=>{
     requireTrustedSender(event);
     return previewWorkspaceKnowledge(workspaceId,input);
+  });
+  const collectionPreview=(workspace:unknown,input:unknown)=>prepareCollection(input,workspace,
+    sharedCloud.currentUserId(),{document:id=>knowledge().documentShareText(id),node:id=>knowledge().graphNodeShareText(id)});
+  handle(IPC_CHANNELS.cloudCollectionPreview,(event,workspace:unknown,input:unknown)=>{
+    requireTrustedSender(event);
+    return collectionPreview(workspace,input);
+  });
+  handle(IPC_CHANNELS.cloudKnowledgeCollections,(event,workspace:unknown,input:unknown)=>{
+    requireTrustedSender(event);
+    if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid knowledge collection request");
+    const x=input as Record<string,unknown>,keys=Object.keys(x).sort().join(",");
+    if(x.kind==="list"&&keys==="kind")return sharedCloud.knowledgeCollections(workspace,"list");
+    if(x.kind==="withdraw"&&keys==="id,kind")return sharedCloud.knowledgeCollections(workspace,"withdraw",x.id);
+    if(x.kind!=="share"||keys!=="digest,id,kind,selection")throw Error("Invalid knowledge collection action");
+    const id=requireKnowledgeId(x.id),{title,audience,entries,digest}=collectionPreview(workspace,x.selection);
+    if(x.digest!==digest)throw Error("集合内容或分享范围已改变，请重新预览。");
+    return sharedCloud.knowledgeCollections(workspace,"share",id,{title,audience,entries});
   });
   handle(IPC_CHANNELS.cloudTeamKnowledgeEdit,(event,workspace:unknown,input:unknown)=>{
     requireTrustedSender(event);

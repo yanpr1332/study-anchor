@@ -1,3 +1,4 @@
+import type {CollectionPreview,CollectionSelection,CollectionRequest,CollectionResult} from "../shared/team-knowledge-collections";
 import type {TeamTaskAttachmentResult,TeamTaskAttachmentRequest} from "../shared/team-task-attachments";
 import type {TeamFileAudience,TeamFileChoice,TeamFilesResult} from "../shared/team-files";
 import type {TeamKnowledgeEditRequest,TeamKnowledgeEditResult,KnowledgeSharePreview,KnowledgeShareSelection,TeamKnowledgeRequest,TeamKnowledgeResult} from "../shared/team-knowledge";
@@ -238,6 +239,10 @@ const desktopApi = Object.freeze({
     teamFileCancel:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.cloudTeamFileCancel,id) as Promise<void>,
     teamFileSave:(workspace:string,id:string,filename:string,digest:string)=>ipcRenderer.invoke(IPC_CHANNELS.cloudTeamFileSave,workspace,id,filename,digest) as Promise<boolean>,
     teamFileWithdraw:(workspace:string,id:string)=>ipcRenderer.invoke(IPC_CHANNELS.cloudTeamFileWithdraw,workspace,id) as Promise<TeamFilesResult>,
+    knowledgeCollectionPreview:(workspace:string,input:CollectionSelection)=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudCollectionPreview,workspace,input) as Promise<CollectionPreview>,
+    knowledgeCollections:(workspace:string,input:CollectionRequest)=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudKnowledgeCollections,workspace,input) as Promise<CollectionResult>,
     teamKnowledgeEdit:(workspaceId:string,input:TeamKnowledgeEditRequest)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudTeamKnowledgeEdit,workspaceId,input) as Promise<TeamKnowledgeEditResult>,
     teamKnowledgePreview:(workspaceId:string,input:KnowledgeShareSelection)=>
