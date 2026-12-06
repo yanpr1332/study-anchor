@@ -6,12 +6,12 @@ import {
 } from "../shared/task-attachment-model";
 
 /** Called with the native picker result, never a renderer-supplied path. */
-export async function readPickedTaskAttachment(path:string):Promise<{name:string;content:Uint8Array}>{
+export async function readPickedTaskAttachment(path:string,maxBytes=MAX_TASK_ATTACHMENT_BYTES,invalidFile:string=TASK_ATTACHMENT_ERRORS.file):Promise<{name:string;content:Uint8Array}>{
   const name=basename(path);
   validateTaskAttachmentName(name);
   const first=await lstat(path);
-  if(!first.isFile()||first.size<1||first.size>MAX_TASK_ATTACHMENT_BYTES)
-    throw Error(TASK_ATTACHMENT_ERRORS.file);
+  if(!first.isFile()||first.size<1||first.size>maxBytes)
+    throw Error(invalidFile);
   const file=await open(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
   try{
     const before=await file.stat();

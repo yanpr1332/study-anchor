@@ -1,3 +1,5 @@
+import {teamFileName,teamFileFolder,teamFileAudience,TEAM_FILE_EXTENSIONS,TEAM_FILE_MAX_BYTES,
+  type TeamFileChoice} from "../shared/team-files";
 import {prepareTeamKnowledgePreview} from "./team-knowledge-preview";
 import type {SharedTask} from "../shared/cloud-model";
 import {AIReviewCards} from "./ai/ai-review-cards";
@@ -1855,6 +1857,77 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.cloudMySharedTasks,event=>{
     requireTrustedSender(event);
     return sharedCloud.mySharedTasks();
+  });
+  let teamFileStage:{owner:number;workspace:string;choice:TeamFileChoice;content:Uint8Array;
+    check:()=>void;timer:ReturnType<typeof setTimeout>}|null=null;
+  const clearTeamFileStage=()=>{
+    if(teamFileStage){clearTimeout(teamFileStage.timer);teamFileStage=null;}
+  };
+  const teamFileWindow=(event:IpcMainInvokeEvent)=>{
+    requireTrustedSender(event);
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Team files require a trusted window");
+    return owner;
+  };
+  handle(IPC_CHANNELS.cloudTeamFiles,(event,workspace:unknown)=>{
+    requireTrustedSender(event);
+    return sharedCloud.teamFiles(workspace,"list");
+  });
+  handle(IPC_CHANNELS.cloudTeamFilePick,(event,workspaceInput:unknown,folderInput:unknown,audienceInput:unknown)=>{
+    const owner=teamFileWindow(event),workspace=requireKnowledgeId(workspaceInput).toLowerCase();
+    const folder=teamFileFolder(folderInput),audience=teamFileAudience(audienceInput);
+    clearTeamFileStage();
+    return sharedCloud.withinTaskSession(async check=>{
+      const authorized=await sharedCloud.teamFiles(workspace,"list");
+      if(authorized.kind!=="ready")throw Error("小组文件服务尚不可用。");
+      const selected=await dialog.showOpenDialog(owner,{title:"选择要共享的小组文件（最大 2 MiB）",
+        properties:["openFile"],filters:[{name:"小组文件",extensions:[...TEAM_FILE_EXTENSIONS]}]});
+      check();
+      if(selected.canceled||selected.filePaths.length!==1||owner.isDestroyed())return null;
+      const attachment=await readPickedTaskAttachment(selected.filePaths[0],TEAM_FILE_MAX_BYTES,
+        "请选择不超过 2 MiB 的普通文件；不支持符号链接。");
+      check();
+      if(owner.isDestroyed())return null;
+      const choice={id:randomUUID(),filename:teamFileName(attachment.name),bytes:attachment.content.length,folder,audience};
+      clearTeamFileStage();
+      const timer=setTimeout(()=>{if(teamFileStage?.choice.id===choice.id)clearTeamFileStage();},120000);
+      teamFileStage={owner:event.sender.id,workspace,choice,content:attachment.content,check,timer};
+      return choice;
+    });
+  });
+  handle(IPC_CHANNELS.cloudTeamFileConfirm,async(event,workspaceInput:unknown,idInput:unknown)=>{
+    teamFileWindow(event);
+    const workspace=requireKnowledgeId(workspaceInput).toLowerCase(),id=requireKnowledgeId(idInput);
+    const stage=teamFileStage;
+    if(!stage||stage.owner!==event.sender.id||stage.workspace!==workspace||stage.choice.id!==id)
+      throw Error("文件预览已失效，请重新选择。");
+    stage.check();
+    const result=await sharedCloud.teamFiles(workspace,"upload",id,stage);
+    if(result.kind==="ready"&&teamFileStage===stage)clearTeamFileStage();
+    return result;
+  });
+  handle(IPC_CHANNELS.cloudTeamFileCancel,(event,id:unknown)=>{
+    requireTrustedSender(event);
+    if(teamFileStage?.owner===event.sender.id&&teamFileStage?.choice.id===id)clearTeamFileStage();
+  });
+  handle(IPC_CHANNELS.cloudTeamFileSave,(event,workspace:unknown,id:unknown,nameInput:unknown,digest:unknown)=>{
+    const owner=teamFileWindow(event),name=teamFileName(nameInput);
+    return sharedCloud.withinTaskSession(async check=>{
+      const chosen=await dialog.showSaveDialog(owner,{title:"保存小组文件副本（不覆盖）",defaultPath:name,
+        filters:[{name:"原始文件格式",extensions:[taskAttachmentExtension(name)]}]});
+      check();
+      if(chosen.canceled||!chosen.filePath||owner.isDestroyed())return false;
+      // Always reauthorize the download after the user chooses the local destination.
+      const bytes=await sharedCloud.downloadTeamFile(workspace,id,name,digest);
+      check();
+      if(owner.isDestroyed())return false;
+      await saveTaskAttachmentCopy(chosen.filePath,name,bytes);
+      return true;
+    });
+  });
+  handle(IPC_CHANNELS.cloudTeamFileWithdraw,(event,workspace:unknown,id:unknown)=>{
+    requireTrustedSender(event);
+    return sharedCloud.teamFiles(workspace,"withdraw",id);
   });
   const previewWorkspaceKnowledge=(workspaceId:unknown,input:unknown)=>
     prepareTeamKnowledgePreview(input,workspaceId,sharedCloud.currentUserId(),{

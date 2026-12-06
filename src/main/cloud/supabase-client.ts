@@ -1,4 +1,9 @@
 import {
+  teamFileName,teamFileFolder,teamFileAudience,TEAM_FILE_MAX_BYTES,
+  type TeamFileChoice,type TeamFilesResult,type TeamFileItem,
+} from "../../shared/team-files";
+import {decodeTeamFile,teamFileDigest} from "../team-file-io";
+import {
   knowledgeShareKind,knowledgeShareAudience,TEAM_KNOWLEDGE_TEXT_LIMIT,TEAM_KNOWLEDGE_TITLE_LIMIT,
   type KnowledgeShareText,type TeamKnowledgeResult,type WorkspaceKnowledgeShare,
 } from "../../shared/team-knowledge";
@@ -728,6 +733,65 @@ export class SharedCloudClient {
       if(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
       return {kind:"unknown"};
     }
+  }
+
+  async teamFiles(workspaceInput:unknown,action:"list"|"upload"|"withdraw",idInput?:unknown,
+    staged?:{choice:TeamFileChoice;content:Uint8Array}):Promise<TeamFilesResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),user=this.currentUserId().toLowerCase();
+    const id=action==="list"?null:requireUuid(idInput).toLowerCase();
+    const choice=staged?.choice,content=staged?.content;
+    if((action==="upload")!==Boolean(staged)||choice&&
+      (choice.id!==id||!content||content.length!==choice.bytes||choice.bytes<1||choice.bytes>TEAM_FILE_MAX_BYTES))
+      throw Error("Invalid team file upload");
+    const digest=content?teamFileDigest(content):null;
+    const epoch=this.authEpoch;
+    try{
+      const response=await this.rpc("ate_workspace_file",{
+        p_workspace:workspace,p_action:action,p_id:id,p_audience:choice?teamFileAudience(choice.audience):null,
+        p_folder:choice?teamFileFolder(choice.folder):null,p_filename:choice?teamFileName(choice.filename):null,
+        p_contents:content?Buffer.from(content).toString("base64"):null,p_digest:digest,
+      });
+      const row=response as Record<string,unknown>|null;
+      if(!row||row.workspaceId!==workspace||row.accountId!==user||row.changedId!==id||
+        !Array.isArray(row.items)||row.items.length>50)throw Error("Unexpected workspace file response");
+      const items:TeamFileItem[]=row.items.map((entry:unknown)=>{
+        if(!entry||typeof entry!=="object"||Array.isArray(entry))throw Error("Unexpected team file");
+        const e=entry as Record<string,unknown>;
+        if(typeof e.bytes!=="number"||!Number.isSafeInteger(e.bytes)||e.bytes<1||e.bytes>TEAM_FILE_MAX_BYTES||
+           typeof e.sha256!=="string"||!/^[a-f0-9]{64}$/.test(e.sha256)||typeof e.mayWithdraw!=="boolean"||
+           typeof e.createdAt!=="string"||!Number.isFinite(Date.parse(e.createdAt)))throw Error("Malformed team file metadata");
+        return {id:requireUuid(e.id).toLowerCase(),uploaderId:e.uploaderId===null?null:requireUuid(e.uploaderId),
+          filename:teamFileName(e.filename),folder:teamFileFolder(e.folder),audience:teamFileAudience(e.audience),
+          bytes:e.bytes,sha256:e.sha256,createdAt:e.createdAt,mayWithdraw:e.mayWithdraw};
+      });
+      if(new Set(items.map(e=>e.id)).size!==items.length)throw Error("Duplicate team file");
+      const written=items.find(x=>x.id===id);
+      if(choice&&(!written||written.uploaderId!==user||written.sha256!==digest||written.bytes!==choice.bytes||
+        written.filename!==choice.filename||written.folder!==choice.folder||written.audience!==choice.audience))
+        return {kind:"unknown"};
+      if(action==="withdraw"&&written)return {kind:"unknown"};
+      return {kind:"ready",items};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      if(action==="upload"&&e instanceof Error&&e.message==="Cloud request rejected (HTTP 409)")return {kind:"full"};
+      if(action==="list"||(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message)))throw e;
+      return {kind:"unknown"};
+    }
+  }
+
+  async downloadTeamFile(workspaceInput:unknown,idInput:unknown,filenameInput:unknown,digest:unknown):Promise<Buffer>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),id=requireUuid(idInput).toLowerCase();
+    const user=this.currentUserId().toLowerCase(),name=teamFileName(filenameInput);
+    if(typeof digest!=="string"||!/^[a-f0-9]{64}$/.test(digest))throw Error("无效的文件指纹。");
+    const response=await this.rpc("ate_workspace_file",{
+      p_workspace:workspace,p_action:"download",p_id:id,p_audience:null,p_folder:null,p_filename:null,
+      p_contents:null,p_digest:null,
+    }) as Record<string,unknown>|null;
+    if(!response||response.workspaceId!==workspace||response.accountId!==user||response.id!==id||
+      response.filename!==name||typeof response.bytes!=="number"||response.sha256!==digest)
+      throw Error("文件已变化，请刷新后重试。");
+    return decodeTeamFile(response.base64,response.bytes,response.sha256);
   }
 
   async teamKnowledge(workspaceInput:unknown,kind:"list"|"share"|"withdraw",idInput?:string,
