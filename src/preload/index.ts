@@ -35,7 +35,7 @@ import type {
 } from "../shared/personal-file-sync";
 import type {
   CloudCredentials, CloudProjectConfig, CloudSessionStatus,
-  SharedWorkspace, SharedMember, SharedMessage, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult,
+  SharedWorkspace, SharedMember, SharedMessage, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview,
   SharedWorkspaceSnapshot, WorkspaceLiveUpdate,
 } from "../shared/cloud-model";
 import type {
@@ -224,6 +224,7 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.cloudCreateTask, workspaceId, input) as Promise<SharedTask>,
     claimTask:(workspaceId:string,taskId:string)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudClaimTask,workspaceId,taskId) as Promise<SharedTaskClaimResult>,
+    mySharedTasks:()=>ipcRenderer.invoke(IPC_CHANNELS.cloudMySharedTasks) as Promise<MySharedTaskPreview>,
     taskReview:(workspaceId:string,taskId:string,request:SharedTaskReviewRequest)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudTaskReview,workspaceId,taskId,request) as Promise<SharedTaskReviewResult>,
     markTask: (workspaceId: string, taskId: string, completed: boolean) =>

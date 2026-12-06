@@ -96,6 +96,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "cloud:logout",
       "cloud:claim-task",
       "cloud:mark-task",
+      "cloud:my-shared-tasks",
       "cloud:members",
       "cloud:messages",
       "cloud:personal-sync-candidates",
@@ -246,7 +247,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
     const all = Object.values(IPC_CHANNELS);
     expect(new Set(all).size).toBe(all.length);
     expect(all.filter((name) => name.startsWith("mail:"))).toHaveLength(19);
-    expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(45);
+    expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(46);
     expect(all.filter(name=>name.startsWith("cloud:file-"))).toHaveLength(7);
   });
 

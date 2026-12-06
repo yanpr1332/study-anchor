@@ -39,6 +39,13 @@ export interface SharedWorkspaceSnapshot {
 /** Claimed means an exact current-user result row was actually acknowledged. */
 export type SharedTaskClaimResult={status:"claimed"|"unavailable"|"unknown"};
 export type SharedTaskReviewState="ready"|"submitted"|"returned"|"approved";
+/** A current-user reference, never a copied personal task. */
+export interface MySharedTaskReference {
+  id:string;workspaceId:string;workspaceName:string;title:string;dueDate:string|null;
+  completed:boolean;reviewState:SharedTaskReviewState|null;
+}
+export interface MySharedTaskPreview {accountId:string;items:MySharedTaskReference[];hasMore:boolean;}
+
 export interface SharedTaskReview {
   task_id:string;workspace_id:string;reviewer_id:string;state:SharedTaskReviewState;revision:number;
 }

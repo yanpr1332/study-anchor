@@ -14,7 +14,7 @@ import CalendarSemester from "./CalendarSemester";
 import {adjacentSemester,inSemester,semesterEnd,suggestedSemester,type SemesterRange} from "./calendar-semester";
 import { calendarWeekDays,shiftCalendarView,type CalendarView } from "./calendar-agenda";
 import CanvasConnector from "./CanvasConnector";
-import CloudWorkspace from "./CloudWorkspace";
+import CloudWorkspace,{type TeamWorkspaceTarget} from "./CloudWorkspace";
 import CampusMail from "./CampusMail";
 import KnowledgeBase from "./KnowledgeBase";
 import StudyPlanner from "./StudyPlanner";
@@ -372,6 +372,7 @@ function TaskRow({
 export default function App() {
   const today = localDateKey(new Date());
   const [page, setPage] = useState<Page>("overview");
+  const [teamTarget,setTeamTarget]=useState<TeamWorkspaceTarget|null>(null);
   const [searchOpen,setSearchOpen]=useState(false);
   const [captureOpen,setCaptureOpen]=useState(false);
   const [noticesOpen,setNoticesOpen]=useState(false);
@@ -705,7 +706,7 @@ export default function App() {
     else if(desktopIntent==="overview"){setSearchHit(null);setPage("overview");}
   },[desktopIntent,searchOpen,captureOpen,noticesOpen,runtime]);
   function navigate(target:Page){
-    setSearchHit(null);setPage(target);
+    setTeamTarget(null);setSearchHit(null);setPage(target);
   }
   function openSearchHit(hit:GlobalSearchHit){
     setSearchHit(hit);
@@ -805,6 +806,9 @@ export default function App() {
             fixedEvents={fixedEvents} runtime={runtime} version={version}
             refreshSignal={workbenchRefreshSignal} busy={busy}
             onNavigate={navigate}
+            onOpenSharedTask={task=>{
+              navigate("team");setTeamTarget({workspaceId:task.workspaceId,taskId:task.id});
+            }}
             onEditTask={editTask}
             onCompleteTask={task=>{void changeTaskStatus(task,task.completed?"todo":"completed");}}
           />}
@@ -989,7 +993,7 @@ export default function App() {
             setWorkbenchRefreshSignal(signal=>signal+1);
           }}/>}
           {page === "connectors" && <CanvasConnector onTasksChanged={refresh} />}
-          {page === "team" && <CloudWorkspace />}
+          {page === "team" && <CloudWorkspace entry={teamTarget} onEntryConsumed={()=>setTeamTarget(null)} />}
           {page === "mail" && <CampusMail searchHit={searchHit?.kind==="mail"?searchHit:undefined} />}
 
           {!selectedModule.ready && (

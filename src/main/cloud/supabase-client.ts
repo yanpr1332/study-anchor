@@ -4,7 +4,7 @@ import {
   validateCloudProject,
   type CloudSessionStatus, type SharedMember, type SharedMessage,
   type SharedTask, type SharedTaskClaimResult, type SharedTaskReview,
-  type SharedTaskReviewEvent, type SharedTaskReviewResult, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
+  type SharedTaskReviewEvent, type SharedTaskReviewResult, type MySharedTaskPreview, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
 } from "../../shared/cloud-model";
 import {workspaceCursor} from "../../shared/workspace-history-contract";
 import {
@@ -496,37 +496,72 @@ export class SharedCloudClient {
     return result;
   }
 
-  /** Add fresh review status without changing the legacy on-disk journal shape. */
-  async withTaskReviews(workspaceId:unknown,tasks:SharedTask[]):Promise<SharedTask[]>{
-    const workspace=requireUuid(workspaceId).toLowerCase();
-    if(tasks.length===0)return tasks;
-    if(tasks.length>100||tasks.some(row=>row.workspace_id!==workspace))
-      throw Error("Review lookup received an invalid task page");
-    const ids=new Set(tasks.map(row=>requireUuid(row.id)));
+  /** One bounded read of review states; expected workspace belongs to each task. */
+  private async taskReviewIndex(expected:Map<string,string>,workspace?:string):Promise<Map<string,SharedTaskReview>>{
+    const byId=new Map<string,SharedTaskReview>();
+    if(expected.size===0)return byId;
+    const inWorkspace=workspace?`workspace_id=eq.${workspace}&`:"";
     let rows:SharedTaskReview[];
     try{
       rows=await this.getArray<SharedTaskReview>(
-        `rest/v1/ate_workspace_task_reviews?workspace_id=eq.${workspace}&task_id=in.(${[...ids].join(",")})&select=*`);
+        `rest/v1/ate_workspace_task_reviews?${inWorkspace}task_id=in.(${[...expected.keys()].join(",")})&select=*`);
     }catch(e){
-      // Legacy Supabase projects do not have this table. Never downgrade a
-      // failed review write, or interpret any other read error as "no review".
-      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return tasks;
+      // The only compatibility fallback is an absent table in an older test project.
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return byId;
       throw e;
     }
-    const byId=new Map<string,SharedTaskReview>();
     for(const row of rows){
-      if(!row||row.workspace_id!==workspace||!ids.has(row.task_id)||byId.has(row.task_id)||
+      if(!row||expected.get(row.task_id)!==row.workspace_id||!expected.has(row.task_id)||byId.has(row.task_id)||
         !["ready","submitted","returned","approved"].includes(row.state)||
         !Number.isSafeInteger(row.revision)||row.revision<0)throw Error("Malformed task review status");
       requireUuid(row.reviewer_id);
       const {task_id,workspace_id,reviewer_id,state,revision}=row;
       byId.set(task_id,{task_id,workspace_id,reviewer_id,state,revision});
     }
+    return byId;
+  }
+
+  /** Add fresh review status without changing the legacy on-disk journal shape. */
+  async withTaskReviews(workspaceId:unknown,tasks:SharedTask[]):Promise<SharedTask[]>{
+    const workspace=requireUuid(workspaceId).toLowerCase();
+    if(tasks.length>100||tasks.some(row=>row.workspace_id!==workspace))
+      throw Error("Review lookup received an invalid task page");
+    const byId=await this.taskReviewIndex(new Map(tasks.map(row=>[requireUuid(row.id),workspace])),workspace);
     return tasks.map(task=>{
       const review=byId.get(task.id);
-      // Either side may be one refresh ahead. Authority is the fresh status,
-      // so an old cached completed flag must never imply approval.
+      // A durable task snapshot can briefly lag a newer review status.
       return review?{...task,completed:review.state==="approved",review}:task;
+    });
+  }
+
+  /** Current assignee comes only from Main's session; no local records or team chat are read. */
+  async mySharedTasks():Promise<MySharedTaskPreview>{
+    const limit=20;
+    type Row=Pick<SharedTask,"id"|"workspace_id"|"title"|"due_date"|"assigned_to"|"completed">&
+      {ate_workspaces:Pick<SharedWorkspace,"id"|"name">};
+    return this.withinTaskSession(async check=>{
+      const self=requireUuid(this.currentUserId()).toLowerCase();
+      const rows=await this.getArray<Row>(
+        `rest/v1/ate_workspace_tasks?assigned_to=eq.${self}&select=id,workspace_id,title,due_date,assigned_to,completed,ate_workspaces!inner(id,name)&order=completed.asc,due_date.asc.nullslast,id.asc&limit=${limit+1}`);
+      check();
+      if(rows.length>limit+1)throw Error("Unexpected personal shared task page size");
+      const selected=rows.slice(0,limit);
+      const expected=new Map<string,string>();
+      for(const row of rows){
+        if(!row||row.assigned_to!==self||row.ate_workspaces?.id!==row.workspace_id||
+          typeof row.completed!=="boolean"||(row.due_date!==null&&typeof row.due_date!=="string")||
+          expected.has(row.id))throw Error("Malformed personal shared task reference");
+        expected.set(requireUuid(row.id),requireUuid(row.workspace_id));
+        requireWorkspaceName(row.ate_workspaces.name);
+        parseCloudTask({title:row.title,dueDate:row.due_date});
+      }
+      const reviews=await this.taskReviewIndex(new Map(selected.map(row=>[row.id,row.workspace_id])));
+      return {accountId:self,hasMore:rows.length>limit,items:selected.map(row=>{
+        const review=reviews.get(row.id);
+        return {id:row.id,workspaceId:row.workspace_id,workspaceName:row.ate_workspaces.name,
+          title:row.title,dueDate:row.due_date,completed:review?review.state==="approved":row.completed,
+          reviewState:review?.state??null};
+      })};
     });
   }
 
