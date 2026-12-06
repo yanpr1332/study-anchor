@@ -35,7 +35,7 @@ import type {
 } from "../shared/personal-file-sync";
 import type {
   CloudCredentials, CloudProjectConfig, CloudSessionStatus,
-  SharedWorkspace, SharedMember, SharedMessage, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult, SharedChecklistRequest, SharedChecklistResult, SharedMilestoneRequest, SharedMilestoneResult, TeamAvailabilityRequest, TeamAvailabilityResult,
+  SharedWorkspace, SharedMember, SharedMessage, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult, SharedChecklistRequest, SharedChecklistResult, SharedMilestoneRequest, SharedMilestoneResult, TeamAvailabilityRequest, TeamAvailabilityResult, SharedTaskParticipantsResult,
   SharedWorkspaceSnapshot, WorkspaceLiveUpdate,
 } from "../shared/cloud-model";
 import type {
@@ -229,6 +229,8 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.cloudTeamAvailability,workspaceId,from,until,request) as Promise<TeamAvailabilityResult>,
     milestoneWeek:(workspaceId:string,week:string,request:SharedMilestoneRequest)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudMilestoneWeek,workspaceId,week,request) as Promise<SharedMilestoneResult>,
+    taskParticipants:(workspaceId:string,taskId:string,expected:string[],participants:string[])=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudTaskParticipants,workspaceId,taskId,expected,participants) as Promise<SharedTaskParticipantsResult>,
     taskChecklist:(workspaceId:string,taskId:string,request:SharedChecklistRequest)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudTaskChecklist,workspaceId,taskId,request) as Promise<SharedChecklistResult>,
     taskComments:(workspaceId:string,taskId:string,request:SharedTaskCommentRequest)=>

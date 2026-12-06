@@ -10,12 +10,13 @@ type View={state:"loading"|"unavailable"}|{state:"ready";data:MySharedTaskPrevie
 export function MySharedTaskRows({preview,open}:{
   preview:MySharedTaskPreview;open:(task:MySharedTaskReference)=>void;
 }){
-  if(!preview.items.length)return <p className="wb-empty">暂无分配给你的共享任务。</p>;
+  if(!preview.items.length)return <p className="wb-empty">暂无你负责或参与的共享任务。</p>;
   return <>
     <ul className="wb-entries">{preview.items.map(task=><li key={task.workspaceId+":"+task.id} className="wb-task-row">
       <div className="wb-entry-body">
         <strong>{task.title}</strong>
         <small>{task.workspaceName} · {formatDueDate(task.dueDate)} ·
+          {task.role==="participant"?" 共同参与 ·":""}
           {" "+(task.reviewState?reviewLabel[task.reviewState]:task.completed?"已完成":"未完成")}</small>
       </div>
       <button type="button" className="text-button" aria-label={"在小组中打开："+task.title}
@@ -53,11 +54,11 @@ export default function WorkbenchTeamTasks({accountId,open}:{accountId:string;op
   },[accountId,retry]);
   return <div className="wb-team-tasks">
     <div className="wb-card-header">
-      <strong>我负责的共享任务</strong>
+      <strong>我负责或参与的共享任务</strong>
       <button type="button" className="text-button" disabled={busy} onClick={()=>setRetry(n=>n+1)}>刷新任务</button>
     </div>
     {view.state==="ready"?<MySharedTaskRows preview={view.data} open={open}/>:
       <p role="status" className="wb-empty">{view.state==="loading"?"正在核对我的共享任务…":"未能核对共享任务，已隐藏此前结果。"}</p>}
-    <small>只显示分配给当前账号的共享任务，不会复制到个人待办或日历。</small>
+    <small>只显示当前账号负责或参与的共享任务，不会复制到个人待办或日历。</small>
   </div>;
 }

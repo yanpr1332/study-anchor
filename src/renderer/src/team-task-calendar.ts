@@ -1,3 +1,4 @@
+import {isSharedTaskForUser} from "../../shared/cloud-model";
 import type { SharedTask } from "../../shared/cloud-model";
 import { calendarWeekDays } from "./calendar-agenda";
 
@@ -14,7 +15,7 @@ export function buildTeamTaskWeek(
   // This projection never consumes local calendar events or member availability.
   for(const task of tasks){
     if(task.workspace_id!==workspaceId||seen.has(task.id)||
-      (scope.kind==="mine"&&task.assigned_to!==scope.userId))continue;
+      (scope.kind==="mine"&&!isSharedTaskForUser(task,scope.userId)))continue;
     seen.add(task.id);
     total++;
     if(task.completed)completed++;

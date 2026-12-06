@@ -20,6 +20,7 @@ export interface SharedTask {
   due_date:string|null;assigned_to:string|null;completed:boolean;
   created_at:string;updated_at:string;
   review?:SharedTaskReview;
+  participantIds?:string[];
 }
 /** Main emits *only* a scoped refresh hint, never a Realtime row or JWT. */
 export interface WorkspaceLiveUpdate {
@@ -42,7 +43,7 @@ export type SharedTaskReviewState="ready"|"submitted"|"returned"|"approved";
 /** A current-user reference, never a copied personal task. */
 export interface MySharedTaskReference {
   id:string;workspaceId:string;workspaceName:string;title:string;dueDate:string|null;
-  completed:boolean;reviewState:SharedTaskReviewState|null;
+  completed:boolean;reviewState:SharedTaskReviewState|null;role?:"primary"|"participant";
 }
 export interface MySharedTaskPreview {accountId:string;items:MySharedTaskReference[];hasMore:boolean;}
 
@@ -82,6 +83,11 @@ export type TeamAvailabilityRequest={kind:"list"}|{kind:"share";id:string;starts
   {kind:"withdraw";id:string};
 export type TeamAvailabilityResult={kind:"ready";accountId:string;items:TeamAvailabilitySlot[]}|
   {kind:"unavailable"}|{kind:"unknown"};
+export type SharedTaskParticipantsResult={kind:"ready";participantIds:string[]}|
+  {kind:"unavailable"}|{kind:"unknown"};
+export function isSharedTaskForUser(task:SharedTask,userId:string|null):boolean{
+  return userId!==null&&(task.assigned_to===userId||(task.participantIds?.includes(userId)??false));
+}
 export interface SharedTaskInput {
   title:string;dueDate?:string|null;assignedTo?:string|null;reviewRequired?:boolean;
 }

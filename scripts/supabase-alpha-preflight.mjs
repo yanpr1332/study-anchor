@@ -21,6 +21,7 @@ export const MIGRATIONS = Object.freeze([
   "20261208_ate_workspace_task_checklist.sql",
   "20261209_ate_workspace_milestones.sql",
   "20261210_ate_workspace_availability.sql",
+  "20261211_ate_workspace_task_participants.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -111,6 +112,12 @@ export function inspectMigrations(directory) {
     !/after\s+delete\s+on\s+public\.ate_workspace_members/i.test(availability) ||
     !/withdrawn\s*=\s*true,starts_at\s*=\s*null,ends_at\s*=\s*null/i.test(availability)
   )) issues.push("team availability RLS, membership or withdrawal guard missing");
+  const participants = readText(directory, MIGRATIONS[13]);
+  if (participants && (
+    !/ate_workspace_task_participants\s+enable\s+row\s+level\s+security/i.test(participants) ||
+    !/foreign\s+key\s*\(workspace_id,user_id\)\s+references\s+public\.ate_workspace_members/i.test(participants) ||
+    !/v_current\s+is\s+distinct\s+from\s+v_expected/i.test(participants)
+  )) issues.push("task participants RLS, membership or concurrency guard missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {

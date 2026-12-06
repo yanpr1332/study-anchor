@@ -4,6 +4,8 @@ import TeamTaskCalendar from "./TeamTaskCalendar";
 import TeamTaskReview from "./TeamTaskReview";
 import TeamTaskComments from "./TeamTaskComments";
 import TeamTaskChecklist from "./TeamTaskChecklist";
+import TeamTaskParticipants from "./TeamTaskParticipants";
+import {isSharedTaskForUser} from "../../shared/cloud-model";
 import type {
   CloudSessionStatus, SharedMember, SharedMessage, SharedTask, SharedWorkspace,
   WorkspaceLiveUpdate,
@@ -612,7 +614,7 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
   const visibleTasks=historyStatus?.rebuilding?[]:[...tasks,...olderTasks.filter(old=>
     !tasks.some(item=>item.id===old.id))].sort((a,b)=>
       b.created_at.localeCompare(a.created_at)||b.id.localeCompare(a.id));
-  const shownTasks=onlyMyTasks&&status.userId?visibleTasks.filter(t=>t.assigned_to===status.userId):visibleTasks;
+  const shownTasks=onlyMyTasks&&status.userId?visibleTasks.filter(t=>isSharedTaskForUser(t,status.userId)):visibleTasks;
   const messagesMore=historyStatus?.mode==="durable"&&
     (historyStatus.totalMessages??0)>visibleMessages.length;
   const tasksMore=historyStatus?.mode==="durable"&&
@@ -622,7 +624,7 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
     if(!dashboardTask||!workspaceLastVerifiedAt||workspaceRefreshFailed||historyStatus?.rebuilding)return;
     const element=document.getElementById("shared-task-"+dashboardTask);
     if(element&&dashboardRegion.current?.contains(element)&&
-       visibleTasks.some(item=>item.id===dashboardTask&&item.assigned_to===status.userId)){
+       visibleTasks.some(item=>item.id===dashboardTask&&isSharedTaskForUser(item,status.userId))){
       element.focus();
       element.scrollIntoView({block:"nearest"});
       setDashboardTask(null);
@@ -777,8 +779,8 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
             <section ref={dashboardRegion} className="panel cloud-shared-tasks" aria-label="小组共享任务">
               <div className="eyebrow">SHARED TASKS</div><h2>小组共享任务</h2>
               <label><input type="checkbox" checked={onlyMyTasks} disabled={!status.userId}
-                onChange={event=>setOnlyMyTasks(event.target.checked)}/> 只看我负责的任务（限已加载）</label>
-              {dashboardTask&&workspaceLastVerifiedAt&&!workspaceRefreshFailed&&!shownTasks.some(item=>item.id===dashboardTask&&item.assigned_to===status.userId)&&
+                onChange={event=>setOnlyMyTasks(event.target.checked)}/> 只看我负责或参与的任务（限已加载）</label>
+              {dashboardTask&&workspaceLastVerifiedAt&&!workspaceRefreshFailed&&!shownTasks.some(item=>item.id===dashboardTask&&isSharedTaskForUser(item,status.userId))&&
                 <p role="status" className="privacy-note">工作台任务不在当前已加载列表中，可能已调整分配或需要加载历史任务。</p>}
               {shownTasks.length ? <ul className="cloud-task-list">{shownTasks.map(item=><li key={item.id}
                 id={"shared-task-"+item.id} tabIndex={-1}>
@@ -801,6 +803,16 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
                   aria-label={`认领共享任务：${item.title}`} disabled={busy||workspaceRefreshFailed}
                   onClick={()=>void claimTask(item)}>认领给我</button>}
                 {status.userId&&!workspaceRefreshFailed&&workspaceLastVerifiedAt&&<>
+                  {item.participantIds!==undefined&&<TeamTaskParticipants
+                    key={"participants:"+status.userId+":"+item.id}
+                    task={item} members={members} busy={busy}
+                    editable={(owner||item.created_by===status.userId)&&!item.completed&&
+                      item.review?.state!=="submitted"&&item.review?.state!=="approved"}
+                    onChanged={async()=>{
+                      if(!selected||selectedRef.current!==selected)return;
+                      setOlderTasks([]);
+                      await refreshSelected(selected);
+                    }}/>}
                   <TeamTaskChecklist key={"checklist:"+status.userId+":"+item.workspace_id+":"+item.id}
                     task={item}/>
                   <TeamTaskComments key={status.userId+":"+item.workspace_id+":"+item.id}
@@ -808,7 +820,7 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
                     members={members} userId={status.userId}/>
                 </>}
               </li>)}</ul> : !historyStatus?.rebuilding&&<p className="empty-state">{onlyMyTasks?
-                "已加载的任务中没有由你负责的事项。":
+                "已加载的任务中没有你负责或参与的事项。":
                 "暂无共享任务；个人日历任务不会自动复制到这里。"}</p>}
               {tasksMore&&<button type="button" className="secondary-button"
                 disabled={busy||historyLoading} onClick={()=>void loadOlder("task")}>

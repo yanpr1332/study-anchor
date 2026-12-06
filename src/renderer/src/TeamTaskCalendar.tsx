@@ -33,7 +33,7 @@ export default function TeamTaskCalendar({
     <h2>小组进度与截止日历</h2>
     <p className="privacy-note">仅显示当前小组的共享内容，绝不读取任何私人日历。</p>
     {!verified ? <p className="empty-state" role="status">小组数据暂未核对，暂不显示进度或日历。</p> : <>
-      <label><input type="checkbox" checked={onlyMine} onChange={event=>setOnlyMine(event.target.checked)}/> 只看我负责的事项</label>
+      <label><input type="checkbox" checked={onlyMine} onChange={event=>setOnlyMine(event.target.checked)}/> 只看我负责或参与的事项</label>
       <p role="status">已完成 {week.completed} / {week.total} 项 · 未设置截止日期 {week.undated} 项
         （按当前筛选，仅统计已加载任务）</p>
       <div className="team-calendar-controls">
@@ -48,7 +48,8 @@ export default function TeamTaskCalendar({
         {dayTasks.length===0 ? <small>无已加载事项</small> : <ul>{dayTasks.map(task=><li key={task.id}>
           <strong>{task.title}</strong>
           <small>{task.completed?"已完成":"未完成"} · {task.assigned_to===null?"未分配":
-            task.assigned_to===userId?"我负责":names.get(task.assigned_to)??"其他成员"}</small>
+            task.assigned_to===userId?"我负责":names.get(task.assigned_to)??"其他成员"}
+            {task.assigned_to!==userId&&task.participantIds?.includes(userId)?" · 我参与":""}</small>
         </li>)}</ul>}
       </li>)}</ol>
       {!onlyMine&&<TeamMilestones key={workspaceId+":"+week.days[0].day} workspaceId={workspaceId}
