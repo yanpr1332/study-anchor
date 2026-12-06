@@ -1812,7 +1812,7 @@ function registerIpcHandlers(): void {
         ? workspaceHistoryService.snapshot(workspaceId)
         : sharedCloud.workspaceSnapshot(workspaceId));
       check();
-      return {...snapshot,tasks:await sharedCloud.withTaskReviews(workspaceId,snapshot.tasks)};
+      return {...snapshot,tasks:await sharedCloud.withTaskMetadata(workspaceId,snapshot.tasks)};
     });
   });
   handle(IPC_CHANNELS.cloudClearTeamHistory, (event,confirmation:unknown)=>{
@@ -1827,7 +1827,7 @@ function registerIpcHandlers(): void {
     return sharedCloud.withinTaskSession(async check=>{
       const page=await teamHistory().older(workspaceId,kind,before);
       check();
-      return kind==="task"?{...page,items:await sharedCloud.withTaskReviews(workspaceId,
+      return kind==="task"?{...page,items:await sharedCloud.withTaskMetadata(workspaceId,
         page.items.filter((row):row is SharedTask=>"completed" in row))}:page;
     });
   });
@@ -1848,7 +1848,7 @@ function registerIpcHandlers(): void {
     return sharedCloud.withinTaskSession(async check=>{
       const rows=await sharedCloud.listTasks(workspaceId);
       check();
-      return sharedCloud.withTaskReviews(workspaceId,rows);
+      return sharedCloud.withTaskMetadata(workspaceId,rows);
     });
   });
   handle(IPC_CHANNELS.cloudMySharedTasks,event=>{
@@ -1862,6 +1862,10 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.cloudMilestoneWeek,(event,workspaceId:unknown,week:unknown,request:unknown)=>{
     requireTrustedSender(event);
     return sharedCloud.milestoneWeek(workspaceId,week,request);
+  });
+  handle(IPC_CHANNELS.cloudTaskParticipants,(event,workspaceId:unknown,taskId:unknown,expected:unknown,participants:unknown)=>{
+    requireTrustedSender(event);
+    return sharedCloud.replaceTaskParticipants(workspaceId,taskId,expected,participants);
   });
   handle(IPC_CHANNELS.cloudTaskChecklist,(event,workspaceId:unknown,taskId:unknown,request:unknown)=>{
     requireTrustedSender(event);

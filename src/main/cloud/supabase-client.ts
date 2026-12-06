@@ -5,7 +5,7 @@ import {
   type CloudSessionStatus, type SharedMember, type SharedMessage,
   type SharedTask, type SharedTaskClaimResult, type SharedTaskReview,
   type SharedTaskReviewEvent, type SharedTaskReviewResult, type MySharedTaskPreview,
-  type SharedTaskComment, type SharedTaskCommentCursor, type SharedTaskCommentResult, type SharedChecklistResult, type SharedChecklistItem, type SharedMilestone, type SharedMilestoneResult, type TeamAvailabilityResult, type TeamAvailabilitySlot, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
+  type SharedTaskComment, type SharedTaskCommentCursor, type SharedTaskCommentResult, type SharedChecklistResult, type SharedChecklistItem, type SharedMilestone, type SharedMilestoneResult, type TeamAvailabilityResult, type TeamAvailabilitySlot, type SharedTaskParticipantsResult, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
 } from "../../shared/cloud-model";
 import {workspaceCursor} from "../../shared/workspace-history-contract";
 import {
@@ -535,21 +535,88 @@ export class SharedCloudClient {
     });
   }
 
+  async withTaskMetadata(workspaceInput:unknown,tasks:SharedTask[]):Promise<SharedTask[]>{
+    const workspace=requireUuid(workspaceInput).toLowerCase();
+    return this.withinTaskSession(async check=>{
+      const reviewed=await this.withTaskReviews(workspace,tasks);
+      check();
+      if(!reviewed.length)return reviewed;
+      const ids=new Set(reviewed.map(task=>requireUuid(task.id)));
+      let rows:unknown[];
+      try{
+        rows=await this.getArray<unknown>(
+          `rest/v1/ate_workspace_task_participants?workspace_id=eq.${workspace}&task_id=in.(${[...ids].join(",")})&select=task_id,workspace_id,user_id&limit=${ids.size*4+1}`);
+      }catch(e){
+        if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return reviewed;
+        throw e;
+      }
+      if(rows.length>ids.size*4)throw Error("Unexpected number of task participants");
+      const grouped=new Map<string,string[]>();
+      for(const raw of rows){
+        if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Malformed task participant");
+        const row=raw as Record<string,unknown>,task=requireUuid(row.task_id),user=requireUuid(row.user_id);
+        if(row.workspace_id!==workspace||!ids.has(task))throw Error("Malformed task participant scope");
+        const users=grouped.get(task)??[];
+        if(users.includes(user)||users.length===4)throw Error("Malformed task participant list");
+        users.push(user);grouped.set(task,users);
+      }
+      return reviewed.map(task=>({...task,participantIds:(grouped.get(task.id)??[]).filter(id=>id!==task.assigned_to).sort()}));
+    });
+  }
+
+  async replaceTaskParticipants(workspaceInput:unknown,taskInput:unknown,expectedInput:unknown,
+    participantsInput:unknown):Promise<SharedTaskParticipantsResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),task=requireUuid(taskInput).toLowerCase();
+    const ids=(value:unknown):string[]=>{
+      if(!Array.isArray(value)||value.length>4)throw Error("Invalid task participant list");
+      const normalized=value.map(x=>requireUuid(x).toLowerCase()).sort();
+      if(new Set(normalized).size!==normalized.length)throw Error("Duplicate task participants");
+      return normalized;
+    };
+    const expected=ids(expectedInput),participants=ids(participantsInput),epoch=this.authEpoch;
+    try{
+      const raw=await this.call("rest/v1/rpc/ate_replace_task_participants","POST",{
+        p_workspace:workspace,p_task:task,p_expected:expected,p_participants:participants,
+      });
+      if(!raw||typeof raw!=="object"||Array.isArray(raw))return {kind:"unknown"};
+      const row=raw as Record<string,unknown>;
+      if(row.workspaceId!==workspace||row.taskId!==task||ids(row.participantIds).join(",")!==participants.join(","))
+        return {kind:"unknown"};
+      return {kind:"ready",participantIds:participants};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      if(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
+      return {kind:"unknown"};
+    }
+  }
+
   /** Current assignee comes only from Main's session; no local records or team chat are read. */
   async mySharedTasks():Promise<MySharedTaskPreview>{
     const limit=20;
     type Row=Pick<SharedTask,"id"|"workspace_id"|"title"|"due_date"|"assigned_to"|"completed">&
-      {ate_workspaces:Pick<SharedWorkspace,"id"|"name">};
+      {ate_workspaces:Pick<SharedWorkspace,"id"|"name">;role?:"primary"|"participant"};
     return this.withinTaskSession(async check=>{
       const self=requireUuid(this.currentUserId()).toLowerCase();
-      const rows=await this.getArray<Row>(
-        `rest/v1/ate_workspace_tasks?assigned_to=eq.${self}&select=id,workspace_id,title,due_date,assigned_to,completed,ate_workspaces!inner(id,name)&order=completed.asc,due_date.asc.nullslast,id.asc&limit=${limit+1}`);
+      let rows:Row[],rosterAvailable=true;
+      try{
+        const raw=await this.call("rest/v1/rpc/ate_my_workspace_tasks_v2","POST",{});
+        if(!Array.isArray(raw))throw Error("Malformed personal shared task response");
+        rows=raw as Row[];
+      }catch(e){
+        if(!(e instanceof Error)||e.message!=="Cloud request rejected (HTTP 404)")throw e;
+        check();rosterAvailable=false;
+        rows=await this.getArray<Row>(
+          `rest/v1/ate_workspace_tasks?assigned_to=eq.${self}&select=id,workspace_id,title,due_date,assigned_to,completed,ate_workspaces!inner(id,name)&order=completed.asc,due_date.asc.nullslast,id.asc&limit=${limit+1}`);
+      }
       check();
       if(rows.length>limit+1)throw Error("Unexpected personal shared task page size");
       const selected=rows.slice(0,limit);
       const expected=new Map<string,string>();
       for(const row of rows){
-        if(!row||row.assigned_to!==self||row.ate_workspaces?.id!==row.workspace_id||
+        if(!row||(rosterAvailable?!(row.role==="primary"&&row.assigned_to===self||
+          row.role==="participant"&&row.assigned_to!==self):row.assigned_to!==self)||
+          row.ate_workspaces?.id!==row.workspace_id||
           typeof row.completed!=="boolean"||(row.due_date!==null&&typeof row.due_date!=="string")||
           expected.has(row.id))throw Error("Malformed personal shared task reference");
         expected.set(requireUuid(row.id),requireUuid(row.workspace_id));
@@ -561,7 +628,7 @@ export class SharedCloudClient {
         const review=reviews.get(row.id);
         return {id:row.id,workspaceId:row.workspace_id,workspaceName:row.ate_workspaces.name,
           title:row.title,dueDate:row.due_date,completed:review?review.state==="approved":row.completed,
-          reviewState:review?.state??null};
+          reviewState:review?.state??null,...(rosterAvailable?{role:row.role}:{})};
       })};
     });
   }

@@ -15,6 +15,7 @@ function clientSetup(respond:(url:URL,init:RequestInit)=>Promise<Response>){
     if(url.includes("/auth/v1/token"))return Response.json({
       access_token:"mine-jwt",refresh_token:"fixture",expires_in:3600,user:{id:self,email:"fixture@example.edu"},
     });
+    if(url.endsWith("/ate_my_workspace_tasks_v2"))return new Response(null,{status:404});
     return respond(new URL(url),init);
   });
   const client=new SharedCloudClient(request);
@@ -47,7 +48,7 @@ it("queries only the authenticated assignee before the limit and returns minimal
     id:taskId(2),workspaceId:otherGroup,workspaceName:"Synthetic team",title:"Shared item 2",
     dueDate:"2026-12-10",completed:false,reviewState:"submitted",
   });
-  expect(f.request).toHaveBeenCalledTimes(3);
+  expect(f.request).toHaveBeenCalledTimes(4);
 });
 
 it("rejects other members, inconsistent workspace joins and mismatched review rows",async()=>{
@@ -78,5 +79,5 @@ it("does not use a delayed result after sign-out or make a review request on the
   f.client.signOut();
   supply(Response.json([row(1)]));
   await pending;
-  expect(f.request).toHaveBeenCalledTimes(2);
+  expect(f.request).toHaveBeenCalledTimes(3);
 });
