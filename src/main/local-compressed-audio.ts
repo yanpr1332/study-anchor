@@ -9,7 +9,7 @@ const pcmBytesPerSecond=16_000*2;
 const maxPcmBytes=600*pcmBytesPerSecond;
 
 export interface FfmpegConfig {executable:string;sha256:string}
-type CompressedKind="mp3"|"m4a";
+type CompressedKind="mp3"|"m4a"|"mp4";
 
 export function ffmpegConfig(env:NodeJS.ProcessEnv):FfmpegConfig|null{
   const executable=env.STUDY_ANCHOR_FFMPEG_EXE??"";
@@ -24,6 +24,7 @@ export function compressedRecordingKind(path:string):CompressedKind|null{
   switch(extname(path).toLowerCase()){
     case ".mp3":return "mp3";
     case ".m4a":return "m4a";
+    case ".mp4":return "mp4";
     default:return null;
   }
 }
@@ -36,9 +37,14 @@ export function ffmpegSpeechArgs(kind:CompressedKind):string[]{
   return ["-hide_banner","-nostdin","-n","-xerror","-abort_on","empty_output",
     "-max_alloc",String(64*1024*1024),"-filter_threads","1",
     "-protocol_whitelist","file","-f",kind==="mp3"?"mp3":"mov",
-    ...(kind==="m4a"?["-enable_drefs","0","-use_absolute_path","0"]:[]),
+    ...(kind!=="mp3"?["-enable_drefs","0","-use_absolute_path","0"]:[]),
+    ...(kind==="mp4"?["-copyts","-start_at_zero"]:[]),
     "-threads","2","-err_detect","explode","-i","recording."+kind,
-    "-map","0:a:0","-vn","-sn","-dn","-ac","1","-ar","16000","-c:a","pcm_s16le",
+    "-map","0:a:0","-vn","-sn","-dn",
+    // Preserve an MP4 audio offset so cue times still use the media origin.
+    // Unlike raw extraction, this retains any silence before audio starts.
+    ...(kind==="mp4"?["-af","aresample=16000:async=1:first_pts=0"]:[]),
+    "-ac","1","-ar","16000","-c:a","pcm_s16le",
     "-t","601","-fs",String(601*pcmBytesPerSecond),"-f","s16le","speech.pcm"];
 }
 
@@ -57,7 +63,7 @@ export function wrapDecodedSpeech(pcm:Buffer):{wav:Buffer;durationMs:number}{
 export async function decodeLocalRecording(path:string,config:FfmpegConfig,signal:AbortSignal){
   signal.throwIfAborted();
   const kind=compressedRecordingKind(path);
-  if(!localAbsolute(path)||!kind)throw Error("只接受本机 MP3 或 M4A 录音。");
+  if(!localAbsolute(path)||!kind)throw Error("只接受本机 MP3、M4A 录音或含音轨的 MP4。");
   if(mediaSha256(await readBounded(config.executable,maxExecutableBytes))!==config.sha256)
     throw Error("本机 FFmpeg 的 SHA-256 与配置不一致，未运行。");
   signal.throwIfAborted();
@@ -68,7 +74,7 @@ export async function decodeLocalRecording(path:string,config:FfmpegConfig,signa
     await writeFile(join(dir,"recording."+kind),recording,{flag:"wx",mode:0o600});
     await runLocalMediaEngine(config.executable,ffmpegSpeechArgs(kind),dir,signal,2*60_000,{
       timeout:"本机音频解码超时，未保存。请试一段更短的录音。",
-      failed:"无法解码这个录音。请确认文件没有损坏，并使用支持 MP3/M4A 的可信本机 FFmpeg。",
+      failed:"无法解码音频。请确认文件有可用音轨、没有损坏，并核对本机 FFmpeg 配置。",
     });
     signal.throwIfAborted();
     // The small margin accommodates an encoder block at the resource cap.

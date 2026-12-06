@@ -1045,8 +1045,8 @@ function registerIpcHandlers(): void {
     owner.once("closed",abort);
     try{
       const selection=await dialog.showOpenDialog(owner,{
-        title:"选择有权处理的本机录音（不上传）",properties:["openFile"],
-        filters:[{name:decoder?"WAV、MP3 或 M4A 录音":"PCM WAV 录音",extensions:decoder?["wav","mp3","m4a"]:["wav"]}],
+        title:"选择有权处理的本机录音或 MP4（不上传）",properties:["openFile"],
+        filters:[{name:decoder?"WAV、MP3、M4A 或 MP4":"PCM WAV 录音",extensions:decoder?["wav","mp3","m4a","mp4"]:["wav"]}],
       });
       if(signal.aborted||owner.isDestroyed()||selection.canceled||selection.filePaths.length!==1)return "cancelled";
       const transcript=await transcribeLocalRecording(selection.filePaths[0],config,language,signal,decoder);
