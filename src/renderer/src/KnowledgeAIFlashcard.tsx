@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import type {AIPreview,AIStatus} from "../../shared/ai-model";
 import {CHOICE_OPTION_MAX,type KnowledgePassage} from "../../shared/knowledge-model";
+import type {ReviewMistake} from "../../shared/review-mistake-model";
 import type {AIReviewDraft,AIReviewKind} from "../../shared/knowledge-ai-card";
 
 function explain(error:unknown):string{
@@ -8,9 +9,9 @@ function explain(error:unknown):string{
 }
 
 /** No request on mount. Preview, each AI call and local save are separate actions. */
-export default function KnowledgeAIFlashcard({passage,onCreated}:{
-  passage:KnowledgePassage;onCreated:()=>Promise<void>;
-}){
+export default function KnowledgeAIFlashcard({passage,mistake,onCreated}:(
+  {passage:KnowledgePassage;mistake?:never}|{mistake:ReviewMistake;passage?:never}
+)&{onCreated:()=>Promise<void>}){
   const [status,setStatus]=useState<AIStatus|null>(null);
   const [intent,setIntent]=useState<{preview:AIPreview;kind:AIReviewKind}|null>(null);
   const [draft,setDraft]=useState<AIReviewDraft|null>(null);
@@ -35,8 +36,8 @@ export default function KnowledgeAIFlashcard({passage,onCreated}:{
     if(busy||intent||draft)return;
     setBusy(true);setError("");setNotice("");setReviewed(false);
     try{
-      const preview=await window.desktop.ai.reviewCard.prepare({documentId:passage.documentId,
-        ordinal:passage.ordinal,revision:passage.revision,kind});
+      const preview=await window.desktop.ai.reviewCard.prepare(passage?{documentId:passage.documentId,
+        ordinal:passage.ordinal,revision:passage.revision,kind}:{mistakeId:mistake.id,kind});
       if(!mounted.current){await window.desktop.ai.reviewCard.cancel(preview.approvalId);return;}
       owned.current=preview.approvalId;setIntent({preview,kind});
     }catch(reason){if(mounted.current)setError(explain(reason));}
@@ -90,7 +91,7 @@ export default function KnowledgeAIFlashcard({passage,onCreated}:{
   const choice=draft?.kind==="choice";
   return <section className="kb-ai-helper" aria-label="AI 辅助复习卡候选">
     <div className="eyebrow">OPTIONAL AI REVIEW DRAFT</div>
-    <h3>从这一段原文起草闪卡或单选题</h3>
+    <h3>{mistake?"围绕这条错题起草新练习":"从这一段原文起草闪卡或单选题"}</h3>
     <p className="privacy-note">先预览完整外发内容，再确认一次可能付费的模型调用，最后人工核对并保存到本机。不自动发送、不自动重试、不自动保存。</p>
     <p className="help-text">{status?.connected?"已连接 "+status.model+" · 今日剩余 "+status.remainingToday+" 次":
       "未连接 AI 服务时可以继续手动创建复习卡。"}</p>
@@ -104,8 +105,9 @@ export default function KnowledgeAIFlashcard({passage,onCreated}:{
       <strong>确认外发并生成{intent.kind==="choice"?"单选题":"闪卡"}草稿</strong>
       <p>接收方：{intent.preview.endpointLabel} · 模型：{intent.preview.model} · 最多 {intent.preview.maxOutputTokens} 个输出 token</p>
       <pre className="ai-question-preview">{intent.preview.prompt}</pre>
-      <p className="privacy-note">只发送上方预览的内容。资料：{passage.documentTitle} · 第 {passage.revision} 版 · 片段 #{passage.ordinal+1}
-        {passage.pageNumber?" · 来源第 "+passage.pageNumber+" 页":""}。</p>
+      <p className="privacy-note">只发送上方预览的内容。{mistake?"预览包括这一条错题的原题、误选、正确选项和关联原文；不发送其他错题或简答作答。":
+        "资料："+passage.documentTitle+" · 第 "+passage.revision+" 版 · 片段 #"+(passage.ordinal+1)+
+        (passage.pageNumber?" · 来源第 "+passage.pageNumber+" 页":"")+"。"}</p>
       <div className="button-row">
         <button type="button" className="primary-button" disabled={busy} onClick={()=>void confirm()}>确认外传并生成候选</button>
         <button type="button" className="secondary-button" disabled={busy} onClick={()=>void cancel()}>取消预览</button>
@@ -123,7 +125,8 @@ export default function KnowledgeAIFlashcard({passage,onCreated}:{
           onChange={event=>update({distractors:draft.distractors?.map((text,i)=>i===index?event.target.value:text)})}/></label>)}
       <p>原文逐字引文：</p>
       <pre className="kb-ai-source-evidence">{draft.evidenceQuote}</pre>
-      <details><summary>查看本机完整选定片段</summary><pre className="kb-ai-source-evidence">{passage.body}</pre></details>
+      <details><summary>{passage?"查看本机完整选定片段":"查看已发送的原文片段"}</summary>
+        <pre className="kb-ai-source-evidence">{passage?.body??draft.sourceExcerpt}</pre></details>
       <label><input type="checkbox" checked={reviewed} disabled={busy} onChange={event=>setReviewed(event.target.checked)}/>
         {choice?"我已核对原文和所有选项，确认只有一项正确，其他三项明确错误。":"我已核对题目、答案和原文，确认内容准确。"}</label>
       <div className="button-row">

@@ -1,3 +1,4 @@
+import {REVIEW_MISTAKE_ERRORS} from "../shared/review-mistake-model";
 import {AI_REVIEW_ERRORS} from "../shared/knowledge-ai-card";
 import {REVIEW_CARD_CHANGED,REVIEW_CARD_EDIT_CHANGED,REVIEW_CHOICES_CONFLICT,REVIEW_CHOICES_INVALID} from "../shared/knowledge-model";
 import {MAIL_CALENDAR_ERRORS} from "../shared/mail-calendar-candidate";
@@ -157,8 +158,8 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
   }
   if((channel==="knowledge:create-card"||channel==="knowledge:card-edit")&&
     [REVIEW_CARD_EDIT_CHANGED,REVIEW_CHOICES_CONFLICT,REVIEW_CHOICES_INVALID].includes(message))return message;
-  if(channel.startsWith("ai:review-card-")){
-    const known=[...Object.values(AI_REVIEW_ERRORS),REVIEW_CHOICES_CONFLICT,REVIEW_CHOICES_INVALID]
+  if(channel.startsWith("knowledge:mistake")||channel.startsWith("ai:review-card-")){
+    const known=[...Object.values(AI_REVIEW_ERRORS),...Object.values(REVIEW_MISTAKE_ERRORS),REVIEW_CHOICES_CONFLICT,REVIEW_CHOICES_INVALID]
       .find(value=>value===message);
     if(known)return known;
   }
