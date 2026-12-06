@@ -15,7 +15,7 @@ import {
   type TeamKnowledgeEditResult,type WorkspaceKnowledgeEditing,
 } from "../../shared/team-knowledge";
 import {
-  requireCloudCredentials, requireCloudMessage, requireDisplayName,
+  requireCloudCredentials, requireCloudMessage, requireDisplayName, parseSharedTextDraft, type SharedTextSendResult,
   requireInvite, requireUuid, requireWorkspaceName, parseCloudTask,
   validateCloudProject,
   type CloudSessionStatus, type SharedMember, type SharedMessage,
@@ -497,14 +497,26 @@ export class SharedCloudClient {
     return decodeTeamFile(row.base64,row.bytes,digest);
   }
 
-  async sendMessage(workspaceId:unknown,body:unknown):Promise<SharedMessage>{
-    const id=requireUuid(workspaceId);
-    const created=await this.call("rest/v1/ate_workspace_messages","POST",
-      {workspace_id:id,author_id:this.userId(),body:requireCloudMessage(body)},
-      {Prefer:"return=representation"});
-    if(!Array.isArray(created) || created.length!==1)
-      throw Error("Cloud did not confirm the shared message");
-    return created[0] as SharedMessage;
+  async sendMessage(workspaceInput:unknown,input:unknown):Promise<SharedTextSendResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase();
+    const {id,body}=parseSharedTextDraft(input),actor=this.currentUserId().toLowerCase(),epoch=this.authEpoch;
+    try{
+      const receipt=await this.rpc("ate_send_workspace_text_message",{
+        p_workspace:workspace,p_message:id,p_body:body,
+      }) as {accountId?:unknown;message?:Partial<SharedMessage>}|null;
+      const msg=receipt?.message;
+      if(receipt?.accountId!==actor||msg?.id!==id||msg.workspace_id!==workspace||
+        msg.author_id!==actor||msg.body!==body||typeof msg.created_at!=="string"||
+        !Number.isFinite(Date.parse(msg.created_at)))return {kind:"unknown"};
+      return {kind:"sent",message:{id,workspace_id:workspace,author_id:actor,body,created_at:msg.created_at}};
+    }catch(error){
+      if(this.authEpoch!==epoch)throw error;
+      if(error instanceof Error&&error.message==="Cloud request rejected (HTTP 404)")
+        return {kind:"unavailable"}; // Do not fall back to a duplicate-prone write.
+      if(error instanceof Error&&/authorization failed|Log in to the cloud/.test(error.message))
+        throw error;
+      return {kind:"unknown"};
+    }
   }
 
   async listTasks(workspaceId:unknown):Promise<SharedTask[]>{

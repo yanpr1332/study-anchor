@@ -29,6 +29,7 @@ export const MIGRATIONS = Object.freeze([
   "20261216_ate_workspace_knowledge_collections.sql",
   "20261217_ate_workspace_message_attachments.sql",
   "20261218_ate_workspace_voluntary_leave.sql",
+  "20261219_ate_workspace_text_receipts.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],

@@ -1861,9 +1861,9 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return workspaceRealtime.stopWatching(workspaceId);
   });
-  handle(IPC_CHANNELS.cloudSendMessage, (event, workspaceId: unknown, body: unknown) => {
+  handle(IPC_CHANNELS.cloudSendMessage, (event, workspaceId: unknown, draft:unknown) => {
     requireTrustedSender(event);
-    return sharedCloud.sendMessage(workspaceId, body);
+    return sharedCloud.sendMessage(workspaceId,draft);
   });
   handle(IPC_CHANNELS.cloudTasks, (event, workspaceId: unknown) => {
     requireTrustedSender(event);

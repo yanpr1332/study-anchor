@@ -60,6 +60,11 @@ function syncSnapshotDetail(payload:PersonalSyncConflictRecord["localPayload"]):
     " · "+payload.durationMinutes+" 分钟";
 }
 
+type TextComposerDraft = {body:string;id?:string;outcome?:"unknown"|"unavailable"};
+function removeTextDraft(previous:Record<string,TextComposerDraft>,workspace:string){
+  if(!previous[workspace])return previous;
+  const next={...previous};delete next[workspace];return next;
+}
 function issue(error:unknown):string{return error instanceof Error?error.message:"云端操作未完成";}
 function timestamp(value:string):string {
   const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleString("zh-CN"):value;
@@ -92,7 +97,9 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
   const [olderTasks,setOlderTasks]=useState<SharedTask[]>([]);
   const [historyStatus,setHistoryStatus]=useState<WorkspaceHistoryStatus|null>(null);
   const [historyLoading,setHistoryLoading]=useState(false);
-  const [text,setText]=useState("");
+  const [textDrafts,setTextDrafts]=useState<Record<string,TextComposerDraft>>({});
+  const sendingText=useRef(false);
+  const textDraft=selected?textDrafts[selected]:undefined;
   const [taskTitle,setTaskTitle]=useState("");
   const [taskDue,setTaskDue]=useState("");
   const [taskAssignee,setTaskAssignee]=useState("");
@@ -142,10 +149,12 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
   },[]);
 
   const clearSelectedWorkspace=useCallback(()=>{
+    const revoked=selectedRef.current;
+    if(revoked)setTextDrafts(previous=>removeTextDraft(previous,revoked));
     selectedRef.current=null;
     workspaceFetchSeq.current++;
     setSelected(null);setMembers([]);setMessages([]);setTasks([]);setInvite("");setDashboardTask(null);
-    setText("");setOlderMessages([]);setOlderTasks([]);setHistoryStatus(null);
+    setOlderMessages([]);setOlderTasks([]);setHistoryStatus(null);
     setWorkspaceLivePhase("revoked");
     setWorkspaceLastVerifiedAt(null);setWorkspaceRefreshFailed(false);
     setNotice("小组成员权限可能已撤销，已清除当前界面中的共享数据。请重新登录或确认小组成员资格。");
@@ -159,6 +168,7 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
     try{
       const current=await window.desktop.cloud.status();
       if(current.authenticated)return;
+      setTextDrafts({});
       selectedRef.current=null;workspaceFetchSeq.current++;
       setStatus(current);setWorkspaces([]);setSelected(null);
       setMembers([]);setMessages([]);setTasks([]);setInvite("");
@@ -169,6 +179,7 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
     }catch{
       // If even the local IPC status check fails, hide the old account's
       // previously visible shared data until a fresh explicit login succeeds.
+      setTextDrafts({});
       selectedRef.current=null;workspaceFetchSeq.current++;
       setStatus(previous=>({...previous,authenticated:false,userId:null,email:null}));
       setWorkspaces([]);setSelected(null);setMembers([]);setMessages([]);setTasks([]);
@@ -278,6 +289,7 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
     event.preventDefault();
     await run(async()=>{
       const next=await window.desktop.cloud.configure({projectUrl,publishableKey});
+      setTextDrafts({});
       selectedRef.current=null;workspaceFetchSeq.current++;setSelected(null);
       setMembers([]);setMessages([]);setTasks([]);setWorkspaceLivePhase("stopped");
       setStatus(next);
@@ -295,6 +307,7 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
         setNotice("已提交注册请求。若邮箱验证已开启，请先完成邮件验证再登录。");
       }else{
         const next=await window.desktop.cloud.login(credentials);
+        setTextDrafts({});
         setStatus(next);
         setNotice("已使用独立云账号登录。");
         await refreshPersonalSync();
@@ -309,6 +322,7 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
   async function logout():Promise<void>{
     await run(async()=>{
       const next=await window.desktop.cloud.logout();
+      setTextDrafts({});
       selectedRef.current=null;workspaceFetchSeq.current++;setWorkspaceLivePhase("stopped");
       setStatus(next);setWorkspaces([]);setSelected(null);setDashboardTask(null);
       setOlderMessages([]);setOlderTasks([]);setHistoryStatus(null);
@@ -396,11 +410,12 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
         throw Error("未收到退出确认。若仍能看到小组，可以重试。"+issue(reason));
       }
       setWorkspaces(items=>items.filter(item=>item.id!==workspaceId));
+      setTextDrafts(previous=>removeTextDraft(previous,workspaceId));
       if(selectedRef.current===workspaceId){
         selectedRef.current=null;
         workspaceFetchSeq.current++;
         setSelected(null);setMembers([]);setMessages([]);setTasks([]);setInvite("");setDashboardTask(null);
-        setText("");setOlderMessages([]);setOlderTasks([]);setHistoryStatus(null);
+        setOlderMessages([]);setOlderTasks([]);setHistoryStatus(null);
         setWorkspaceLivePhase("stopped");setWorkspaceLastVerifiedAt(null);setWorkspaceRefreshFailed(false);
       }
       setNotice((result.left?"已退出小组。":"你已不在这个小组。")+
@@ -579,12 +594,28 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
 
   async function sendMessage(event:FormEvent<HTMLFormElement>):Promise<void>{
     event.preventDefault();
-    if(!selected)return;
-    await run(async()=>{
-      await window.desktop.cloud.sendMessage(selected,text);
-      setText("");
-      await refreshSelected(selected);
-    });
+    const workspace=selected,body=textDraft?.body.trim();
+    if(!workspace||selectedRef.current!==workspace||!status.userId||busy||sendingText.current||!body)return;
+    const id=textDraft?.id??crypto.randomUUID();
+    sendingText.current=true;
+    setTextDrafts(previous=>({...previous,[workspace]:{body,id,outcome:"unknown"}}));
+    try{
+      await run(async()=>{
+        const response=await window.desktop.cloud.sendMessage(workspace,{id,body});
+        if(response.kind!=="sent"){
+          setTextDrafts(previous=>previous[workspace]?.id===id
+            ?{...previous,[workspace]:{body,id,outcome:response.kind}}:previous);
+          return;
+        }
+        setTextDrafts(previous=>previous[workspace]?.id===id?removeTextDraft(previous,workspace):previous);
+        if(selectedRef.current!==workspace)return;
+        setNotice("云端已接收这条消息。");
+        try{await refreshSelected(workspace);}
+        catch{
+          if(selectedRef.current===workspace)setNotice("云端已接收这条消息，暂未刷新到群聊。请勿重复发送。");
+        }
+      });
+    }finally{sendingText.current=false;}
   }
 
   async function createTask(event:FormEvent<HTMLFormElement>):Promise<void>{
@@ -662,6 +693,18 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
       setDashboardTask(null);
     }else dashboardRegion.current?.scrollIntoView({block:"start"});
   },[dashboardTask,workspaceLastVerifiedAt,workspaceRefreshFailed,historyStatus?.rebuilding,visibleTasks.length,status.userId]);
+
+  // A later authorized pull may prove the write committed even if its
+  // response was lost. Compare the exact ID, workspace, author and body.
+  useEffect(()=>{
+    if(busy||!selected||selectedRef.current!==selected||!status.userId||!textDraft?.id||
+      !workspaceLastVerifiedAt||workspaceRefreshFailed)return;
+    const id=textDraft.id;
+    if(!messages.some(m=>m.id===id&&m.workspace_id===selected&&m.author_id===status.userId&&m.body===textDraft.body))
+      return;
+    setTextDrafts(previous=>previous[selected]?.id===id?removeTextDraft(previous,selected):previous);
+    setNotice("已从群聊核实：云端已接收这条消息。");
+  },[busy,selected,status.userId,textDraft,messages,workspaceLastVerifiedAt,workspaceRefreshFailed]);
 
   const active=workspaces.find(item=>item.id===selected);
   const owner=members.some(member=>member.user_id===status.userId && member.role==="owner");
@@ -808,10 +851,28 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
                 disabled={busy||historyLoading} onClick={()=>void loadOlder("message")}>
                 {historyLoading?"正在读取历史…":"加载更早消息（每次最多 100 条）"}
               </button>}
-              <form className="cloud-message-form" onSubmit={event=>void sendMessage(event)}>
-                <textarea rows={3} required maxLength={2000} placeholder="输入小组消息（最多 2000 字）"
-                  value={text} onChange={event=>setText(event.target.value)} />
-                <button className="primary-button" disabled={busy}>发送消息</button>
+              <form className="cloud-message-form" aria-busy={busy&&sendingText.current}
+                onSubmit={event=>void sendMessage(event)}>
+                <textarea rows={3} required maxLength={2000} aria-label="小组消息"
+                  placeholder="输入小组消息（最多 2000 字）" value={textDraft?.body??""}
+                  readOnly={busy||!!textDraft?.id} onChange={event=>{
+                    const body=event.target.value,workspace=selected;
+                    if(!workspace)return;
+                    setTextDrafts(previous=>previous[workspace]?.id?previous:{...previous,[workspace]:{body}});
+                  }} />
+                <button className="primary-button" disabled={busy||!status.userId||!textDraft?.body.trim()}>
+                  {textDraft?.id?"重试同一消息":"发送消息"}
+                </button>
+                {textDraft?.id&&selected&&<>
+                  <p className="privacy-note" role="status">{busy&&sendingText.current?"等待云端确认…":
+                    textDraft.outcome==="unavailable"?"当前项目没有启用文本回执，本次未发送。":
+                    "尚未收到云端确认。可用同一条消息重试，不会重复发布。"}</p>
+                  <button type="button" className="secondary-button" disabled={busy} onClick={()=>{
+                    const workspace=selected;
+                    if(workspace&&window.confirm("放弃本机重试？如果云端已经接收，原消息不会被撤回。"))
+                      setTextDrafts(previous=>removeTextDraft(previous,workspace));
+                  }}>放弃重试</button>
+                </>}
               </form>
               {selected&&status.userId&&workspaceLastVerifiedAt&&!workspaceRefreshFailed&&
                 <TeamChatFileComposer key={"chat-files:"+status.userId+":"+selected} workspace={selected} disabled={busy}

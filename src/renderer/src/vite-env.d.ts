@@ -36,7 +36,7 @@ import type {WorkspaceHistoryItems,WorkspaceHistoryMarker} from "../../shared/wo
 import type {PersonalFilesOverview,StagedPersonalFile} from "../../shared/personal-file-sync";
 import type {
   CloudCredentials, CloudProjectConfig, CloudSessionStatus,
-  SharedWorkspace, SharedMember, SharedMessage, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult, SharedChecklistRequest, SharedChecklistResult, SharedMilestoneRequest, SharedMilestoneResult, TeamAvailabilityRequest, TeamAvailabilityResult, SharedTaskParticipantsResult,
+  SharedWorkspace, SharedMember, SharedMessage, SharedTextDraft, SharedTextSendResult, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult, SharedChecklistRequest, SharedChecklistResult, SharedMilestoneRequest, SharedMilestoneResult, TeamAvailabilityRequest, TeamAvailabilityResult, SharedTaskParticipantsResult,
   SharedWorkspaceSnapshot, WorkspaceLiveUpdate,
 } from "../../shared/cloud-model";
 import type {
@@ -157,7 +157,7 @@ declare global {
         joinWorkspace: (token: string, displayName: string) => Promise<string>;
         members: (workspaceId: string) => Promise<SharedMember[]>;
         messages: (workspaceId: string) => Promise<SharedMessage[]>;
-        sendMessage: (workspaceId: string, body: string) => Promise<SharedMessage>;
+        sendMessage: (workspaceId: string,draft:SharedTextDraft) => Promise<SharedTextSendResult>;
         workspaceSnapshot: (workspaceId:string) => Promise<SharedWorkspaceSnapshot>;
         workspaceHistoryOlder: (workspaceId:string,kind:"message"|"task",before:WorkspaceHistoryMarker|null) => Promise<WorkspaceHistoryItems<SharedMessage|SharedTask>>;
         watchWorkspace: (workspaceId:string) => Promise<WorkspaceLiveUpdate>;
