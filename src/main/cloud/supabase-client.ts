@@ -3,7 +3,8 @@ import {
   requireInvite, requireUuid, requireWorkspaceName, parseCloudTask,
   validateCloudProject,
   type CloudSessionStatus, type SharedMember, type SharedMessage,
-  type SharedTask, type SharedTaskClaimResult, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
+  type SharedTask, type SharedTaskClaimResult, type SharedTaskReview,
+  type SharedTaskReviewEvent, type SharedTaskReviewResult, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
 } from "../../shared/cloud-model";
 import {workspaceCursor} from "../../shared/workspace-history-contract";
 import {
@@ -431,6 +432,26 @@ export class SharedCloudClient {
   async createTask(workspaceId:unknown,input:unknown):Promise<SharedTask>{
     const id=requireUuid(workspaceId);
     const task=parseCloudTask(input);
+    if(task.reviewRequired){
+      let created:unknown;
+      try{
+        created=await this.call("rest/v1/rpc/ate_create_review_task","POST",{
+          p_workspace:id,p_title:task.title,p_due:task.dueDate,p_assignee:task.assignedTo,
+        });
+      }catch(e){
+        if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")
+          throw Error("此测试项目尚未启用小组任务验收，未改为普通任务。");
+        throw e;
+      }
+      try{
+        const taskId=requireUuid(created);
+        const rows=await this.getArray<SharedTask>(
+          `rest/v1/ate_workspace_tasks?workspace_id=eq.${id}&id=eq.${taskId}&select=*`);
+        if(rows.length!==1||rows[0].id!==taskId||rows[0].workspace_id!==id)
+          throw Error("Unexpected created task row");
+        return rows[0];
+      }catch{throw Error("未能核对新验收任务；请刷新小组，不要重复创建。");}
+    }
     const created=await this.call("rest/v1/ate_workspace_tasks","POST",{
       workspace_id:id,created_by:this.userId(),title:task.title,
       due_date:task.dueDate,assigned_to:task.assignedTo,completed:false,
@@ -462,6 +483,82 @@ export class SharedCloudClient {
     if(response.length===1&&row?.id===id&&row.workspace_id===workspace&&row.assigned_to===user&&row.completed===false)
       return {status:"claimed"};
     return {status:"unknown"};
+  }
+
+  /** Keep a composite IPC read pinned to the same Main session. */
+  async withinTaskSession<T>(read:(check:()=>void)=>Promise<T>):Promise<T>{
+    const epoch=this.authEpoch;
+    const check=()=>{
+      if(epoch!==this.authEpoch)throw Error("Cloud account or project changed during request");
+    };
+    const result=await read(check);
+    check();
+    return result;
+  }
+
+  /** Add fresh review status without changing the legacy on-disk journal shape. */
+  async withTaskReviews(workspaceId:unknown,tasks:SharedTask[]):Promise<SharedTask[]>{
+    const workspace=requireUuid(workspaceId).toLowerCase();
+    if(tasks.length===0)return tasks;
+    if(tasks.length>100||tasks.some(row=>row.workspace_id!==workspace))
+      throw Error("Review lookup received an invalid task page");
+    const ids=new Set(tasks.map(row=>requireUuid(row.id)));
+    let rows:SharedTaskReview[];
+    try{
+      rows=await this.getArray<SharedTaskReview>(
+        `rest/v1/ate_workspace_task_reviews?workspace_id=eq.${workspace}&task_id=in.(${[...ids].join(",")})&select=*`);
+    }catch(e){
+      // Legacy Supabase projects do not have this table. Never downgrade a
+      // failed review write, or interpret any other read error as "no review".
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return tasks;
+      throw e;
+    }
+    const byId=new Map<string,SharedTaskReview>();
+    for(const row of rows){
+      if(!row||row.workspace_id!==workspace||!ids.has(row.task_id)||byId.has(row.task_id)||
+        !["ready","submitted","returned","approved"].includes(row.state)||
+        !Number.isSafeInteger(row.revision)||row.revision<0)throw Error("Malformed task review status");
+      requireUuid(row.reviewer_id);
+      const {task_id,workspace_id,reviewer_id,state,revision}=row;
+      byId.set(task_id,{task_id,workspace_id,reviewer_id,state,revision});
+    }
+    return tasks.map(task=>{
+      const review=byId.get(task.id);
+      // Either side may be one refresh ahead. Authority is the fresh status,
+      // so an old cached completed flag must never imply approval.
+      return review?{...task,completed:review.state==="approved",review}:task;
+    });
+  }
+
+  async taskReview(workspaceId:unknown,taskId:unknown,request:unknown):Promise<SharedTaskReviewResult>{
+    const workspace=requireUuid(workspaceId),task=requireUuid(taskId);
+    if(!request||typeof request!=="object"||Array.isArray(request))throw Error("Invalid review request");
+    const v=request as Record<string,unknown>;
+    if(v.kind==="history"){
+      if(Object.keys(v).some(k=>!["kind","before"].includes(k))||
+        (v.before!==undefined&&(!Number.isSafeInteger(v.before)||Number(v.before)<1||Number(v.before)>2_147_483_647)))
+        throw Error("Invalid review history cursor");
+      const before=v.before===undefined?"":`&revision=lt.${v.before}`;
+      const rows=await this.getArray<SharedTaskReviewEvent>(
+        `rest/v1/ate_workspace_task_review_events?workspace_id=eq.${workspace}&task_id=eq.${task}${before}&select=*&order=revision.desc&limit=20`);
+      if(rows.length>20||rows.some((row,i)=>!row||row.workspace_id!==workspace||row.task_id!==task||
+        !Number.isSafeInteger(row.revision)||row.revision<1||(v.before!==undefined&&row.revision>=Number(v.before))||
+        (i>0&&rows[i-1].revision<=row.revision)||!["submit","approve","return"].includes(row.action)||
+        typeof row.note!=="string"||row.note.length<1||[...row.note].length>1000||!Number.isFinite(Date.parse(row.created_at))))
+        throw Error("Malformed review history");
+      return {kind:"history",events:rows.map(({task_id,workspace_id,revision,action,actor_id,note,created_at})=>
+        ({task_id,workspace_id,revision,action,actor_id:requireUuid(actor_id),note,created_at}))};
+    }
+    if(v.kind!=="transition"||Object.keys(v).some(k=>!["kind","action","revision","note"].includes(k))||
+      typeof v.action!=="string"||!["submit","approve","return"].includes(v.action)||
+      !Number.isSafeInteger(v.revision)||Number(v.revision)<0||Number(v.revision)>=2_147_483_647||
+      typeof v.note!=="string"||[...v.note.trim()].length<1||[...v.note.trim()].length>1000)
+      throw Error("Invalid task review action or note");
+    const next=await this.call("rest/v1/rpc/ate_transition_task_review","POST",{
+      p_workspace:workspace,p_task:task,p_action:v.action,p_revision:v.revision,p_note:v.note.trim(),
+    });
+    if(next!==Number(v.revision)+1)throw Error("未能核对验收结果；请先刷新，不要直接重试。");
+    return {kind:"transition",revision:Number(next)};
   }
 
   async markTask(workspaceId:unknown,taskId:unknown,completed:unknown):Promise<SharedTask>{

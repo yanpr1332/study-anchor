@@ -16,7 +16,7 @@ function withFixture(run) {
 test("all committed migrations pass read-only preflight", () => {
   const result = inspectMigrations(root);
   assert.deepEqual(result.issues, []);
-  assert.equal(result.migrations.length, 8);
+  assert.equal(result.migrations.length, 9);
 });
 test("fail closed on missing SQL files", () => withFixture(dir => {
   unlinkSync(join(dir, MIGRATIONS[3]));
@@ -42,6 +42,12 @@ test("reject malformed PostgreSQL function dollar quotes before deployment", () 
   assert.notEqual(broken, correct);
   writeFileSync(path, broken);
   assert.match(inspectMigrations(dir).issues.join(" "), /malformed function dollar-quote/);
+}));
+test("review migration must guard legacy task completion", () => withFixture(dir => {
+  const path = join(dir, MIGRATIONS[8]);
+  writeFileSync(path, readFileSync(path, "utf8")
+    .replace("before update on public.ate_workspace_tasks", "after update on public.ate_workspace_tasks"));
+  assert.match(inspectMigrations(dir).issues.join(" "), /legacy completion guard/);
 }));
 test("manual deployment cannot be implied by local code checks", () => {
   assert.match(validateDeploymentAcknowledgement({}), /not acknowledged/);

@@ -19,6 +19,7 @@ export interface SharedTask {
   id:string;workspace_id:string;created_by:string;title:string;
   due_date:string|null;assigned_to:string|null;completed:boolean;
   created_at:string;updated_at:string;
+  review?:SharedTaskReview;
 }
 /** Main emits *only* a scoped refresh hint, never a Realtime row or JWT. */
 export interface WorkspaceLiveUpdate {
@@ -37,8 +38,21 @@ export interface SharedWorkspaceSnapshot {
 
 /** Claimed means an exact current-user result row was actually acknowledged. */
 export type SharedTaskClaimResult={status:"claimed"|"unavailable"|"unknown"};
+export type SharedTaskReviewState="ready"|"submitted"|"returned"|"approved";
+export interface SharedTaskReview {
+  task_id:string;workspace_id:string;reviewer_id:string;state:SharedTaskReviewState;revision:number;
+}
+export type SharedTaskReviewAction="submit"|"approve"|"return";
+export interface SharedTaskReviewEvent {
+  task_id:string;workspace_id:string;revision:number;action:SharedTaskReviewAction;
+  actor_id:string;note:string;created_at:string;
+}
+export type SharedTaskReviewRequest=
+  {kind:"history";before?:number}|{kind:"transition";action:SharedTaskReviewAction;revision:number;note:string};
+export type SharedTaskReviewResult=
+  {kind:"history";events:SharedTaskReviewEvent[]}|{kind:"transition";revision:number};
 export interface SharedTaskInput {
-  title:string;dueDate?:string|null;assignedTo?:string|null;
+  title:string;dueDate?:string|null;assignedTo?:string|null;reviewRequired?:boolean;
 }
 export const UUID_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -82,7 +96,7 @@ export function requireCloudCredentials(input:unknown):CloudCredentials {
 export function parseCloudTask(input:unknown):SharedTaskInput {
   if(!input || typeof input!=="object" || Array.isArray(input)) throw Error("Invalid shared task");
   const value=input as Record<string,unknown>;
-  if(Object.keys(value).some(key=>!["title","dueDate","assignedTo"].includes(key)))
+  if(Object.keys(value).some(key=>!["title","dueDate","assignedTo","reviewRequired"].includes(key)))
     throw Error("Unexpected shared task field");
   const title=requireWorkspaceName(value.title);
   const dueDate=value.dueDate===undefined ? null : value.dueDate;
@@ -93,7 +107,10 @@ export function parseCloudTask(input:unknown):SharedTaskInput {
     throw Error("Invalid shared due date");
   const assignedTo=value.assignedTo===undefined || value.assignedTo===null
     ? null : requireUuid(value.assignedTo);
-  return {title,dueDate:dueDate as string|null,assignedTo};
+  if(value.reviewRequired!==undefined&&typeof value.reviewRequired!=="boolean")
+    throw Error("Invalid shared task review option");
+  return {title,dueDate:dueDate as string|null,assignedTo,
+    ...(value.reviewRequired===true?{reviewRequired:true}:{})};
 }
 
 /** Never allow a privileged service key into the desktop client. */

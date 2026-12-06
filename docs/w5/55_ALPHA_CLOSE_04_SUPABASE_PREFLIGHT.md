@@ -26,6 +26,7 @@ npm run test:sync-rls
 6. `20261124_ate_workspace_checkpoint_recovery.sql`（检查点恢复，依赖 durable history）
 7. `20261125_ate_workspace_member_revoke.sql`（owner-only 撤权与旧邀请码失效，见 [57](57_ALPHA_CLOSE_07_TEAM_CANVAS_RELEASE.md)）
 8. `20261125_ate_personal_file_sync.sql`（V0.2 小文件私有 Bytea/RPC CAS 试点，见 [61](61_V02_02_CONSENTED_FILE_SYNC.md)，不由旧五账号脚本验收）
+9. `20261206_ate_workspace_task_review.sql`（仅隔离测试项目人工部署，见 [105](105_P0_TEAM_TASK_ACCEPTANCE.md)）
 
 **这只是审查顺序**，不能盲目在已有数据的项目上重复部署；管理员必须先查看项目当前迁移状态、已存在表和备份，再选择实际需要的文件。只能用于用户授权的隔离非生产 Supabase 项目；不允许将 service_role/secret key 输入应用或任何测试脚本。
 
