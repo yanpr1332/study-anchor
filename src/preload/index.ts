@@ -56,7 +56,7 @@ import type {
 } from "../shared/knowledge-model";
 
 import type {
-  KnowledgeGraphSnapshot, GraphNode, GraphEdge, GraphNodeInput, GraphNodeEdit, GraphEdgeInput, GraphEdgeEdit,
+  KnowledgeGraphSnapshot, GraphNode, GraphEdge, GraphNodeInput, GraphNodeEdit, GraphEdgeInput, GraphEdgeEdit, GraphMergeInput, GraphMergeConfirm, GraphMergePreview,
 } from "../shared/knowledge-graph-model";
 
 import type {CalendarDisplayEvent} from "../shared/canvas-calendar-model";
@@ -393,6 +393,10 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphCreateNode,input) as Promise<GraphNode>,
     editNode: (input:GraphNodeEdit) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphEditNode,input) as Promise<GraphNode>,
+    previewGraphMerge:(input:GraphMergeInput)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphMergePreview,input) as Promise<GraphMergePreview>,
+    confirmGraphMerge:(input:GraphMergeConfirm)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphMergeConfirm,input) as Promise<GraphNode>,
     deleteNode: (id:string) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphDeleteNode,id) as Promise<boolean>,
     createEdge: (input:GraphEdgeInput) =>

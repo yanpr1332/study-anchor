@@ -1,6 +1,6 @@
 import { useEffect,useState,type FormEvent } from "react";
 import type { KnowledgeDocument,KnowledgePassage } from "../../shared/knowledge-model";
-import { GRAPH_EDGE_EDIT_CHANGED,type GraphEdgeEdit,type KnowledgeGraphSnapshot,type GraphNode,type KnowledgeRelation } from "../../shared/knowledge-graph-model";
+import { GRAPH_EDGE_EDIT_CHANGED,type GraphEdgeEdit,type GraphMergePreview,type KnowledgeGraphSnapshot,type GraphNode,type KnowledgeRelation } from "../../shared/knowledge-graph-model";
 
 function errorMessage(e:unknown):string{return e instanceof Error?e.message:"知识图谱操作失败";}
 const relationText:Record<KnowledgeRelation,string>={
@@ -27,6 +27,8 @@ export default function KnowledgeGraph({onOpenSource}:{
   const [relation,setRelation]=useState<KnowledgeRelation>("related");
   const [edgeNote,setEdgeNote]=useState("");
   const [edgeEdit,setEdgeEdit]=useState<GraphEdgeEdit|null>(null);
+  const [mergeId,setMergeId]=useState("");
+  const [mergePreview,setMergePreview]=useState<GraphMergePreview|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
@@ -54,6 +56,7 @@ export default function KnowledgeGraph({onOpenSource}:{
   }
   function selectNode(node:GraphNode):void{
     setSelectedId(node.id);setEditTitle(node.title);setEditNote(node.note);
+    setMergeId("");setMergePreview(null);
   }
   async function loadSource():Promise<void>{
     await run(async()=>{
@@ -87,12 +90,32 @@ export default function KnowledgeGraph({onOpenSource}:{
     });
   }
   async function deleteNode(node:GraphNode):Promise<void>{
-    if(!window.confirm("删除该节点及所有关联边？资料和复习卡不会删除。"))return;
+    if(!window.confirm(node.mergedSources?.length?
+      "删除该节点、合并时保留的证据快照及全部关联边？原始资料和复习卡不会删除。":
+      "删除该节点及所有关联边？资料和复习卡不会删除。"))return;
     await run(async()=>{
       await window.desktop.knowledge.deleteNode(node.id);
       await refresh();
       setSelectedId("");
       setNotice("节点和关联关系已删除。");
+    });
+  }
+  async function previewMerge(event:FormEvent<HTMLFormElement>):Promise<void>{
+    event.preventDefault();
+    if(!selectedId||!mergeId)return;
+    await run(async()=>{
+      setMergePreview(null);
+      setMergePreview(await window.desktop.knowledge.previewGraphMerge({keepId:selectedId,mergeId}));
+    });
+  }
+  async function confirmMerge():Promise<void>{
+    if(!mergePreview)return;
+    const {keep,absorbed,fingerprint}=mergePreview;
+    await run(async()=>{
+      setMergePreview(null);
+      const result=await window.desktop.knowledge.confirmGraphMerge({keepId:keep.id,mergeId:absorbed.id,fingerprint});
+      await refresh();selectNode(result);
+      setNotice("节点已合并，原文证据、旧注释和关系说明已保留。");
     });
   }
   async function createEdge(event:FormEvent<HTMLFormElement>):Promise<void>{
@@ -184,7 +207,7 @@ export default function KnowledgeGraph({onOpenSource}:{
         {graph.nodes.length>0&&!selected&&<p className="kg-map-hint">请选择一个节点查看证据。</p>}
         <ul className="kb-document-list">{graph.nodes.map(node=><li key={node.id}>
           <button className={node.id===selectedId?"kb-doc-active":"kb-doc"}
-            aria-pressed={node.id===selectedId} onClick={()=>selectNode(node)}>
+            aria-pressed={node.id===selectedId} disabled={busy} onClick={()=>selectNode(node)}>
             {node.title} {node.needsReview&&<span className="kg-review-label">旧版证据待核验</span>}
           </button>
           <small>{node.documentTitle} · {node.sourcePage?`来源第 ${node.sourcePage} 页 · `:""}片段 #{node.sourceOrdinal+1} · 来源 v{node.sourceRevision}</small>
@@ -193,6 +216,19 @@ export default function KnowledgeGraph({onOpenSource}:{
           <div className="kg-selected-heading"><strong>{selected.title}</strong><small>{selected.documentTitle} · 片段 #{selected.sourceOrdinal+1} · 来源 v{selected.sourceRevision}</small></div>
           {selected.needsReview&&<p className="retention-warning">该资料已重新导入，证据来自旧版。请与当前原文比对；若有变化，删除并重建节点。</p>}
           <div className="kg-evidence"><strong>创建节点时保存的原文证据</strong><p>{selected.evidence}</p></div>
+          {!!selected.mergedSources?.length&&<section aria-label="合并保留的证据">
+            <h3>合并保留的证据</h3>
+            {selected.mergedSources.map(source=><div className="kg-evidence" key={source.id}>
+              <strong>{source.title}</strong>
+              <small>{source.documentTitle} · {source.sourcePage? `第 ${source.sourcePage} 页 · `:""}
+                片段 #{source.sourceOrdinal+1} · 来源 v{source.sourceRevision}</small>
+              {source.needsReview&&<p className="retention-warning">原文已变化，以下是合并时保留的旧证据。</p>}
+              <p>{source.evidence}</p>
+              {source.note&&<p>原注释：{source.note}</p>}
+              {!source.needsReview&&<button type="button" className="text-button" disabled={busy}
+                onClick={()=>void onOpenSource(source.documentId,source.sourceOrdinal)}>打开此条原文</button>}
+            </div>)}
+          </section>}
           <form className="kb-card-form" onSubmit={event=>void updateNode(event)}>
             <label>名称<input required maxLength={120} disabled={busy} value={editTitle}
               onChange={e=>setEditTitle(e.target.value)}/></label>
@@ -205,6 +241,34 @@ export default function KnowledgeGraph({onOpenSource}:{
               onClick={()=>void onOpenSource(selected.documentId,selected.sourceOrdinal)}>在资料中查看当前原文</button>
             <button className="text-button" disabled={busy} onClick={()=>void deleteNode(selected)}>删除节点</button>
           </div>
+          {!selected.needsReview&&graph.nodes.some(n=>n.id!==selected.id&&!n.needsReview)&&
+            <form className="kb-card-form" onSubmit={event=>void previewMerge(event)}>
+              <label>合并到当前节点<select value={mergeId} disabled={busy} required
+                onChange={event=>{setMergeId(event.target.value);setMergePreview(null);}}>
+                <option value="">选择另一个节点</option>
+                {graph.nodes.filter(n=>n.id!==selected.id&&!n.needsReview).map(n=>
+                  <option key={n.id} value={n.id}>{n.title} · {n.documentTitle}</option>)}
+              </select></label>
+              <button type="submit" className="secondary-button" disabled={busy||!mergeId}>预览节点合并</button>
+            </form>}
+          {mergePreview&&<section className="kg-evidence" aria-label="节点合并预览">
+            <strong>保留「{mergePreview.keep.title}」，合并「{mergePreview.absorbed.title}」</strong>
+            {[mergePreview.keep,mergePreview.absorbed].map(n=><div key={n.id}>
+              <small>{n.documentTitle} · 片段 #{n.sourceOrdinal+1} · 来源 v{n.sourceRevision}</small>
+              <p>{n.evidence}</p>
+              {!!n.mergedSources?.length&&<small>同时保留该节点已有的 {n.mergedSources.length} 条合并证据。</small>}
+            </div>)}
+            <p>原文文件和复习卡不变。合并后，第二个节点不再单独显示，不能直接撤销。</p>
+            <p>迁移 {mergePreview.moves.length} 条关系，方向、类型与说明不变。</p>
+            {!!mergePreview.moves.length&&<ul>{mergePreview.moves.map(({before,after,otherTitle})=>
+              <li key={before.id}>{after.sourceId===mergePreview.keep.id?
+                `${mergePreview.keep.title} → ${otherTitle}`:`${otherTitle} → ${mergePreview.keep.title}`}
+                {" · "}{relationText[before.relation]}{before.note?` · ${before.note}`:""}</li>)}</ul>}
+            <div className="button-row">
+              <button type="button" className="primary-button" disabled={busy} onClick={()=>void confirmMerge()}>确认合并节点</button>
+              <button type="button" className="secondary-button" disabled={busy} onClick={()=>setMergePreview(null)}>取消合并</button>
+            </div>
+          </section>}
         </div>}
       </section>
       <section className="panel">

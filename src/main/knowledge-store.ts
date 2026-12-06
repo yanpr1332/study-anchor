@@ -25,6 +25,8 @@ import {
 } from "./knowledge-embeddings";
 import {parseGraphNode,parseGraphNodeEdit,parseGraphEdge,parseGraphEdgeEdit,
   GRAPH_EDGE_EDIT_CHANGED,GRAPH_EDGE_EDIT_DUPLICATE,GRAPH_EDGE_EDIT_UNAVAILABLE,
+  parseGraphMerge,parseGraphMergeConfirm,GRAPH_MERGE_CHANGED,GRAPH_MERGE_CONFLICT,GRAPH_MERGE_STALE,
+  type GraphMergePreview,type GraphMergedSource,
   type KnowledgeGraphSnapshot,type GraphNode,type GraphEdge} from "../shared/knowledge-graph-model";
 
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
@@ -306,6 +308,28 @@ export class KnowledgeStore {
           );
           CREATE INDEX knowledge_review_mistakes_recent ON knowledge_review_mistakes(created_at DESC,id);
           PRAGMA user_version=8;
+        `);
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
+    }
+    if(version<=8){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        this.db.exec(`
+          CREATE TABLE knowledge_graph_merged_sources(
+            original_id TEXT PRIMARY KEY,
+            node_id TEXT NOT NULL REFERENCES knowledge_graph_nodes(id) ON DELETE CASCADE,
+            document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+            source_ordinal INTEGER NOT NULL,
+            source_revision INTEGER NOT NULL,
+            source_page INTEGER,
+            source_hash TEXT NOT NULL,
+            evidence TEXT NOT NULL,
+            title TEXT NOT NULL,
+            note TEXT NOT NULL
+          );
+          CREATE INDEX knowledge_graph_merged_sources_node ON knowledge_graph_merged_sources(node_id);
+          PRAGMA user_version=9;
         `);
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");throw error;}
@@ -890,6 +914,21 @@ export class KnowledgeStore {
 
   /** All graph records are local. Evidence is copied from the current trusted FTS passage. */
   graph():KnowledgeGraphSnapshot{
+    const archived=new Map<string,GraphMergedSource[]>();
+    for(const x of this.db.prepare(`SELECT m.*,d.title AS document_title,d.revision AS current_revision,
+      d.content_hash AS current_hash
+      FROM knowledge_graph_merged_sources m JOIN knowledge_documents d ON d.id=m.document_id
+      ORDER BY m.original_id`).all() as unknown as Array<{
+      original_id:string;node_id:string;document_id:string;document_title:string;source_ordinal:number;
+      source_revision:number;source_page:number|null;source_hash:string;current_revision:number;current_hash:string;
+      evidence:string;title:string;note:string;
+    }>){
+      const citations=archived.get(x.node_id)??[];
+      citations.push({id:x.original_id,documentId:x.document_id,documentTitle:x.document_title,title:x.title,note:x.note,
+        sourceOrdinal:x.source_ordinal,sourceRevision:x.source_revision,sourcePage:x.source_page,sourceHash:x.source_hash,
+        evidence:x.evidence,needsReview:x.source_revision!==x.current_revision||x.source_hash!==x.current_hash});
+      archived.set(x.node_id,citations);
+    }
     const nodes=(this.db.prepare(`SELECT n.*,d.title AS document_title
       FROM knowledge_graph_nodes n JOIN knowledge_documents d ON d.id=n.document_id
       ORDER BY n.created_at,n.id`).all() as unknown as Array<{
@@ -903,6 +942,7 @@ export class KnowledgeStore {
         sourcePage:n.source_page??null,sourceHash:n.source_hash,
         evidence:n.evidence,title:n.title,note:n.note,needsReview:n.needs_review===1,
         createdAt:n.created_at,updatedAt:n.updated_at,
+        ...(archived.has(n.id)?{mergedSources:archived.get(n.id)}:{}),
       } satisfies GraphNode));
     const edges=(this.db.prepare(`SELECT * FROM knowledge_graph_edges ORDER BY created_at,id`)
       .all() as unknown as Array<{
@@ -946,6 +986,52 @@ export class KnowledgeStore {
     if(Number(changed.changes)!==1)throw Error("Graph node was not found");
     return this.graph().nodes.find(n=>n.id===input.id)!;
   }
+  previewGraphMerge(raw:unknown):GraphMergePreview{
+    const {keepId,mergeId}=parseGraphMerge(raw),{nodes,edges}=this.graph();
+    const keep=nodes.find(n=>n.id===keepId),absorbed=nodes.find(n=>n.id===mergeId);
+    if(!keep||!absorbed)throw Error(GRAPH_MERGE_CHANGED);
+    if(keep.needsReview||absorbed.needsReview)throw Error(GRAPH_MERGE_STALE);
+    const used=new Set<string>(),moves:GraphMergePreview["moves"]=[];
+    const label=(id:string)=>nodes.find(n=>n.id===id)?.title??"未知节点";
+    for(const edge of edges){
+      const sourceId=edge.sourceId===mergeId?keepId:edge.sourceId;
+      const targetId=edge.targetId===mergeId?keepId:edge.targetId;
+      const key=sourceId+":"+targetId+":"+edge.relation;
+      if(sourceId===targetId||used.has(key))throw Error(GRAPH_MERGE_CONFLICT);
+      used.add(key);
+      if(sourceId!==edge.sourceId||targetId!==edge.targetId){
+        const otherId=sourceId===keepId?targetId:sourceId;
+        moves.push({before:edge,after:{...edge,sourceId,targetId},otherTitle:label(otherId)});
+      }
+    }
+    // Fingerprint the exact local preview, not an authority to change other inputs.
+    const fingerprint=createHash("sha256").update(JSON.stringify({keep,absorbed,moves})).digest("hex");
+    return {keep,absorbed,moves,fingerprint};
+  }
+  confirmGraphMerge(raw:unknown,now=new Date()):GraphNode{
+    const {keepId,mergeId,fingerprint}=parseGraphMergeConfirm(raw);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const plan=this.previewGraphMerge({keepId,mergeId});
+      if(plan.fingerprint!==fingerprint)throw Error(GRAPH_MERGE_CHANGED);
+      const {n}=this.db.prepare("SELECT count(*) AS n FROM knowledge_graph_merged_sources").get() as {n:number};
+      if(n>=400)throw Error("合并证据已达到本机上限（400 条）。");
+      // Move prior citations as well, before deleting the now-absorbed row.
+      this.db.prepare("UPDATE knowledge_graph_merged_sources SET node_id=? WHERE node_id=?").run(keepId,mergeId);
+      this.db.prepare(`INSERT INTO knowledge_graph_merged_sources(
+        original_id,node_id,document_id,source_ordinal,source_revision,source_page,source_hash,evidence,title,note)
+        SELECT id,?,document_id,source_ordinal,source_revision,source_page,source_hash,evidence,title,note
+        FROM knowledge_graph_nodes WHERE id=?`).run(keepId,mergeId);
+      const rewire=this.db.prepare("UPDATE knowledge_graph_edges SET source_id=?,target_id=? WHERE id=?");
+      for(const {after} of plan.moves)rewire.run(after.sourceId,after.targetId,after.id);
+      this.db.prepare("DELETE FROM knowledge_graph_nodes WHERE id=?").run(mergeId);
+      this.db.prepare("UPDATE knowledge_graph_nodes SET updated_at=? WHERE id=?").run(now.toISOString(),keepId);
+      const result=this.graph().nodes.find(n=>n.id===keepId)!;
+      this.db.exec("COMMIT");
+      return result;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+
   deleteGraphNode(id:unknown):boolean{
     return Number(this.db.prepare("DELETE FROM knowledge_graph_nodes WHERE id=?")
       .run(requireKnowledgeId(id)).changes)===1;
