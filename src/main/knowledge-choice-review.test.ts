@@ -63,7 +63,7 @@ describe("KB-08 manual single-choice review cards",()=>{
     const card=store.createCard(input,now);
     const rated=store.reviewCard(card.id,"good",now);
     close(store);
-    const raw=new DatabaseSync(path);raw.exec("DROP TABLE knowledge_graph_merged_sources; DROP TABLE knowledge_review_mistakes; ALTER TABLE knowledge_cards DROP COLUMN distractors_json; PRAGMA user_version=6");raw.close();
+    const raw=new DatabaseSync(path);raw.exec("DROP TABLE knowledge_graph_ai_origins; DROP TABLE knowledge_graph_merged_sources; DROP TABLE knowledge_review_mistakes; ALTER TABLE knowledge_cards DROP COLUMN distractors_json; PRAGMA user_version=6");raw.close();
     const backup=await backupBeforeMigration(dir,"study-anchor-knowledge.sqlite",KNOWLEDGE_DB_SCHEMA_VERSION);
     expect(backup).toBeTruthy();
     const prior=new DatabaseSync(join(backup!,"study-anchor-knowledge.sqlite"),{readOnly:true});

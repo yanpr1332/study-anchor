@@ -335,6 +335,21 @@ export class KnowledgeStore {
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");throw error;}
     }
+    if(version<=9){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        this.db.exec(`
+          CREATE TABLE knowledge_graph_ai_origins(
+            original_id TEXT PRIMARY KEY,
+            owner_node_id TEXT NOT NULL REFERENCES knowledge_graph_nodes(id) ON DELETE CASCADE,
+            document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE
+          );
+          CREATE INDEX knowledge_graph_ai_origins_owner ON knowledge_graph_ai_origins(owner_node_id);
+          PRAGMA user_version=10;
+        `);
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
+    }
   }
 
   close():void{this.db.close();}
@@ -915,6 +930,8 @@ export class KnowledgeStore {
 
   /** All graph records are local. Evidence is copied from the current trusted FTS passage. */
   graph():KnowledgeGraphSnapshot{
+    const aiIds=new Set((this.db.prepare("SELECT original_id FROM knowledge_graph_ai_origins").all() as
+      Array<{original_id:string}>).map(row=>row.original_id));
     const archived=new Map<string,GraphMergedSource[]>();
     for(const x of this.db.prepare(`SELECT m.*,d.title AS document_title,d.revision AS current_revision,
       d.content_hash AS current_hash
@@ -927,7 +944,8 @@ export class KnowledgeStore {
       const citations=archived.get(x.node_id)??[];
       citations.push({id:x.original_id,documentId:x.document_id,documentTitle:x.document_title,title:x.title,note:x.note,
         sourceOrdinal:x.source_ordinal,sourceRevision:x.source_revision,sourcePage:x.source_page,sourceHash:x.source_hash,
-        evidence:x.evidence,needsReview:x.source_revision!==x.current_revision||x.source_hash!==x.current_hash});
+        evidence:x.evidence,needsReview:x.source_revision!==x.current_revision||x.source_hash!==x.current_hash,
+        ...(aiIds.has(x.original_id)?{fromAI:true as const}:{})});
       archived.set(x.node_id,citations);
     }
     const nodes=(this.db.prepare(`SELECT n.*,d.title AS document_title
@@ -944,6 +962,7 @@ export class KnowledgeStore {
         evidence:n.evidence,title:n.title,note:n.note,needsReview:n.needs_review===1,
         createdAt:n.created_at,updatedAt:n.updated_at,
         ...(archived.has(n.id)?{mergedSources:archived.get(n.id)}:{}),
+        ...(aiIds.has(n.id)?{fromAI:true as const}:{}),
       } satisfies GraphNode));
     const edges=(this.db.prepare(`SELECT * FROM knowledge_graph_edges ORDER BY created_at,id`)
       .all() as unknown as Array<{
@@ -956,15 +975,31 @@ export class KnowledgeStore {
     return {nodes,edges};
   }
   createGraphNode(raw:unknown,now=new Date()):GraphNode{
+    return this.insertGraphNode(raw,now);
+  }
+  createGraphNodeFromAI(raw:unknown,quote:string,now=new Date()):GraphNode{
+    if(typeof quote!=="string"||!quote.trim()||quote.length>200)throw Error("Invalid AI graph evidence");
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const node=this.insertGraphNode(raw,now,quote);
+      this.db.prepare("INSERT INTO knowledge_graph_ai_origins(original_id,owner_node_id,document_id) VALUES(?,?,?)")
+        .run(node.id,node.id,node.documentId);
+      this.db.exec("COMMIT");
+      return {...node,fromAI:true};
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+  private insertGraphNode(raw:unknown,now:Date,verifiedQuote?:string):GraphNode{
     const input=parseGraphNode(raw);
     const source=this.getDocument(input.documentId);
     if(source.revision!==input.expectedRevision)
       throw Error("The source changed since preview; review the current passage again");
     const passage=this.getPassage(input.documentId,input.sourceOrdinal);
+    if(verifiedQuote!==undefined&&!passage.body.includes(verifiedQuote))throw Error("原文不再包含已核对的引文。");
     const existing=this.db.prepare(`SELECT id FROM knowledge_graph_nodes
       WHERE document_id=? AND source_ordinal=? AND title=?`)
       .get(source.id,input.sourceOrdinal,input.title) as {id:string}|undefined;
     if(existing){
+      if(verifiedQuote!==undefined)throw Error("该片段已有同名节点，请修改草稿名称或保留原节点。");
       const node=this.graph().nodes.find(n=>n.id===existing.id);
       if(!node)throw Error("Graph node was not found");
       return node;
@@ -977,7 +1012,7 @@ export class KnowledgeStore {
       evidence,title,note,needs_review,created_at,updated_at
     ) VALUES(?,?,?,?,?,?,?,?,?,0,?,?)`).run(
       id,source.id,input.sourceOrdinal,source.revision,passage.pageNumber,
-      source.contentHash,passage.body.slice(0,600),input.title,input.note,stamp,stamp);
+      source.contentHash,verifiedQuote??passage.body.slice(0,600),input.title,input.note,stamp,stamp);
     return this.graph().nodes.find(n=>n.id===id)!;
   }
   editGraphNode(raw:unknown,now=new Date()):GraphNode{
@@ -1019,6 +1054,7 @@ export class KnowledgeStore {
       if(n>=400)throw Error("合并证据已达到本机上限（400 条）。");
       // Move prior citations as well, before deleting the now-absorbed row.
       this.db.prepare("UPDATE knowledge_graph_merged_sources SET node_id=? WHERE node_id=?").run(keepId,mergeId);
+      this.db.prepare("UPDATE knowledge_graph_ai_origins SET owner_node_id=? WHERE owner_node_id=?").run(keepId,mergeId);
       this.db.prepare(`INSERT INTO knowledge_graph_merged_sources(
         original_id,node_id,document_id,source_ordinal,source_revision,source_page,source_hash,evidence,title,note)
         SELECT id,?,document_id,source_ordinal,source_revision,source_page,source_hash,evidence,title,note
