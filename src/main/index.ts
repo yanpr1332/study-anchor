@@ -911,6 +911,14 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return knowledge().editGraphNode(input);
   });
+  handle(IPC_CHANNELS.knowledgeGraphMergePreview,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return knowledge().previewGraphMerge(input);
+  });
+  handle(IPC_CHANNELS.knowledgeGraphMergeConfirm,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return knowledge().confirmGraphMerge(input);
+  });
   handle(IPC_CHANNELS.knowledgeGraphDeleteNode, (event,id:unknown)=>{
     requireTrustedSender(event);
     return knowledge().deleteGraphNode(id);
