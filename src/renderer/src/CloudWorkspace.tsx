@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import PersonalFilesPanel from "./PersonalFilesPanel";
+import TeamTaskCalendar from "./TeamTaskCalendar";
 import type {
   CloudSessionStatus, SharedMember, SharedMessage, SharedTask, SharedWorkspace,
   WorkspaceLiveUpdate,
@@ -776,6 +777,10 @@ export default function CloudWorkspace() {
                 <button className="primary-button" disabled={busy}>创建共享任务</button>
               </form>
             </section>
+            {selected&&status.userId&&<TeamTaskCalendar key={status.userId+":"+selected}
+              workspaceId={selected} userId={status.userId} tasks={visibleTasks} members={members}
+              verified={Boolean(workspaceLastVerifiedAt)&&!workspaceRefreshFailed&&!historyStatus?.rebuilding}
+              more={tasksMore} loadingMore={busy||historyLoading} loadMore={()=>void loadOlder("task")}/>}
           </>}
         </section>
       </div>
