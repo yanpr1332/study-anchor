@@ -3,6 +3,7 @@ import type { SharedMember, SharedTask } from "../../shared/cloud-model";
 import { localDateKey } from "./calendar";
 import { shiftCalendarDay } from "./calendar-agenda";
 import { buildTeamTaskWeek } from "./team-task-calendar";
+import TeamMilestones from "./TeamMilestones";
 
 const weekdays=["周一","周二","周三","周四","周五","周六","周日"];
 
@@ -29,7 +30,7 @@ export default function TeamTaskCalendar({
   return <section className="panel team-task-calendar" aria-label="小组进度与截止日历">
     <div className="eyebrow">TEAM DEADLINES</div>
     <h2>小组进度与截止日历</h2>
-    <p className="privacy-note">仅使用当前小组已加载的共享任务，不读取个人日历或成员空闲时间。</p>
+    <p className="privacy-note">仅使用当前小组的共享任务和里程碑，不读取个人日历或成员空闲时间。</p>
     {!verified ? <p className="empty-state" role="status">小组数据暂未核对，暂不显示进度或日历。</p> : <>
       <label><input type="checkbox" checked={onlyMine} onChange={event=>setOnlyMine(event.target.checked)}/> 只看我负责的事项</label>
       <p role="status">已完成 {week.completed} / {week.total} 项 · 未设置截止日期 {week.undated} 项
@@ -49,6 +50,8 @@ export default function TeamTaskCalendar({
             task.assigned_to===userId?"我负责":names.get(task.assigned_to)??"其他成员"}</small>
         </li>)}</ul>}
       </li>)}</ol>
+      {!onlyMine&&<TeamMilestones key={workspaceId+":"+week.days[0].day} workspaceId={workspaceId}
+        weekStart={week.days[0].day} weekEnd={week.days[6].day}/>}
       {more && <button type="button" className="secondary-button" disabled={loadingMore} onClick={loadMore}>
         {loadingMore?"正在读取历史任务…":"加载更多共享任务"}
       </button>}

@@ -1133,3 +1133,7 @@ input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disab
 .team-subtask-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .team-task-checklist form{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
 .team-task-checklist form input{display:block}
+.team-milestones{margin-top:12px;padding-top:8px;border-top:1px solid var(--line)}
+.team-milestone-items{list-style:none;padding:0}
+.team-milestone-items li{padding:5px 0;overflow-wrap:anywhere}
+.team-milestone-items button{margin-inline-start:8px}

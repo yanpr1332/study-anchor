@@ -72,6 +72,11 @@ export type SharedChecklistRequest={kind:"list"}|{kind:"add";id:string;title:str
   {kind:"set";id:string;done:boolean;revision:number}|{kind:"remove";id:string;revision:number};
 export type SharedChecklistResult={kind:"ready";editable:boolean;items:SharedChecklistItem[]}|
   {kind:"unavailable"}|{kind:"unknown"};
+export interface SharedMilestone {id:string;title:string;dueDate:string;completed:boolean;revision:number;}
+export type SharedMilestoneRequest={kind:"list"}|{kind:"add";id:string;title:string;dueDate:string}|
+  {kind:"set";id:string;completed:boolean;revision:number};
+export type SharedMilestoneResult={kind:"ready";editable:boolean;items:SharedMilestone[]}|
+  {kind:"unavailable"}|{kind:"unknown"};
 export interface SharedTaskInput {
   title:string;dueDate?:string|null;assignedTo?:string|null;reviewRequired?:boolean;
 }
