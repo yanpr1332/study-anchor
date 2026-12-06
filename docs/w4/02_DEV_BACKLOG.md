@@ -335,3 +335,4 @@
 - **KB-02（本机录音转写输入）**：常见采样率和单双声道的 16 位 PCM WAV 可直接使用；不上传或改写原件。见 [121](../w5/121_P0_LOCAL_WAV_INPUT.md)。
 - **KB-02（本机 MP3/M4A 转写）**：选配可信 FFmpeg 后直接解码两种录音，无上传、安装或原件写入。见 [122](../w5/122_P0_LOCAL_COMPRESSED_TRANSCRIPTION.md)。
 - **KB-02（本机 MP4 音轨转写）**：选配可信 FFmpeg 后可离线提取第一音轨并保留时间偏移，拒绝无音轨和超时长输入。见 [123](../w5/123_P0_LOCAL_MP4_TRANSCRIPTION.md)。
+- **KB-03/07（移动后重新定位 Word 原件）**：独立验证 DOCX 字节指纹，不以抽取正文冒充原件、保留卡片和图谱。见 [124](../w5/124_P0_DOCX_ORIGINAL_RELINK.md)。

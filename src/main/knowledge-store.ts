@@ -373,6 +373,17 @@ export class KnowledgeStore {
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");throw error;}
     }
+    if(version<=11){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        // Previous Word records have text evidence only; leave them unverified.
+        const columns=this.db.prepare("PRAGMA table_info(knowledge_documents)").all() as {name:string}[];
+        if(!columns.some(column=>column.name==="original_file_hash"))
+          this.db.exec("ALTER TABLE knowledge_documents ADD COLUMN original_file_hash TEXT");
+        this.db.exec("PRAGMA user_version=12");
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
+    }
   }
 
   close():void{this.db.close();}
@@ -428,15 +439,25 @@ export class KnowledgeStore {
       body:row.body};
   }
 
+  /** Main-only fingerprint; it is not part of textual citation identity. */
+  docxOriginalFileHash(documentId:string):string|null{
+    const row=this.db.prepare("SELECT original_file_hash FROM knowledge_documents WHERE id=?")
+      .get(documentId) as {original_file_hash:string|null}|undefined;
+    const hash=row?.original_file_hash;
+    return hash&&/^[a-f0-9]{64}$/.test(hash)?hash:null;
+  }
+
   /** Main-only: caller verified the native-picked file has the same format and hash. */
-  relinkVerifiedSource(from:KnowledgeSnapshot,to:string):"relinked"|"unchanged"{
+  relinkVerifiedSource(from:KnowledgeSnapshot,to:string,originalFileHash:string|null=null):"relinked"|"unchanged"{
     if(isOwnedNoteSource(from.sourcePath)||isOwnedNoteSource(to))
       throw Error("本机笔记没有外部源文件。");
+    if(from.format==="docx"&&(!originalFileHash||this.docxOriginalFileHash(from.id)!==originalFileHash))
+      throw Error("原文件指纹已变化，请重新检查。");
     if(from.sourcePath===to)return "unchanged";
     const changed=this.db.prepare(`UPDATE knowledge_documents SET source_path=?
-      WHERE id=? AND source_path=? AND revision=? AND content_hash=?
+      WHERE id=? AND source_path=? AND revision=? AND content_hash=? AND original_file_hash IS ?
       AND NOT EXISTS (SELECT 1 FROM knowledge_documents WHERE source_path=?)`)
-      .run(to,from.id,from.sourcePath,from.revision,from.contentHash,to);
+      .run(to,from.id,from.sourcePath,from.revision,from.contentHash,originalFileHash,to);
     if(changed.changes!==1){
       if(this.db.prepare("SELECT 1 FROM knowledge_documents WHERE source_path=?").get(to))
         throw Error("该路径已被知识库中的资料使用，不会合并或覆盖资料。");
@@ -475,17 +496,20 @@ export class KnowledgeStore {
   }
 
   /** Snapshots a native-picked file or a newly created application-owned note. */
-  importText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx"|"srt"|"vtt";text:string},now=new Date()):
+  importText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx"|"srt"|"vtt";text:string;originalFileHash?:string},now=new Date()):
     {document:KnowledgeDocument;changed:boolean}{
     return this.saveText(source,now);
   }
 
-  private saveText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx"|"srt"|"vtt";text:string},
+  private saveText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx"|"srt"|"vtt";text:string;originalFileHash?:string},
     now:Date,edit?:{id:string;revision:number}):{document:KnowledgeDocument;changed:boolean}{
     if(typeof source.sourcePath!=="string" || !source.sourcePath ||
        typeof source.title!=="string" || !source.title.trim() ||
        source.title.length>255 || !["markdown","text","html","latex","docx","srt","vtt"].includes(source.format) ||
        typeof source.text!=="string" || !source.text.trim())throw Error("Invalid knowledge source");
+    const originalHash=source.originalFileHash??null;
+    if(originalHash!==null&&(source.format!=="docx"||!/^[a-f0-9]{64}$/.test(originalHash)))
+      throw Error("Invalid original Word file fingerprint");
     const length=Buffer.byteLength(source.text,"utf8");
     if(length>MAX_DOCUMENT_BYTES)throw Error("Document exceeds 2 MiB limit");
     const text=source.text.replace(/\r\n/g,"\n");
@@ -496,8 +520,15 @@ export class KnowledgeStore {
       throw Error("笔记已有新版本。请复制你的草稿，再重新打开笔记。");
     // A new title changes displayed citations and requires a new note revision,
     // even when the underlying text hash remains the same.
-    if(previous?.content_hash===hash&&(!edit||previous.title===source.title))
+    if(previous?.content_hash===hash&&(!edit||previous.title===source.title)){
+      // An explicit reimport or confirmed refresh can pin a Word archive with
+      // unchanged body text without inventing a new citation revision.
+      if(originalHash!==null)
+        this.db.prepare(`UPDATE knowledge_documents SET original_file_hash=?
+          WHERE id=? AND source_path=? AND revision=? AND content_hash=?`)
+          .run(originalHash,previous.id,source.sourcePath,previous.revision,hash);
       return {document:this.getDocument(previous.id),changed:false};
+    }
     const readable=extractKnowledgeText(source.format,text);
     if(!readable)throw Error("Source contains no indexable readable text");
     const parts=source.format==="srt"||source.format==="vtt"?
@@ -512,9 +543,9 @@ export class KnowledgeStore {
     try{
       if(previous){
         const updated=this.db.prepare(`UPDATE knowledge_documents SET title=?,format=?,content=?,
-          content_hash=?,byte_length=?,chunk_count=?,revision=revision+1,updated_at=?
+          content_hash=?,byte_length=?,chunk_count=?,revision=revision+1,updated_at=?,original_file_hash=?
           WHERE id=? AND (? IS NULL OR revision=?)`)
-          .run(source.title,persistedFormat,text,hash,length,parts.length,stamp,id,edit?.revision??null,edit?.revision??null);
+          .run(source.title,persistedFormat,text,hash,length,parts.length,stamp,originalHash,id,edit?.revision??null,edit?.revision??null);
         if(updated.changes!==1)throw Error("资料版本已变化，修改未保存。");
         this.db.prepare("UPDATE knowledge_cards SET needs_review=1 WHERE document_id=?").run(id);
         this.db.prepare("UPDATE knowledge_graph_nodes SET needs_review=1 WHERE document_id=?").run(id);
@@ -524,9 +555,9 @@ export class KnowledgeStore {
       }else{
         this.db.prepare(`INSERT INTO knowledge_documents
           (id,source_path,title,format,content,content_hash,byte_length,chunk_count,
-           revision,imported_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,1,?,?)`).run(
-            id,source.sourcePath,source.title,persistedFormat,text,hash,length,parts.length,stamp,stamp);
+           revision,imported_at,updated_at,original_file_hash)
+          VALUES(?,?,?,?,?,?,?,?,1,?,?,?)`).run(
+            id,source.sourcePath,source.title,persistedFormat,text,hash,length,parts.length,stamp,stamp,originalHash);
       }
       const insert=this.db.prepare("INSERT INTO knowledge_chunks(document_id,ordinal,body) VALUES(?,?,?)");
       parts.forEach((part,index)=>insert.run(id,index,part));

@@ -668,3 +668,8 @@ GUI 冒烟清单（逐项记录 通过 / 失败 / 未验证）：
 
 - **自动化及隔离 smoke**：真实 FFmpeg 验证合成 MP4 的音轨偏移、无音轨、损坏与超长；回归 WAV/MP3/M4A。见 [123](123_P0_LOCAL_MP4_TRANSCRIPTION.md)。
 - **未验证**：Windows/macOS 安装版、真实录音识别质量及其他视频容器。
+
+### P0 KB-03/07 移动后重新定位 Word 原件
+
+- **自动化验证**：本机 schema v11→v12、字节相同才可重新定位、同正文异包和路径冲突拒绝、卡片及索引不变。见 [124](124_P0_DOCX_ORIGINAL_RELINK.md)。
+- **未验证**：真实 Windows/macOS 文件选择器和用户原件。

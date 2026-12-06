@@ -10,7 +10,7 @@ export const MAX_KNOWLEDGE_FILE_BYTES=2*1024*1024;
 export interface SelectedKnowledgeText {
   sourcePath:string;
   title:string;
-  format:"markdown"|"text"|"html"|"latex"|"docx"|"srt"|"vtt";
+  format:"markdown"|"text"|"html"|"latex"|"srt"|"vtt";
   text:string;
 }
 
@@ -51,7 +51,7 @@ export async function readSelectedKnowledgeText(path:string):Promise<SelectedKno
 }
 
 /** All paths originate from a trusted native Electron file picker. */
-export async function readSelectedKnowledgeFile(path:string):Promise<SelectedKnowledgeText|SelectedKnowledgePdf|Awaited<ReturnType<typeof readSelectedKnowledgePptx>>>{
+export async function readSelectedKnowledgeFile(path:string):Promise<SelectedKnowledgeText|SelectedKnowledgePdf|Awaited<ReturnType<typeof readSelectedKnowledgePptx>>|Awaited<ReturnType<typeof readSelectedKnowledgeDocx>>>{
   const extension=extname(path).toLowerCase();
   if(extension===".pptx")return readSelectedKnowledgePptx(path);
   if(extension===".pdf")return readSelectedKnowledgePdf(path);

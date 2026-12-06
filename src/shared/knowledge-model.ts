@@ -157,7 +157,7 @@ export interface KnowledgePassage {
   pageNumber: number | null;
   body: string;
 }
-export const KNOWLEDGE_DB_SCHEMA_VERSION=11;
+export const KNOWLEDGE_DB_SCHEMA_VERSION=12;
 export const CHOICE_OPTION_MAX=300;
 export const CHOICE_DISTRACTOR_COUNT=3;
 export const REVIEW_CHOICES_INVALID="请填写三个互不重复、也不同于正确答案的选项；每项最多 300 字。";
