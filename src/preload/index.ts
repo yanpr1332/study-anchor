@@ -1,6 +1,6 @@
 import type {TeamTaskAttachmentResult,TeamTaskAttachmentRequest} from "../shared/team-task-attachments";
 import type {TeamFileAudience,TeamFileChoice,TeamFilesResult} from "../shared/team-files";
-import type {KnowledgeSharePreview,KnowledgeShareSelection,TeamKnowledgeRequest,TeamKnowledgeResult} from "../shared/team-knowledge";
+import type {TeamKnowledgeEditRequest,TeamKnowledgeEditResult,KnowledgeSharePreview,KnowledgeShareSelection,TeamKnowledgeRequest,TeamKnowledgeResult} from "../shared/team-knowledge";
 import type {ReviewMistake,ReviewMistakeSave} from "../shared/review-mistake-model";
 import type {AIReviewSelection,AIReviewDraft,AIReviewSave} from "../shared/knowledge-ai-card";
 import type {AIGraphSource,AIGraphDraft,AIGraphSave} from "../shared/knowledge-ai-graph";
@@ -238,6 +238,8 @@ const desktopApi = Object.freeze({
     teamFileCancel:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.cloudTeamFileCancel,id) as Promise<void>,
     teamFileSave:(workspace:string,id:string,filename:string,digest:string)=>ipcRenderer.invoke(IPC_CHANNELS.cloudTeamFileSave,workspace,id,filename,digest) as Promise<boolean>,
     teamFileWithdraw:(workspace:string,id:string)=>ipcRenderer.invoke(IPC_CHANNELS.cloudTeamFileWithdraw,workspace,id) as Promise<TeamFilesResult>,
+    teamKnowledgeEdit:(workspaceId:string,input:TeamKnowledgeEditRequest)=>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudTeamKnowledgeEdit,workspaceId,input) as Promise<TeamKnowledgeEditResult>,
     teamKnowledgePreview:(workspaceId:string,input:KnowledgeShareSelection)=>
       ipcRenderer.invoke(IPC_CHANNELS.cloudKnowledgePreview,workspaceId,input) as Promise<KnowledgeSharePreview>,
     teamKnowledge:(workspaceId:string,input:TeamKnowledgeRequest)=>

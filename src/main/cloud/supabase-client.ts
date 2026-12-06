@@ -7,6 +7,7 @@ import {decodeTeamFile,teamFileDigest} from "../team-file-io";
 import {
   knowledgeShareKind,knowledgeShareAudience,TEAM_KNOWLEDGE_TEXT_LIMIT,TEAM_KNOWLEDGE_TITLE_LIMIT,
   type KnowledgeShareText,type TeamKnowledgeResult,type WorkspaceKnowledgeShare,
+  type TeamKnowledgeEditResult,type WorkspaceKnowledgeEditing,
 } from "../../shared/team-knowledge";
 import {
   requireCloudCredentials, requireCloudMessage, requireDisplayName,
@@ -851,6 +852,68 @@ export class SharedCloudClient {
       response.filename!==name||typeof response.bytes!=="number"||response.sha256!==digest)
       throw Error("文件已变化，请刷新后重试。");
     return decodeTeamFile(response.base64,response.bytes,response.sha256);
+  }
+
+  async teamKnowledgeEdit(workspaceInput:unknown,input:unknown):Promise<TeamKnowledgeEditResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase(),self=requireUuid(this.currentUserId()).toLowerCase();
+    if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid knowledge edit request");
+    const x=input as Record<string,unknown>,keys=Object.keys(x).sort().join(","),kind=x.kind;
+    const epoch=this.authEpoch;
+    const readText=(value:unknown,limit:number)=>{
+      if(typeof value!=="string"||!value.trim()||value.length>2*limit||Array.from(value).length>limit||value.includes("\\u0000"))
+        throw Error("无效的标题或正文内容。");
+      return value;
+    };
+    let id:string|null=null,revision:number|null=null,editable:boolean|null=null,title:string|null=null,excerpt:string|null=null;
+    if(kind==="list"&&keys==="kind"){/* list */}
+    else if((kind==="edit"&&keys==="excerpt,id,kind,revision,title")||
+      (kind==="set-access"&&keys==="editable,id,kind,revision")){
+      id=requireUuid(x.id).toLowerCase();
+      if(typeof x.revision!=="number"||!Number.isInteger(x.revision)||x.revision<0||x.revision>=2147483647)
+        throw Error("Invalid knowledge revision");
+      revision=x.revision;
+      if(kind==="edit"){
+        title=readText(x.title,TEAM_KNOWLEDGE_TITLE_LIMIT);
+        excerpt=readText(x.excerpt,TEAM_KNOWLEDGE_TEXT_LIMIT);
+      }else{
+        if(typeof x.editable!=="boolean")throw Error("Invalid knowledge edit setting");
+        editable=x.editable;
+      }
+    }else throw Error("Invalid knowledge edit action");
+    try{
+      const raw=await this.rpc("ate_workspace_knowledge_edit",{
+        p_workspace:workspace,p_action:kind==="set-access"?"set_access":kind,p_id:id,p_revision:revision,
+        p_editable:editable,p_title:title,p_excerpt:excerpt,
+      });
+      const row=raw as Record<string,unknown>|null;
+      if(!row||row.workspaceId!==workspace||row.accountId!==self||row.changedId!==id||!Array.isArray(row.items)||
+        row.items.length>40||(row.status!=="ready"&&(row.status!=="conflict"||kind==="list")))
+        throw Error("Invalid knowledge editing scope");
+      const items:WorkspaceKnowledgeEditing[]=row.items.map((r:unknown)=>{
+        if(!r||typeof r!=="object"||Array.isArray(r))throw Error("Invalid knowledge edit entry");
+        const v=r as Record<string,unknown>,authorId=requireUuid(v.authorId).toLowerCase();
+        if(typeof v.revision!=="number"||!Number.isInteger(v.revision)||v.revision<0||v.revision>2147483647||
+          typeof v.createdAt!=="string"||!Number.isFinite(Date.parse(v.createdAt))||
+          typeof v.audienceCanEdit!=="boolean"||v.mayEdit!==v.audienceCanEdit||v.mayManageAccess!==(authorId===self))
+          throw Error("Invalid knowledge edit capabilities");
+        return {id:requireUuid(v.id).toLowerCase(),authorId,sourceKind:knowledgeShareKind(v.sourceKind),
+          audience:knowledgeShareAudience(v.audience),title:readText(v.title,TEAM_KNOWLEDGE_TITLE_LIMIT),
+          excerpt:readText(v.excerpt,TEAM_KNOWLEDGE_TEXT_LIMIT),createdAt:v.createdAt,revision:v.revision,
+          audienceCanEdit:v.audienceCanEdit,mayEdit:v.audienceCanEdit,mayManageAccess:authorId===self};
+      });
+      if(new Set(items.map(v=>v.id)).size!==items.length)throw Error("Duplicate knowledge edit entry");
+      const updated=items.find(v=>v.id===id);
+      if(revision!==null&&(!updated||(row.status==="ready"&&(updated.revision!==revision+1||
+        (kind==="edit"&&(!updated.mayEdit||updated.title!==title||updated.excerpt!==excerpt))||
+        (kind==="set-access"&&(!updated.mayManageAccess||updated.audienceCanEdit!==editable))))||
+        (row.status==="conflict"&&updated.revision===revision)))return {kind:"unknown"};
+      return {kind:row.status,accountId:self,items};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      if(kind==="list"||e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
+      return {kind:"unknown"};
+    }
   }
 
   async teamKnowledge(workspaceInput:unknown,kind:"list"|"share"|"withdraw",idInput?:string,
