@@ -222,6 +222,7 @@ export const IPC_CHANNELS = {
   cloudMarkTask: "cloud:mark-task",
   cloudTaskReview: "cloud:task-review",
   cloudTaskComments: "cloud:task-comments",
+  cloudTaskChecklist: "cloud:task-checklist",
   cloudWorkspaceSnapshot: "cloud:workspace-snapshot",
   cloudWorkspaceHistoryOlder: "cloud:workspace-history-older",
   cloudClearTeamHistory: "cloud:clear-team-history",

@@ -1129,3 +1129,7 @@ input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disab
 .team-task-comments article{margin:6px 0;padding:5px 8px;border-left:2px solid var(--line)}
 .team-task-comments p{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0}
 .team-task-comments textarea{display:block;width:100%;margin:4px 0}
+.team-task-checklist{flex:1 0 100%}
+.team-subtask-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.team-task-checklist form{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
+.team-task-checklist form input{display:block}

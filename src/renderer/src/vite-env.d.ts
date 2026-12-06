@@ -31,7 +31,7 @@ import type {WorkspaceHistoryItems,WorkspaceHistoryMarker} from "../../shared/wo
 import type {PersonalFilesOverview,StagedPersonalFile} from "../../shared/personal-file-sync";
 import type {
   CloudCredentials, CloudProjectConfig, CloudSessionStatus,
-  SharedWorkspace, SharedMember, SharedMessage, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult,
+  SharedWorkspace, SharedMember, SharedMessage, SharedTask, SharedTaskInput, SharedTaskClaimResult, SharedTaskReviewRequest, SharedTaskReviewResult, MySharedTaskPreview, SharedTaskCommentRequest, SharedTaskCommentResult, SharedChecklistRequest, SharedChecklistResult,
   SharedWorkspaceSnapshot, WorkspaceLiveUpdate,
 } from "../../shared/cloud-model";
 import type {
@@ -161,6 +161,7 @@ declare global {
         createTask: (workspaceId: string, input: SharedTaskInput) => Promise<SharedTask>;
         claimTask:(workspaceId:string,taskId:string)=>Promise<SharedTaskClaimResult>;
         mySharedTasks:()=>Promise<MySharedTaskPreview>;
+        taskChecklist:(workspaceId:string,taskId:string,request:SharedChecklistRequest)=>Promise<SharedChecklistResult>;
         taskComments:(workspaceId:string,taskId:string,request:SharedTaskCommentRequest)=>Promise<SharedTaskCommentResult>;
         taskReview:(workspaceId:string,taskId:string,request:SharedTaskReviewRequest)=>Promise<SharedTaskReviewResult>;
         markTask: (workspaceId: string, taskId: string, completed: boolean) => Promise<SharedTask>;

@@ -18,6 +18,7 @@ export const MIGRATIONS = Object.freeze([
   "20261125_ate_personal_file_sync.sql",
   "20261206_ate_workspace_task_review.sql",
   "20261207_ate_workspace_task_comments.sql",
+  "20261208_ate_workspace_task_checklist.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -90,6 +91,12 @@ export function inspectMigrations(directory) {
     !/foreign\s+key\s*\(task_id,workspace_id\)/i.test(comments) ||
     !/v_actor\s+uuid\s*:=\s*auth\.uid\(\)/i.test(comments)
   )) issues.push("task comment RLS, scope or server author check missing");
+  const checklist = readText(directory, MIGRATIONS[10]);
+  if (checklist && (
+    !/ate_workspace_task_checklist\s+enable\s+row\s+level\s+security/i.test(checklist) ||
+    !/revision\s*=\s*p_revision/i.test(checklist) ||
+    !/state\s+in\s*\('submitted','approved'\)/i.test(checklist)
+  )) issues.push("task checklist RLS, version or acceptance guard missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {

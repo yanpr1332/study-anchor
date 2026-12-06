@@ -3,6 +3,7 @@ import PersonalFilesPanel from "./PersonalFilesPanel";
 import TeamTaskCalendar from "./TeamTaskCalendar";
 import TeamTaskReview from "./TeamTaskReview";
 import TeamTaskComments from "./TeamTaskComments";
+import TeamTaskChecklist from "./TeamTaskChecklist";
 import type {
   CloudSessionStatus, SharedMember, SharedMessage, SharedTask, SharedWorkspace,
   WorkspaceLiveUpdate,
@@ -799,10 +800,13 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
                   <button type="button" className="small-button"
                   aria-label={`认领共享任务：${item.title}`} disabled={busy||workspaceRefreshFailed}
                   onClick={()=>void claimTask(item)}>认领给我</button>}
-                {status.userId&&!workspaceRefreshFailed&&workspaceLastVerifiedAt&&
+                {status.userId&&!workspaceRefreshFailed&&workspaceLastVerifiedAt&&<>
+                  <TeamTaskChecklist key={"checklist:"+status.userId+":"+item.workspace_id+":"+item.id}
+                    task={item}/>
                   <TeamTaskComments key={status.userId+":"+item.workspace_id+":"+item.id}
                     workspaceId={item.workspace_id} taskId={item.id} taskTitle={item.title}
-                    members={members} userId={status.userId}/>}
+                    members={members} userId={status.userId}/>
+                </>}
               </li>)}</ul> : !historyStatus?.rebuilding&&<p className="empty-state">{onlyMyTasks?
                 "已加载的任务中没有由你负责的事项。":
                 "暂无共享任务；个人日历任务不会自动复制到这里。"}</p>}
