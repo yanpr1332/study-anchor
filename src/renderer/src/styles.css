@@ -1107,3 +1107,13 @@ input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disab
 .task-csv-panel textarea{width:100%;box-sizing:border-box;resize:vertical}
 .task-csv-preview{max-height:280px;overflow:auto;overflow-wrap:anywhere}
 .task-csv-preview p{white-space:pre-wrap}
+
+.team-calendar-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.team-calendar-controls strong{font-size:12px}
+.team-calendar-days{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;list-style:none;padding:0}
+.team-calendar-days>li{min-width:0;border:1px solid var(--line);border-radius:8px;padding:8px;overflow-wrap:anywhere}
+.team-calendar-days h3{font-size:12px;margin:0 0 8px}
+.team-calendar-days ul{list-style:none;padding:0}
+.team-calendar-days ul li+li{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
+.team-calendar-days strong,.team-calendar-days small{display:block}
+.team-calendar-days small{font-size:11px;color:var(--muted)}
