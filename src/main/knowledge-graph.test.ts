@@ -6,6 +6,9 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {KnowledgeStore} from "./knowledge-store";
 import {backupBeforeMigration} from "./local-backup";
 
+import {GRAPH_EDGE_EDIT_CHANGED,GRAPH_EDGE_EDIT_DUPLICATE,GRAPH_EDGE_EDIT_UNAVAILABLE}
+  from "../shared/knowledge-graph-model";
+
 const stores:KnowledgeStore[]=[];
 const folders:string[]=[];
 function memory(){const store=new KnowledgeStore(":memory:");stores.push(store);return store;}
@@ -41,6 +44,46 @@ describe("source-cited local knowledge graph v3",()=>{
     expect(edited.sourceHash).toBe(na.sourceHash);
     expect(store.deleteGraphEdge(edge.id)).toBe(true);
     expect(store.graph().edges).toHaveLength(0);
+  });
+  it("persists an in-place relationship edit without changing nodes, provenance or timestamp",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"sa-graph-edit-"));folders.push(dir);
+    const path=join(dir,"knowledge.sqlite"),store=new KnowledgeStore(path);stores.push(store);
+    const na=store.createGraphNode(nodeInput(store.importText(a).document.id,"Concept A"));
+    const nb=store.createGraphNode(nodeInput(store.importText(b).document.id,"Concept B"));
+    const edge=store.createGraphEdge({sourceId:na.id,targetId:nb.id,relation:"related",note:"Original"});
+    const edit={id:edge.id,relation:"supports",note:"  Verified manually.  ",
+      expectedRelation:edge.relation,expectedNote:edge.note};
+    const before=store.graph().nodes;
+    const saved=store.editGraphEdge(edit);
+    expect(saved).toEqual({...edge,relation:"supports",note:"Verified manually."});
+    expect(store.graph()).toEqual({nodes:before,edges:[saved]});
+    expect(()=>store.editGraphEdge(edit)).toThrow(GRAPH_EDGE_EDIT_CHANGED);
+    stores.pop()!.close();
+    const reloaded=new KnowledgeStore(path);stores.push(reloaded);
+    expect(reloaded.graph()).toEqual({nodes:before,edges:[saved]});
+  });
+  it("rejects duplicate and forged edits without overwriting the existing relationships",()=>{
+    const store=memory(),na=store.createGraphNode(nodeInput(store.importText(a).document.id,"A"));
+    const nb=store.createGraphNode(nodeInput(store.importText(b).document.id,"B"));
+    const edge=store.createGraphEdge({sourceId:na.id,targetId:nb.id,relation:"related",note:"Original"});
+    const other=store.createGraphEdge({sourceId:na.id,targetId:nb.id,relation:"supports",note:"Keep"});
+    const edit={id:edge.id,relation:"contrasts",note:"Correction",expectedRelation:edge.relation,expectedNote:edge.note};
+    expect(()=>store.editGraphEdge({...edit,relation:other.relation})).toThrow(GRAPH_EDGE_EDIT_DUPLICATE);
+    for(const forbidden of [{sourceId:nb.id},{status:"pending"},{evidence:"fabricated"},{note:"X".repeat(601)}])
+      expect(()=>store.editGraphEdge({...edit,...forbidden})).toThrow();
+    expect(store.graph().edges).toHaveLength(2);
+    expect(store.graph().edges).toEqual(expect.arrayContaining([edge,other]));
+    store.deleteGraphEdge(edge.id);
+    expect(()=>store.editGraphEdge(edit)).toThrow(GRAPH_EDGE_EDIT_CHANGED);
+  });
+  it("does not re-confirm or overwrite a relationship when its source evidence becomes stale",()=>{
+    const store=memory(),na=store.createGraphNode(nodeInput(store.importText(a).document.id,"A"));
+    const nb=store.createGraphNode(nodeInput(store.importText(b).document.id,"B"));
+    const edge=store.createGraphEdge({sourceId:na.id,targetId:nb.id,relation:"related",note:"Before"});
+    store.importText({...a,text:"A different source version."});
+    expect(()=>store.editGraphEdge({id:edge.id,relation:"supports",note:"After",
+      expectedRelation:edge.relation,expectedNote:edge.note})).toThrow(GRAPH_EDGE_EDIT_UNAVAILABLE);
+    expect(store.graph().edges).toEqual([edge]);
   });
   it("rejects arbitrary or forged fields, invalid passages and missing node identities",()=>{
     const store=memory(),doc=store.importText(a).document;
