@@ -52,7 +52,7 @@ import type {
 } from "../../shared/knowledge-model";
 
 import type {
-  KnowledgeGraphSnapshot, GraphNode, GraphEdge, GraphNodeInput, GraphNodeEdit, GraphEdgeInput, GraphEdgeEdit, GraphMergeInput, GraphMergeConfirm, GraphMergePreview,
+  KnowledgeGraphSnapshot, GraphNode, GraphEdge, GraphNodeInput, GraphNodeEdit, GraphEdgeInput, GraphEdgeEdit, GraphMergeInput, GraphMergeConfirm, GraphMergePreview, GraphLinkSuggestion, GraphLinkConfirm,
 } from "../../shared/knowledge-graph-model";
 
 import type {CalendarDisplayEvent} from "../../shared/canvas-calendar-model";
@@ -276,6 +276,8 @@ declare global {
         graph: () => Promise<KnowledgeGraphSnapshot>;
         createNode: (input:GraphNodeInput) => Promise<GraphNode>;
         editNode: (input:GraphNodeEdit) => Promise<GraphNode>;
+        previewGraphLinks:(id:string)=>Promise<GraphLinkSuggestion[]>;
+        confirmGraphLink:(input:GraphLinkConfirm)=>Promise<GraphEdge>;
         previewGraphMerge:(input:GraphMergeInput)=>Promise<GraphMergePreview>;
         confirmGraphMerge:(input:GraphMergeConfirm)=>Promise<GraphNode>;
         deleteNode: (id:string) => Promise<boolean>;

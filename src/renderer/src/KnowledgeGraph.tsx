@@ -1,4 +1,5 @@
 import { useEffect,useState,type FormEvent } from "react";
+import GraphLinkSuggestions from "./GraphLinkSuggestions";
 import type { KnowledgeDocument,KnowledgePassage } from "../../shared/knowledge-model";
 import { GRAPH_EDGE_EDIT_CHANGED,type GraphEdgeEdit,type GraphMergePreview,type KnowledgeGraphSnapshot,type GraphNode,type KnowledgeRelation } from "../../shared/knowledge-graph-model";
 
@@ -241,6 +242,10 @@ export default function KnowledgeGraph({onOpenSource}:{
               onClick={()=>void onOpenSource(selected.documentId,selected.sourceOrdinal)}>在资料中查看当前原文</button>
             <button className="text-button" disabled={busy} onClick={()=>void deleteNode(selected)}>删除节点</button>
           </div>
+          {!selected.needsReview&&<GraphLinkSuggestions key={selected.id+":"+selected.updatedAt} node={selected}
+            disabled={busy} onOpenSource={onOpenSource} onSaved={async()=>{
+              await refresh();setNotice("已保存你确认的跨资料关系。");
+            }}/>}
           {!selected.needsReview&&graph.nodes.some(n=>n.id!==selected.id&&!n.needsReview)&&
             <form className="kb-card-form" onSubmit={event=>void previewMerge(event)}>
               <label>合并到当前节点<select value={mergeId} disabled={busy} required

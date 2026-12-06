@@ -56,7 +56,7 @@ import type {
 } from "../shared/knowledge-model";
 
 import type {
-  KnowledgeGraphSnapshot, GraphNode, GraphEdge, GraphNodeInput, GraphNodeEdit, GraphEdgeInput, GraphEdgeEdit, GraphMergeInput, GraphMergeConfirm, GraphMergePreview,
+  KnowledgeGraphSnapshot, GraphNode, GraphEdge, GraphNodeInput, GraphNodeEdit, GraphEdgeInput, GraphEdgeEdit, GraphMergeInput, GraphMergeConfirm, GraphMergePreview, GraphLinkSuggestion, GraphLinkConfirm,
 } from "../shared/knowledge-graph-model";
 
 import type {CalendarDisplayEvent} from "../shared/canvas-calendar-model";
@@ -393,6 +393,10 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphCreateNode,input) as Promise<GraphNode>,
     editNode: (input:GraphNodeEdit) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphEditNode,input) as Promise<GraphNode>,
+    previewGraphLinks:(id:string)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphLinkPreview,id) as Promise<GraphLinkSuggestion[]>,
+    confirmGraphLink:(input:GraphLinkConfirm)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphLinkConfirm,input) as Promise<GraphEdge>,
     previewGraphMerge:(input:GraphMergeInput)=>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeGraphMergePreview,input) as Promise<GraphMergePreview>,
     confirmGraphMerge:(input:GraphMergeConfirm)=>

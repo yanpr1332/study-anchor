@@ -15,6 +15,8 @@ export const IPC_CHANNELS = {
   knowledgeGraph: "knowledge:graph",
   knowledgeGraphCreateNode: "knowledge:graph-create-node",
   knowledgeGraphEditNode: "knowledge:graph-edit-node",
+  knowledgeGraphLinkPreview: "knowledge:graph-link-preview",
+  knowledgeGraphLinkConfirm: "knowledge:graph-link-confirm",
   knowledgeGraphMergePreview: "knowledge:graph-merge-preview",
   knowledgeGraphMergeConfirm: "knowledge:graph-merge-confirm",
   knowledgeGraphDeleteNode: "knowledge:graph-delete-node",
