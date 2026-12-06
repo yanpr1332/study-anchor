@@ -31,3 +31,15 @@ export function knowledgeShareAudience(value:unknown):KnowledgeShareAudience{
   if(value==="all"||value==="owner"||value==="member")return value;
   throw Error("Invalid knowledge share audience");
 }
+
+export interface WorkspaceKnowledgeEditing extends WorkspaceKnowledgeShare {
+  revision:number;
+  audienceCanEdit:boolean;
+  mayEdit:boolean;
+  mayManageAccess:boolean;
+}
+export type TeamKnowledgeEditRequest={kind:"list"}|
+  {kind:"set-access";id:string;revision:number;editable:boolean}|
+  {kind:"edit";id:string;revision:number;title:string;excerpt:string};
+export type TeamKnowledgeEditResult={kind:"ready"|"conflict";accountId:string;items:WorkspaceKnowledgeEditing[]}|
+  {kind:"unavailable"|"unknown"};

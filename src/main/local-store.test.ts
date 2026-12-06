@@ -10,6 +10,10 @@ import type { PersonalSyncChange } from "../shared/personal-sync-contract";
 const OWNER_A="aae9ac05-b37d-4898-aee4-5848fa28e01b";
 const OWNER_B="9db8a5cb-1d6c-4e93-807e-e18be4b482a1";
 
+// Disk-backed SQLite fixtures reopen a migrated DB and clean up its backup
+// files. Windows hosted runners have taken 7–9 seconds on these two cases.
+const DISK_MIGRATION_TIMEOUT_MS = 20_000;
+
 const stores: LocalStore[] = [];
 function memory(): LocalStore {
   const store = new LocalStore(":memory:");
@@ -103,7 +107,7 @@ describe("local-first SQLite store", () => {
         .toThrow("existing personal task");
       upgraded.close();
     }finally{rmSync(directory,{recursive:true,force:true});}
-  });
+  }, DISK_MIGRATION_TIMEOUT_MS);
 
   it("enrolls only one explicitly selected personal task and persists its outbox intent", () => {
     const db = memory();
@@ -295,7 +299,7 @@ describe("local-first SQLite store", () => {
       expect(upgraded.listPersonalSyncConflicts(OWNER_A)).toEqual([]);
       upgraded.close();
     }finally{rmSync(directory,{recursive:true,force:true});}
-  });
+  }, DISK_MIGRATION_TIMEOUT_MS);
 
   it("migrates a v9 task database to durable pull checkpoints without touching existing sync state",()=>{
     const directory=mkdtempSync(join(tmpdir(),"ate-sync-checkpoint-v10-"));

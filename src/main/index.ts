@@ -1956,6 +1956,10 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return previewWorkspaceKnowledge(workspaceId,input);
   });
+  handle(IPC_CHANNELS.cloudTeamKnowledgeEdit,(event,workspace:unknown,input:unknown)=>{
+    requireTrustedSender(event);
+    return sharedCloud.teamKnowledgeEdit(workspace,input);
+  });
   handle(IPC_CHANNELS.cloudTeamKnowledge,(event,workspaceId:unknown,input:unknown)=>{
     requireTrustedSender(event);
     if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid knowledge share request");

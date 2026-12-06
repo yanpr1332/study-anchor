@@ -25,6 +25,7 @@ export const MIGRATIONS = Object.freeze([
   "20261212_ate_workspace_knowledge_shares.sql",
   "20261213_ate_workspace_files.sql",
   "20261214_ate_workspace_task_attachments.sql",
+  "20261215_ate_workspace_knowledge_editing.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -144,6 +145,13 @@ export function inspectMigrations(directory) {
     !/state in \('submitted','approved'\)/i.test(attachments) ||
     !/ate_workspace_file\(p_workspace,'download'/i.test(attachments)
   )) issues.push("task attachment workspace isolation, audience, review or download guard missing");
+  const editableKnowledge = readText(directory, MIGRATIONS[17]);
+  if (editableKnowledge && (
+    !/audience_can_edit boolean not null default false/i.test(editableKnowledge) ||
+    !/v_share\.revision is distinct from p_revision/i.test(editableKnowledge) ||
+    !/p_action='set_access' and v_share\.author_id<>v_actor/i.test(editableKnowledge) ||
+    !/public\.ate_workspace_knowledge_share\(p_workspace,'list'/i.test(editableKnowledge)
+  )) issues.push("team knowledge edit default, author-only grant, revision or legacy reader guard missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {
