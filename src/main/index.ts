@@ -9,7 +9,8 @@ import {AIGraphEdges} from "./ai/ai-graph-edges";
 import {parseAIApprovalId} from "../shared/ai-model";
 import {MarkdownFolderImport} from "./knowledge-folder-import";
 import {exportCorrectedTranscript,exportKnowledgeText} from "./knowledge-text-export";
-import {asrLanguage,transcribeLocalWav,whisperConfig} from "./local-transcription";
+import {ffmpegConfig} from "./local-compressed-audio";
+import {asrLanguage,transcribeLocalRecording,whisperConfig} from "./local-transcription";
 import {ocrConfig,parseOcrLanguage,readOcrImage,recognizeOcrImage} from "./local-ocr";
 import {previewOcrPdfPage,readOcrPdf,recognizeScannedPdf} from "./pdf-ocr";
 import {OCR_EXTENSIONS} from "../shared/local-ocr-model";
@@ -1033,7 +1034,7 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.knowledgeTranscribeWav,async(event,input:unknown):Promise<AsrResult>=>{
     requireTrustedSender(event);
     const language=asrLanguage(input);
-    const config=whisperConfig(process.env);
+    const config=whisperConfig(process.env),decoder=ffmpegConfig(process.env);
     if(!config)throw Error("尚未配置本机 whisper.cpp。请按仓库的本机转写说明配置后重启应用。");
     const owner=BrowserWindow.fromWebContents(event.sender);
     if(!owner||owner.isDestroyed())throw Error("Local transcription requires a trusted window");
@@ -1044,11 +1045,11 @@ function registerIpcHandlers(): void {
     owner.once("closed",abort);
     try{
       const selection=await dialog.showOpenDialog(owner,{
-        title:"选择有权处理的本机 WAV 录音（不上传）",properties:["openFile"],
-        filters:[{name:"WAV 录音",extensions:["wav"]}],
+        title:"选择有权处理的本机录音（不上传）",properties:["openFile"],
+        filters:[{name:decoder?"WAV、MP3 或 M4A 录音":"PCM WAV 录音",extensions:decoder?["wav","mp3","m4a"]:["wav"]}],
       });
       if(signal.aborted||owner.isDestroyed()||selection.canceled||selection.filePaths.length!==1)return "cancelled";
-      const transcript=await transcribeLocalWav(selection.filePaths[0],config,language,signal);
+      const transcript=await transcribeLocalRecording(selection.filePaths[0],config,language,signal,decoder);
       if(signal.aborted||owner.isDestroyed())return "cancelled";
       const destination=await dialog.showSaveDialog(owner,{
         title:"另存机器转写草稿（请核对正文与时间码）",defaultPath:"transcript-draft.srt",

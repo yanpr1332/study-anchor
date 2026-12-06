@@ -658,3 +658,8 @@ GUI 冒烟清单（逐项记录 通过 / 失败 / 未验证）：
 
 - **自动化验证**：识别标准与扩展 PCM、单双声道、非整倍采样率、原时长、取消及无效文件拒绝。见 [121](121_P0_LOCAL_WAV_INPUT.md)。
 - **未验证**：真实 Windows/macOS 上安装好的 whisper.cpp 引擎、真实录音准确率及其他媒体格式。
+
+### P0 KB-02 本机转写 MP3/M4A
+
+- **自动化及隔离 smoke**：真实 FFmpeg 解码合成录音；坏文件、超长、哈希与取消检查。见 [122](122_P0_LOCAL_COMPRESSED_TRANSCRIPTION.md)。
+- **未验证**：Windows/macOS 安装版的外部程序兼容、真实语音转写质量及直接视频。

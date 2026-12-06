@@ -3,6 +3,7 @@ import {mkdtemp,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {basename,extname,join} from "node:path";
 import {setImmediate} from "node:timers/promises";
+import {compressedRecordingKind,decodeLocalRecording,type FfmpegConfig} from "./local-compressed-audio";
 import {parseTimedTranscript} from "../shared/timed-transcript";
 import {ASR_LANGUAGES,type AsrLanguage} from "../shared/local-transcription-model";
 
@@ -120,15 +121,21 @@ export function subtitleDraft(raw:Buffer,durationMs:number):string{
 }
 
 /** Called only after a native file picker. The input path is not sent to the renderer or child. */
-export async function transcribeLocalWav(path:string,config:WhisperConfig,language:AsrLanguage,
-  signal:AbortSignal):Promise<string>{
+export async function transcribeLocalRecording(path:string,config:WhisperConfig,language:AsrLanguage,
+  signal:AbortSignal,decoder:FfmpegConfig|null=null):Promise<string>{
   signal.throwIfAborted();
-  if(!localAbsolute(path)||extname(path).toLowerCase()!==".wav")throw wavError();
-  const {wav,durationMs}=await stageSpeechWav(await readBounded(path,maxWavBytes),signal);
+  const waveInput=extname(path).toLowerCase()===".wav";
+  if(!localAbsolute(path)||(!waveInput&&!compressedRecordingKind(path)))
+    throw Error("请选择本机 WAV、MP3 或 M4A 录音。");
+  if(!waveInput&&!decoder)throw Error("请先配置本机 FFmpeg 再选择 MP3 或 M4A。");
   if(mediaSha256(await readBounded(config.executable,64*1024*1024))!==config.executableSha256)
     throw Error("whisper-cli 的 SHA-256 与配置不一致。");
   const model=await readBounded(config.model,modelSize);
   if(model.length!==modelSize||mediaSha256(model)!==modelSha256)throw Error("本机模型与预期 SHA-256 不一致。");
+  signal.throwIfAborted();
+  const {wav,durationMs}=waveInput
+    ?await stageSpeechWav(await readBounded(path,maxWavBytes),signal)
+    :await decodeLocalRecording(path,decoder!,signal);
   signal.throwIfAborted();
   const dir=await mkdtemp(join(tmpdir(),"study-anchor-asr-"));
   try{
