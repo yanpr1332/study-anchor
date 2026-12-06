@@ -223,6 +223,9 @@ footer{text-align:center;color:var(--muted);font-size:10px;padding:28px 0 4px}
 .kb-review-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:8px 0;border-bottom:1px solid var(--line);font-size:11px}
 .kb-review-list small{font-size:10px;color:var(--muted)}
+.kb-review-schedule{display:grid;gap:8px;min-width:0}
+.kb-review-schedule small{color:var(--muted)}
+.kb-review-list li{flex-wrap:wrap}
 @media(max-width:1150px){.kb-layout{grid-template-columns:1fr}}
 @media(max-width:680px){.kb-search-row{flex-wrap:wrap}.kb-search-row button{width:100%}}
 
