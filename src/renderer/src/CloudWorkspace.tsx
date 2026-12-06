@@ -80,6 +80,8 @@ export default function CloudWorkspace() {
   const [taskTitle,setTaskTitle]=useState("");
   const [taskDue,setTaskDue]=useState("");
   const [taskAssignee,setTaskAssignee]=useState("");
+  const [onlyMyTasks,setOnlyMyTasks]=useState(false);
+  const claimingTask=useRef(false);
   const [invite,setInvite]=useState("");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -101,6 +103,8 @@ export default function CloudWorkspace() {
   const [workspaceRefreshFailed,setWorkspaceRefreshFailed]=useState(false);
   const selectedRef=useRef<string|null>(null);
   const workspaceFetchSeq=useRef(0);
+
+  useEffect(()=>{setOnlyMyTasks(false);},[selected,status.userId]);
 
   useEffect(()=>{
     let active=true;
@@ -546,6 +550,37 @@ export default function CloudWorkspace() {
     });
   }
 
+  async function claimTask(item:SharedTask):Promise<void>{
+    const workspace=selected,user=status.userId;
+    if(!workspace||!user||busy||workspaceRefreshFailed||claimingTask.current||
+      item.workspace_id!==workspace||item.assigned_to!==null||item.completed)return;
+    claimingTask.current=true;
+    try{
+      await run(async()=>{
+        setNotice("");
+        let result;
+        try{result=await window.desktop.cloud.claimTask(workspace,item.id);}
+        catch(e){
+          if(selectedRef.current===workspace&&isWorkspaceAccessDenied(e))clearSelectedWorkspace();
+          throw e;
+        }
+        if(selectedRef.current!==workspace)return;
+        // Old pages may contain a row that just changed. Rebuild from read-only
+        // refresh; never retry the claim or fabricate a locally assigned row.
+        setOlderTasks([]);
+        const message=result.status==="claimed"?"已认领，负责人是你。":
+          result.status==="unavailable"?"没有认领：任务已变化、已被认领或当前不可访问。":
+          "未确认认领结果。请看刷新后的负责人，不要重复提交。";
+        try{await refreshSelected(workspace);}
+        catch{
+          if(selectedRef.current===workspace)setNotice(message+" 暂未刷新，请检查网络。");
+          return;
+        }
+        if(selectedRef.current===workspace)setNotice(message);
+      });
+    }finally{claimingTask.current=false;}
+  }
+
   async function toggleTask(item:SharedTask):Promise<void>{
     if(!selected)return;
     await run(async()=>{
@@ -560,6 +595,7 @@ export default function CloudWorkspace() {
   const visibleTasks=historyStatus?.rebuilding?[]:[...tasks,...olderTasks.filter(old=>
     !tasks.some(item=>item.id===old.id))].sort((a,b)=>
       b.created_at.localeCompare(a.created_at)||b.id.localeCompare(a.id));
+  const shownTasks=onlyMyTasks&&status.userId?visibleTasks.filter(t=>t.assigned_to===status.userId):visibleTasks;
   const messagesMore=historyStatus?.mode==="durable"&&
     (historyStatus.totalMessages??0)>visibleMessages.length;
   const tasksMore=historyStatus?.mode==="durable"&&
@@ -711,12 +747,20 @@ export default function CloudWorkspace() {
             </section>
             <section className="panel cloud-shared-tasks" aria-label="小组共享任务">
               <div className="eyebrow">SHARED TASKS</div><h2>小组共享任务</h2>
-              {visibleTasks.length ? <ul className="cloud-task-list">{visibleTasks.map(item=><li key={item.id}>
+              <label><input type="checkbox" checked={onlyMyTasks} disabled={!status.userId}
+                onChange={event=>setOnlyMyTasks(event.target.checked)}/> 只看我负责的任务（限已加载）</label>
+              {shownTasks.length ? <ul className="cloud-task-list">{shownTasks.map(item=><li key={item.id}>
                 <input type="checkbox" checked={item.completed} disabled={busy}
                   onChange={()=>void toggleTask(item)} aria-label={`完成共享任务：${item.title}`} />
                 <div><strong className={item.completed?"done":""}>{item.title}</strong>
-                  <small>{item.due_date??"未设置截止日期"} · {members.find(m=>m.user_id===item.assigned_to)?.display_name??"未分配"}</small></div>
-              </li>)}</ul> : !historyStatus?.rebuilding&&<p className="empty-state">暂无共享任务；个人日历任务不会自动复制到这里。</p>}
+                  <small>{item.due_date??"未设置截止日期"} · {item.assigned_to===null?"未分配":
+                    item.assigned_to===status.userId?"我负责":members.find(m=>m.user_id===item.assigned_to)?.display_name??"其他成员"}</small></div>
+                {status.userId&&item.assigned_to===null&&!item.completed&&<button type="button" className="small-button"
+                  aria-label={`认领共享任务：${item.title}`} disabled={busy||workspaceRefreshFailed}
+                  onClick={()=>void claimTask(item)}>认领给我</button>}
+              </li>)}</ul> : !historyStatus?.rebuilding&&<p className="empty-state">{onlyMyTasks?
+                "已加载的任务中没有由你负责的事项。":
+                "暂无共享任务；个人日历任务不会自动复制到这里。"}</p>}
               {tasksMore&&<button type="button" className="secondary-button"
                 disabled={busy||historyLoading} onClick={()=>void loadOlder("task")}>
                 {historyLoading?"正在读取历史…":"加载更多历史任务（每次最多 100 条）"}

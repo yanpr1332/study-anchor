@@ -3,7 +3,7 @@ import {
   requireInvite, requireUuid, requireWorkspaceName, parseCloudTask,
   validateCloudProject,
   type CloudSessionStatus, type SharedMember, type SharedMessage,
-  type SharedTask, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
+  type SharedTask, type SharedTaskClaimResult, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
 } from "../../shared/cloud-model";
 import {workspaceCursor} from "../../shared/workspace-history-contract";
 import {
@@ -438,6 +438,30 @@ export class SharedCloudClient {
     if(!Array.isArray(created) || created.length!==1)
       throw Error("Cloud did not confirm the shared task");
     return created[0] as SharedTask;
+  }
+
+  async claimTask(workspaceId:unknown,taskId:unknown):Promise<SharedTaskClaimResult>{
+    const workspace=requireUuid(workspaceId).toLowerCase(),id=requireUuid(taskId).toLowerCase();
+    // Identity comes from the active signed-in session, never a renderer-supplied assignee.
+    const user=requireUuid(this.userId()).toLowerCase(),epoch=this.authEpoch;
+    let response:unknown;
+    try{
+      response=await this.call(
+        `rest/v1/ate_workspace_tasks?id=eq.${id}&workspace_id=eq.${workspace}&assigned_to=is.null&completed=eq.false&select=id,workspace_id,assigned_to,completed`,
+        "PATCH",{assigned_to:user},{Prefer:"return=representation"});
+    }catch(error){
+      if(this.authEpoch!==epoch)throw error;
+      // Authorization rejection is definite; network/ambiguous outcomes are
+      // not. Never repeat a write or fall back to an unguarded PATCH.
+      if(error instanceof Error&&/authorization failed|Log in to the cloud/.test(error.message))throw error;
+      return {status:"unknown"};
+    }
+    if(!Array.isArray(response))return {status:"unknown"};
+    if(response.length===0)return {status:"unavailable"};
+    const row=response[0] as {id?:unknown;workspace_id?:unknown;assigned_to?:unknown;completed?:unknown}|null;
+    if(response.length===1&&row?.id===id&&row.workspace_id===workspace&&row.assigned_to===user&&row.completed===false)
+      return {status:"claimed"};
+    return {status:"unknown"};
   }
 
   async markTask(workspaceId:unknown,taskId:unknown,completed:unknown):Promise<SharedTask>{

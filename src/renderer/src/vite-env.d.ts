@@ -31,7 +31,7 @@ import type {WorkspaceHistoryItems,WorkspaceHistoryMarker} from "../../shared/wo
 import type {PersonalFilesOverview,StagedPersonalFile} from "../../shared/personal-file-sync";
 import type {
   CloudCredentials, CloudProjectConfig, CloudSessionStatus,
-  SharedWorkspace, SharedMember, SharedMessage, SharedTask, SharedTaskInput,
+  SharedWorkspace, SharedMember, SharedMessage, SharedTask, SharedTaskInput, SharedTaskClaimResult,
   SharedWorkspaceSnapshot, WorkspaceLiveUpdate,
 } from "../../shared/cloud-model";
 import type {
@@ -159,6 +159,7 @@ declare global {
         onWorkspaceLiveUpdated: (listener:(state:WorkspaceLiveUpdate)=>void) => () => void;
         tasks: (workspaceId: string) => Promise<SharedTask[]>;
         createTask: (workspaceId: string, input: SharedTaskInput) => Promise<SharedTask>;
+        claimTask:(workspaceId:string,taskId:string)=>Promise<SharedTaskClaimResult>;
         markTask: (workspaceId: string, taskId: string, completed: boolean) => Promise<SharedTask>;
         filesOverview:() => Promise<PersonalFilesOverview>;
         stageFile:(replace?:{fileId:string;version:number}|null) => Promise<StagedPersonalFile|null>;
