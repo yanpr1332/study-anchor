@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import TeamTaskAttachments from "./TeamTaskAttachments";
 import TeamFiles from "./TeamFiles";
 import TeamKnowledge from "./TeamKnowledge";
 import PersonalFilesPanel from "./PersonalFilesPanel";
@@ -817,6 +818,8 @@ export default function CloudWorkspace({entry,onEntryConsumed}:{
                     }}/>}
                   <TeamTaskChecklist key={"checklist:"+status.userId+":"+item.workspace_id+":"+item.id}
                     task={item}/>
+                  <TeamTaskAttachments key={"attachments:"+status.userId+":"+item.workspace_id+":"+item.id}
+                    workspace={item.workspace_id} taskId={item.id} title={item.title}/>
                   <TeamTaskComments key={status.userId+":"+item.workspace_id+":"+item.id}
                     workspaceId={item.workspace_id} taskId={item.id} taskTitle={item.title}
                     members={members} userId={status.userId}/>

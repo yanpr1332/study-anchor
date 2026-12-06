@@ -1,3 +1,4 @@
+import type {TeamTaskAttachmentResult,TeamTaskAttachmentRequest} from "../../shared/team-task-attachments";
 import type {TeamFileAudience,TeamFileChoice,TeamFilesResult} from "../../shared/team-files";
 import type {KnowledgeSharePreview,KnowledgeShareSelection,TeamKnowledgeRequest,TeamKnowledgeResult} from "../../shared/team-knowledge";
 import type {ReviewMistake,ReviewMistakeSave} from "../../shared/review-mistake-model";
@@ -163,6 +164,8 @@ declare global {
         createTask: (workspaceId: string, input: SharedTaskInput) => Promise<SharedTask>;
         claimTask:(workspaceId:string,taskId:string)=>Promise<SharedTaskClaimResult>;
         mySharedTasks:()=>Promise<MySharedTaskPreview>;
+        taskAttachments:(workspace:string,task:string,input:TeamTaskAttachmentRequest)=>Promise<TeamTaskAttachmentResult>;
+        taskAttachmentSave:(workspace:string,task:string,link:string,file:string,name:string,digest:string)=>Promise<boolean>;
         teamFiles:(workspace:string)=>Promise<TeamFilesResult>;
         teamFilePick:(workspace:string,folder:string|null,audience:TeamFileAudience)=>Promise<TeamFileChoice|null>;
         teamFileConfirm:(workspace:string,id:string)=>Promise<TeamFilesResult>;
