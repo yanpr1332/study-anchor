@@ -1124,3 +1124,8 @@ input:hover:not(:disabled),textarea:hover:not(:disabled),select:hover:not(:disab
 .team-review-controls textarea{display:block;width:100%;min-height:55px}
 .team-review-controls p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .cloud-page .cloud-task-list li:focus{outline:2px solid var(--accent);outline-offset:-2px}
+.cloud-page .cloud-task-list li:has(>.team-task-comments){flex-wrap:wrap}
+.team-task-comments{flex:1 0 100%}
+.team-task-comments article{margin:6px 0;padding:5px 8px;border-left:2px solid var(--line)}
+.team-task-comments p{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0}
+.team-task-comments textarea{display:block;width:100%;margin:4px 0}

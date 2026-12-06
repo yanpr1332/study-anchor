@@ -58,6 +58,15 @@ export type SharedTaskReviewRequest=
   {kind:"history";before?:number}|{kind:"transition";action:SharedTaskReviewAction;revision:number;note:string};
 export type SharedTaskReviewResult=
   {kind:"history";events:SharedTaskReviewEvent[]}|{kind:"transition";revision:number};
+export interface SharedTaskComment {
+  id:string;workspace_id:string;task_id:string;author_id:string;body:string;created_at:string;
+}
+export interface SharedTaskCommentCursor {id:string;createdAt:string;}
+export type SharedTaskCommentRequest=
+  {kind:"list";before?:SharedTaskCommentCursor}|{kind:"post";id:string;body:string};
+export type SharedTaskCommentResult=
+  {kind:"list";comments:SharedTaskComment[];next:SharedTaskCommentCursor|null}|
+  {kind:"posted";comment:SharedTaskComment}|{kind:"unavailable"}|{kind:"unknown"};
 export interface SharedTaskInput {
   title:string;dueDate?:string|null;assignedTo?:string|null;reviewRequired?:boolean;
 }

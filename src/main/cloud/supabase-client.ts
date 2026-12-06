@@ -4,7 +4,8 @@ import {
   validateCloudProject,
   type CloudSessionStatus, type SharedMember, type SharedMessage,
   type SharedTask, type SharedTaskClaimResult, type SharedTaskReview,
-  type SharedTaskReviewEvent, type SharedTaskReviewResult, type MySharedTaskPreview, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
+  type SharedTaskReviewEvent, type SharedTaskReviewResult, type MySharedTaskPreview,
+  type SharedTaskComment, type SharedTaskCommentCursor, type SharedTaskCommentResult, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
 } from "../../shared/cloud-model";
 import {workspaceCursor} from "../../shared/workspace-history-contract";
 import {
@@ -594,6 +595,68 @@ export class SharedCloudClient {
     });
     if(next!==Number(v.revision)+1)throw Error("未能核对验收结果；请先刷新，不要直接重试。");
     return {kind:"transition",revision:Number(next)};
+  }
+
+  async taskComments(workspaceId:unknown,taskId:unknown,input:unknown):Promise<SharedTaskCommentResult>{
+    const workspace=requireUuid(workspaceId).toLowerCase(),task=requireUuid(taskId).toLowerCase();
+    if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid task comment request");
+    const request=input as Record<string,unknown>;
+    // Validate cursor timestamps without rounding microseconds; PostgREST sees the exact key.
+    const timestamp=(value:unknown):string=>{
+      if(typeof value!=="string"||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)||
+        !Number.isFinite(Date.parse(value)))throw Error("Invalid comment timestamp");
+      return value;
+    };
+    const parse=(value:unknown):SharedTaskComment=>{
+      if(!value||typeof value!=="object"||Array.isArray(value))throw Error("Malformed task comment");
+      const row=value as Record<string,unknown>;
+      if(row.workspace_id!==workspace||row.task_id!==task||typeof row.body!=="string"||
+        !row.body.trim()||[...row.body].length>2000)throw Error("Malformed task comment");
+      return {id:requireUuid(row.id),workspace_id:workspace,task_id:task,author_id:requireUuid(row.author_id),
+        body:row.body,created_at:timestamp(row.created_at)};
+    };
+    if(request.kind==="list"){
+      if(Object.keys(request).some(key=>!["kind","before"].includes(key)))throw Error("Unexpected comment list field");
+      const limit=20;
+      let query=`rest/v1/ate_workspace_task_comments?workspace_id=eq.${workspace}&task_id=eq.${task}&select=*&order=created_at.desc,id.desc&limit=${limit+1}`;
+      if(request.before!==undefined){
+        if(!request.before||typeof request.before!=="object"||Array.isArray(request.before))
+          throw Error("Invalid comment cursor");
+        const before=request.before as Record<string,unknown>;
+        if(Object.keys(before).some(key=>!["id","createdAt"].includes(key)))throw Error("Invalid comment cursor");
+        const id=requireUuid(before.id),date=encodeURIComponent(timestamp(before.createdAt));
+        query+=`&or=(created_at.lt.${date},and(created_at.eq.${date},id.lt.${id}))`;
+      }
+      let raw:unknown[];
+      try{raw=await this.getArray<unknown>(query);}
+      catch(e){
+        if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+        throw e;
+      }
+      if(raw.length>limit+1)throw Error("Unexpected number of comments");
+      const comments=raw.slice(0,limit).map(parse);
+      if(new Set(comments.map(x=>x.id)).size!==comments.length)throw Error("Duplicate task comments");
+      const last=comments.at(-1);
+      const next:SharedTaskCommentCursor|null=raw.length>limit&&last?{id:last.id,createdAt:last.created_at}:null;
+      return {kind:"list",comments,next};
+    }
+    if(request.kind!=="post"||Object.keys(request).some(key=>!["kind","id","body"].includes(key)))
+      throw Error("Invalid task comment action");
+    const id=requireUuid(request.id).toLowerCase(),body=requireCloudMessage(request.body),actor=this.userId();
+    const epoch=this.authEpoch;
+    try{
+      const received=parse(await this.call("rest/v1/rpc/ate_add_task_comment","POST",{
+        p_workspace:workspace,p_task:task,p_comment:id,p_body:body,
+      }));
+      if(received.id!==id||received.author_id!==actor||received.body!==body)return {kind:"unknown"};
+      return {kind:"posted",comment:received};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      if(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
+      return {kind:"unknown"};
+    }
   }
 
   async markTask(workspaceId:unknown,taskId:unknown,completed:unknown):Promise<SharedTask>{

@@ -17,6 +17,7 @@ export const MIGRATIONS = Object.freeze([
   "20261125_ate_workspace_member_revoke.sql",
   "20261125_ate_personal_file_sync.sql",
   "20261206_ate_workspace_task_review.sql",
+  "20261207_ate_workspace_task_comments.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -83,6 +84,12 @@ export function inspectMigrations(directory) {
     !/before\s+update\s+on\s+public\.ate_workspace_tasks/i.test(review) ||
     !/p_revision\s+is\s+distinct\s+from\s+v_revision/i.test(review)
   )) issues.push("workspace task review RLS, legacy completion guard or version check missing");
+  const comments = readText(directory, MIGRATIONS[9]);
+  if (comments && (
+    !/ate_workspace_task_comments\s+enable\s+row\s+level\s+security/i.test(comments) ||
+    !/foreign\s+key\s*\(task_id,workspace_id\)/i.test(comments) ||
+    !/v_actor\s+uuid\s*:=\s*auth\.uid\(\)/i.test(comments)
+  )) issues.push("task comment RLS, scope or server author check missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {
