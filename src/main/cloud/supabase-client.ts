@@ -5,7 +5,7 @@ import {
   type CloudSessionStatus, type SharedMember, type SharedMessage,
   type SharedTask, type SharedTaskClaimResult, type SharedTaskReview,
   type SharedTaskReviewEvent, type SharedTaskReviewResult, type MySharedTaskPreview,
-  type SharedTaskComment, type SharedTaskCommentCursor, type SharedTaskCommentResult, type SharedChecklistResult, type SharedChecklistItem, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
+  type SharedTaskComment, type SharedTaskCommentCursor, type SharedTaskCommentResult, type SharedChecklistResult, type SharedChecklistItem, type SharedMilestone, type SharedMilestoneResult, type SharedWorkspace, type CloudProjectConfig, type SharedWorkspaceSnapshot,
 } from "../../shared/cloud-model";
 import {workspaceCursor} from "../../shared/workspace-history-contract";
 import {
@@ -655,6 +655,65 @@ export class SharedCloudClient {
       if(this.authEpoch!==epoch)throw e;
       if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
       if(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message))throw e;
+      return {kind:"unknown"};
+    }
+  }
+
+  async milestoneWeek(workspaceInput:unknown,weekInput:unknown,input:unknown):Promise<SharedMilestoneResult>{
+    const workspace=requireUuid(workspaceInput).toLowerCase();
+    const requireDay=(value:unknown):string=>{
+      if(typeof value!=="string")throw Error("Invalid milestone date");
+      return parseCloudTask({title:"Milestone",dueDate:value}).dueDate!;
+    };
+    const week=requireDay(weekInput),monday=new Date(week+"T00:00:00Z");
+    if(monday.getUTCDay()!==1||week<"1900-01-01"||week>"9999-12-20")throw Error("Invalid milestone week");
+    const last=new Date(monday.getTime()+6*86400000).toISOString().slice(0,10);
+    const inWeek=(value:unknown):string=>{
+      const day=requireDay(value);
+      if(day<week||day>last)throw Error("Milestone must be in the displayed week");
+      return day;
+    };
+    if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid milestone request");
+    const v=input as Record<string,unknown>,kind=v.kind,keys=Object.keys(v);
+    let id:string|null=null,title:string|null=null,due:string|null=null,completed:boolean|null=null,revision:number|null=null;
+    if(kind==="list"&&keys.length===1){
+      // Fixed read-only branch of the RPC.
+    }else if(kind==="add"&&keys.every(k=>["kind","id","title","dueDate"].includes(k))){
+      id=requireUuid(v.id).toLowerCase();title=requireWorkspaceName(v.title);due=inWeek(v.dueDate);
+    }else if(kind==="set"&&keys.every(k=>["kind","id","completed","revision"].includes(k))){
+      id=requireUuid(v.id).toLowerCase();
+      if(typeof v.completed!=="boolean"||!Number.isSafeInteger(v.revision)||Number(v.revision)<0||
+        Number(v.revision)>=2_147_483_647)throw Error("Invalid milestone state or revision");
+      completed=v.completed;revision=Number(v.revision);
+    }else throw Error("Invalid milestone action");
+    const epoch=this.authEpoch;
+    try{
+      const raw=await this.call("rest/v1/rpc/ate_workspace_milestone_week","POST",{
+        p_workspace:workspace,p_week:week,p_action:kind,p_id:id,p_title:title,p_due:due,
+        p_completed:completed,p_revision:revision,
+      });
+      if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Malformed milestone week");
+      const row=raw as Record<string,unknown>;
+      if(row.workspaceId!==workspace||row.weekStart!==week||typeof row.editable!=="boolean"||
+        !Array.isArray(row.items)||row.items.length>50)throw Error("Malformed milestone week");
+      const items:SharedMilestone[]=row.items.map((item:unknown)=>{
+        if(!item||typeof item!=="object"||Array.isArray(item))throw Error("Malformed milestone item");
+        const x=item as Record<string,unknown>;
+        if(typeof x.completed!=="boolean"||!Number.isSafeInteger(x.revision)||Number(x.revision)<0||
+          Number(x.revision)>2_147_483_647)throw Error("Malformed milestone item");
+        return {id:requireUuid(x.id),title:requireWorkspaceName(x.title),dueDate:inWeek(x.dueDate),
+          completed:x.completed,revision:Number(x.revision)};
+      });
+      if(new Set(items.map(x=>x.id)).size!==items.length)throw Error("Duplicate milestones");
+      const changed=items.find(item=>item.id===id);
+      if((kind==="add"&&(changed?.title!==title||changed?.dueDate!==due))||
+        (kind==="set"&&(changed?.completed!==completed||changed?.revision!==Number(revision)+1)))
+        return {kind:"unknown"};
+      return {kind:"ready",editable:row.editable,items};
+    }catch(e){
+      if(this.authEpoch!==epoch)throw e;
+      if(e instanceof Error&&e.message==="Cloud request rejected (HTTP 404)")return {kind:"unavailable"};
+      if(kind==="list"||(e instanceof Error&&/authorization failed|Log in to the cloud/.test(e.message)))throw e;
       return {kind:"unknown"};
     }
   }

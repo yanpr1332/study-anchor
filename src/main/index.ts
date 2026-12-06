@@ -1855,6 +1855,10 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return sharedCloud.mySharedTasks();
   });
+  handle(IPC_CHANNELS.cloudMilestoneWeek,(event,workspaceId:unknown,week:unknown,request:unknown)=>{
+    requireTrustedSender(event);
+    return sharedCloud.milestoneWeek(workspaceId,week,request);
+  });
   handle(IPC_CHANNELS.cloudTaskChecklist,(event,workspaceId:unknown,taskId:unknown,request:unknown)=>{
     requireTrustedSender(event);
     return sharedCloud.taskChecklist(workspaceId,taskId,request);

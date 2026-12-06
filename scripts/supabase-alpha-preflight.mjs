@@ -19,6 +19,7 @@ export const MIGRATIONS = Object.freeze([
   "20261206_ate_workspace_task_review.sql",
   "20261207_ate_workspace_task_comments.sql",
   "20261208_ate_workspace_task_checklist.sql",
+  "20261209_ate_workspace_milestones.sql",
 ]);
 const DANGEROUS = [
   [/\bdrop\s+schema\s+public\b/i, "DROP SCHEMA public"],
@@ -97,6 +98,12 @@ export function inspectMigrations(directory) {
     !/revision\s*=\s*p_revision/i.test(checklist) ||
     !/state\s+in\s*\('submitted','approved'\)/i.test(checklist)
   )) issues.push("task checklist RLS, version or acceptance guard missing");
+  const milestones = readText(directory, MIGRATIONS[11]);
+  if (milestones && (
+    !/ate_workspace_milestones\s+enable\s+row\s+level\s+security/i.test(milestones) ||
+    !/role\s*=\s*'owner'/i.test(milestones) ||
+    !/revision\s*=\s*p_revision/i.test(milestones)
+  )) issues.push("team milestones RLS, owner or version check missing");
   return { ok: issues.length === 0, issues, migrations };
 }
 function readText(directory, name) {
