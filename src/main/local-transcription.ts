@@ -126,8 +126,8 @@ export async function transcribeLocalRecording(path:string,config:WhisperConfig,
   signal.throwIfAborted();
   const waveInput=extname(path).toLowerCase()===".wav";
   if(!localAbsolute(path)||(!waveInput&&!compressedRecordingKind(path)))
-    throw Error("请选择本机 WAV、MP3 或 M4A 录音。");
-  if(!waveInput&&!decoder)throw Error("请先配置本机 FFmpeg 再选择 MP3 或 M4A。");
+    throw Error("请选择本机 WAV、MP3、M4A 或含音轨的 MP4。");
+  if(!waveInput&&!decoder)throw Error("请先配置本机 FFmpeg 再选择 MP3、M4A 或 MP4。");
   if(mediaSha256(await readBounded(config.executable,64*1024*1024))!==config.executableSha256)
     throw Error("whisper-cli 的 SHA-256 与配置不一致。");
   const model=await readBounded(config.model,modelSize);
