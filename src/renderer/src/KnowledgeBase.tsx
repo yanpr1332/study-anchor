@@ -13,6 +13,7 @@ import ReviewChoiceEditor from "./ReviewChoiceEditor";
 import {CHOICE_OPTION_MAX} from "../../shared/knowledge-model";
 import ReviewMistakeBook from "./ReviewMistakeBook";
 import ReviewCardPractice from "./ReviewCardPractice";
+import ReviewCardSchedule from "./ReviewCardSchedule";
 import ReviewCardMaintenance from "./ReviewCardMaintenance";
 import KnowledgeSourceLifecycle from "./KnowledgeSourceLifecycle";
 import RecoveryCenter from "./RecoveryCenter";
@@ -24,7 +25,7 @@ import {QUICK_NOTE_MAX_BODY,type LocalNoteEdit} from "../../shared/quick-capture
 import {DEFAULT_REVIEW_TASK_TITLE} from "../../shared/review-task-model";
 import type {
   KnowledgeDocument, KnowledgeSnapshot, KnowledgeSearchHit, KnowledgeSearchMode, KnowledgeSearchReport,
-  KnowledgeReviewCard, ReviewProgress, ReviewRating, KnowledgePassage, KnowledgeEmbeddingStatus, KnowledgeNeuralRuntimeStatus, KnowledgeEvaluationReport,
+  KnowledgeReviewCard, ReviewProgress, ReviewRating, ReviewScheduleInput, KnowledgePassage, KnowledgeEmbeddingStatus, KnowledgeNeuralRuntimeStatus, KnowledgeEvaluationReport,
 } from "../../shared/knowledge-model";
 
 function detail(error:unknown):string{
@@ -281,6 +282,17 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
       catch(reason){await reload().catch(()=>{});throw reason;}
       await reload();
       setNotice("已按你的自评更新下次复习日期；这是离线规则调度，不是 AI/FSRS。");
+    });
+  }
+
+  async function reschedule(input:ReviewScheduleInput):Promise<void>{
+    await perform(async()=>{
+      let saved:KnowledgeReviewCard;
+      try{saved=await window.desktop.knowledge.rescheduleCard(input);}
+      catch(reason){await reload().catch(()=>{});throw reason;}
+      if(reviewTask?.cardId===saved.id)setReviewTask(null);
+      await reload();
+      setNotice(`下次复习：${saved.nextDue}（UTC）。掌握度与评价记录未变。`);
     });
   }
 
@@ -719,6 +731,8 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
           onRate={rating=>void grade(card,rating)} onSaveMistake={async wrongChoice=>{
             await window.desktop.knowledge.saveReviewMistake({cardId:card.id,expectedUpdatedAt:card.updatedAt,wrongChoice});
           }}/>
+        <ReviewCardSchedule key={card.updatedAt} card={card} today={day()} busy={busy}
+          onChange={reschedule}/>
         {reviewTask?.cardId===card.id&&!card.needsReview?<form className="task-time-form"
           aria-label="审核复习待办" onSubmit={event=>void confirmReviewTask(event)}>
           <p>这张卡在 {card.nextDue}（UTC）到期。只将下列名称和个人日期加入待办，不复制问题、答案或原文，也不会直接占用日历。</p>
@@ -741,7 +755,9 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
         <div className="eyebrow">LATER REVIEWS</div><h2>之后的复习</h2>
         <ul className="kb-review-list">{cards.filter(card=>card.nextDue>day()).map(card=>
           <li key={card.id}>
-            <span>{card.question}</span><small>下次：{card.nextDue}</small>
+            <span>{card.question}</span>
+            <ReviewCardSchedule key={card.updatedAt} card={card} today={day()} busy={busy}
+              onChange={reschedule}/>
             {card.needsReview&&<p className="retention-warning">来源已变化：需核对后才能复习评分。</p>}
             <ReviewCardMaintenance card={card} onChanged={reload}/>
           </li>)}</ul>

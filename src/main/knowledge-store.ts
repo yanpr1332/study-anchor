@@ -10,7 +10,8 @@ import { DatabaseSync, backup } from "node:sqlite";
 import {
   KNOWLEDGE_DB_SCHEMA_VERSION,REVIEW_CARD_CHANGED,REVIEW_CARD_EDIT_CHANGED,REVIEW_CHOICES_CONFLICT,
   parseChoiceDistractors,dueDay, nextReviewInterval, parseKnowledgeQuery, parseReviewCardInput,
-  parseReviewCardEdit,parseReviewCardRebind,parseReviewRating, requireKnowledgeId, utcDay,
+  parseReviewCardEdit,parseReviewCardRebind,parseReviewRating,parseReviewSchedule,requireKnowledgeId,utcDay,
+  REVIEW_SCHEDULE_ALREADY_RATED,REVIEW_SCHEDULE_CHANGED,
   type KnowledgeDocument, type KnowledgeSnapshot, type KnowledgeSearchHit, type KnowledgeSearchReport,
   type KnowledgeReviewCard, type ReviewProgress, type ReviewRating, type KnowledgePassage,
   type ReviewCardEvidenceHistory,
@@ -1189,6 +1190,26 @@ export class KnowledgeStore {
       this.db.exec("COMMIT");
     }catch(error){this.db.exec("ROLLBACK");throw error;}
     return this.card(id)!;
+  }
+  /** A personal date override, not a review attempt or an interval change. */
+  rescheduleCard(input:unknown,now=new Date()):KnowledgeReviewCard{
+    const {id,expectedUpdatedAt,date}=parseReviewSchedule(input,now);
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const existing=this.card(id);
+      if(!existing||existing.updatedAt!==expectedUpdatedAt)throw Error(REVIEW_SCHEDULE_CHANGED);
+      if(date!==existing.nextDue){
+        const today=utcDay(now);
+        if(date===today&&this.db.prepare(`SELECT 1 FROM knowledge_review_attempts
+          WHERE card_id=? AND review_day=?`).get(id,today))throw Error(REVIEW_SCHEDULE_ALREADY_RATED);
+        const stamp=new Date(Math.max(now.getTime(),Date.parse(existing.updatedAt)+1)).toISOString();
+        this.db.prepare("UPDATE knowledge_cards SET next_due=?,updated_at=? WHERE id=?")
+          .run(date,stamp,id);
+      }
+      const result=this.card(id)!;
+      this.db.exec("COMMIT");
+      return result;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
   progress(now=new Date()):ReviewProgress{
     const today=utcDay(now);

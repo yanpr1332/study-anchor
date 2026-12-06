@@ -47,7 +47,7 @@ import type {
   KnowledgeFolderPreview, KnowledgeFolderSelection,
   KnowledgeSourceRelinkRequest, KnowledgeSourceRelinkResult,
   KnowledgeSourceRefreshRequest, KnowledgeSourceRefreshResult,
-  KnowledgeReviewCard, ReviewCardInput, ReviewCardEditInput, ReviewCardRebindInput,
+  KnowledgeReviewCard, ReviewCardInput, ReviewCardEditInput, ReviewCardRebindInput, ReviewScheduleInput,
   ReviewCardEvidenceHistory, ReviewRating, ReviewProgress, BackupResult, KnowledgePassage, KnowledgeEmbeddingStatus, KnowledgeEvaluationReport, KnowledgeEvidenceExportResult, KnowledgeEvidenceCatalogPage, KnowledgeLocalLabels, KnowledgeLabelsSaveResult,
 } from "../../shared/knowledge-model";
 
@@ -322,6 +322,7 @@ declare global {
         cardEvidenceHistory: (id:string) => Promise<ReviewCardEvidenceHistory[]>;
         removeCard: (id: string) => Promise<boolean>;
         reviewCard: (id: string, rating: ReviewRating, expectedUpdatedAt:string) => Promise<KnowledgeReviewCard>;
+        rescheduleCard:(input:ReviewScheduleInput)=>Promise<KnowledgeReviewCard>;
         reviewMistakes:()=>Promise<ReviewMistake[]>;
         saveReviewMistake:(input:ReviewMistakeSave)=>Promise<ReviewMistake>;
         removeReviewMistake:(id:string)=>Promise<boolean>;

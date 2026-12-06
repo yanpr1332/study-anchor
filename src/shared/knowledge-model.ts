@@ -197,6 +197,13 @@ export interface ReviewCardEvidenceHistory {
   sourceOrdinal:number;evidence:string;sourceHash:string;
   sourcePage:number|null;archivedAt:string;
 }
+export type ReviewScheduleInput = {
+  id:string;expectedUpdatedAt:string;
+} & ({action:"set";date:string}|{action:"tomorrow"});
+export const REVIEW_SCHEDULE_CHANGED="复习卡已更新或删除，请重新打开日期设置。";
+export const REVIEW_SCHEDULE_INVALID_DATE="请选择有效的复习日期（UTC），不能早于今天。";
+export const REVIEW_SCHEDULE_ALREADY_RATED="今天已经评价过这张卡，请选择明天或更晚的日期。";
+
 export interface ReviewProgress { due: number; total: number; reviewedToday: number; }
 
 export function requireKnowledgeId(value: unknown): string {
@@ -293,6 +300,25 @@ export function parseReviewCardRebind(raw:unknown):ReviewCardRebindInput{
     expectedDocumentRevision:v.expectedDocumentRevision as number,
     expectedUpdatedAt:requireCardRevision(v.expectedUpdatedAt),
     confirmation:"CONFIRM_CURRENT_SOURCE_EVIDENCE"};
+}
+
+export function parseReviewSchedule(raw:unknown,now:Date):{
+  id:string;expectedUpdatedAt:string;date:string;
+}{
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))
+    throw Error("Invalid review schedule request");
+  const data=raw as Record<string,unknown>,keys=Object.keys(data).sort().join(",");
+  let date:string;
+  if(data.action==="tomorrow"&&keys==="action,expectedUpdatedAt,id")date=dueDay(now,1);
+  else if(data.action==="set"&&keys==="action,date,expectedUpdatedAt,id"){
+    if(typeof data.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(data.date))
+      throw Error(REVIEW_SCHEDULE_INVALID_DATE);
+    date=data.date;
+    const parsed=new Date(date+"T00:00:00.000Z");
+    if(!Number.isFinite(parsed.getTime())||utcDay(parsed)!==date||date<utcDay(now))
+      throw Error(REVIEW_SCHEDULE_INVALID_DATE);
+  }else throw Error("Invalid review schedule request");
+  return {id:requireKnowledgeId(data.id),expectedUpdatedAt:requireCardRevision(data.expectedUpdatedAt),date};
 }
 
 export function parseReviewRating(value: unknown): ReviewRating {

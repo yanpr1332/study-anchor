@@ -1342,6 +1342,10 @@ function registerIpcHandlers(): void {
     if(typeof expectedUpdatedAt!=="string")throw Error("Missing review card version");
     return knowledge().reviewCard(id,rating,new Date(),expectedUpdatedAt);
   });
+  handle(IPC_CHANNELS.knowledgeRescheduleCard,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return knowledge().rescheduleCard(input);
+  });
   handle(IPC_CHANNELS.knowledgeMistakes,event=>{
     requireTrustedSender(event);return knowledge().listReviewMistakes();
   });

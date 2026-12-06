@@ -51,7 +51,7 @@ import type {
   KnowledgeFolderPreview, KnowledgeFolderSelection,
   KnowledgeSourceRelinkRequest, KnowledgeSourceRelinkResult,
   KnowledgeSourceRefreshRequest, KnowledgeSourceRefreshResult,
-  KnowledgeReviewCard, ReviewCardInput, ReviewCardEditInput, ReviewCardRebindInput,
+  KnowledgeReviewCard, ReviewCardInput, ReviewCardEditInput, ReviewCardRebindInput, ReviewScheduleInput,
   ReviewCardEvidenceHistory, ReviewRating, ReviewProgress, BackupResult, KnowledgePassage, KnowledgeEmbeddingStatus, KnowledgeEvaluationReport, KnowledgeEvidenceExportResult, KnowledgeEvidenceCatalogPage, KnowledgeLocalLabels, KnowledgeLabelsSaveResult,
 } from "../shared/knowledge-model";
 
@@ -472,6 +472,8 @@ const desktopApi = Object.freeze({
     removeCard: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.knowledgeRemoveCard,id) as Promise<boolean>,
     reviewCard: (id: string, rating: ReviewRating, expectedUpdatedAt:string) =>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewCard,id,rating,expectedUpdatedAt) as Promise<KnowledgeReviewCard>,
+    rescheduleCard:(input:ReviewScheduleInput)=>
+      ipcRenderer.invoke(IPC_CHANNELS.knowledgeRescheduleCard,input) as Promise<KnowledgeReviewCard>,
     reviewMistakes:()=>ipcRenderer.invoke(IPC_CHANNELS.knowledgeMistakes) as Promise<ReviewMistake[]>,
     saveReviewMistake:(input:ReviewMistakeSave)=>
       ipcRenderer.invoke(IPC_CHANNELS.knowledgeMistakeSave,input) as Promise<ReviewMistake>,

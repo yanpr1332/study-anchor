@@ -58,6 +58,7 @@ export const IPC_CHANNELS = {
   knowledgeCardEvidenceHistory: "knowledge:card-history",
   knowledgeRemoveCard: "knowledge:remove-card",
   knowledgeReviewCard: "knowledge:review-card",
+  knowledgeRescheduleCard: "knowledge:reschedule-card",
   knowledgeMistakeSave:"knowledge:mistake-save",
   knowledgeMistakes:"knowledge:mistakes",
   knowledgeMistakeRemove:"knowledge:mistake-remove",
