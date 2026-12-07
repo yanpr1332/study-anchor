@@ -1,3 +1,4 @@
+import {NotionImportService,NotionVault,notionLocalId} from "./connectors/notion-import";
 import {outlookCalendarService,outlookDesktopClient} from "./connectors/outlook-calendar";
 import {GoogleCalendarService,GoogleCalendarVault} from "./connectors/google-calendar";
 import {googleDesktopClient} from "./connectors/google-calendar-oauth";
@@ -279,6 +280,7 @@ function localModels():KnowledgeOfflineModels{
   if(!offlineModels)throw Error("Local embedding models are not initialized");
   return offlineModels;
 }
+let notionImportService:NotionImportService|null=null;
 let outlookService:GoogleCalendarService|null=null;
 let googleCalendarService:GoogleCalendarService|null=null;
 let canvasVault: CanvasCredentialVault | null = null;
@@ -1654,6 +1656,38 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return campusMail().confirmSend(confirmationId);
   });
+  const notion=()=>{
+    if(!notionImportService)throw Error("Notion 导入暂不可用。");
+    return notionImportService;
+  };
+  handle(IPC_CHANNELS.notionImportStatus,event=>{
+    requireTrustedSender(event);return notion().status();
+  });
+  handle(IPC_CHANNELS.notionImportConnect,(event,token:unknown)=>{
+    requireTrustedSender(event);return notion().connect(String(event.sender.id),token);
+  });
+  handle(IPC_CHANNELS.notionImportDisconnect,event=>{
+    requireTrustedSender(event);return notion().disconnect();
+  });
+  handle(IPC_CHANNELS.notionImportColumns,(event,id:unknown)=>{
+    requireTrustedSender(event);return notion().listColumns(String(event.sender.id),id);
+  });
+  handle(IPC_CHANNELS.notionImportPreview,(event,raw:unknown)=>{
+    requireTrustedSender(event);return notion().preview(String(event.sender.id),raw);
+  });
+  handle(IPC_CHANNELS.notionImportCommit,(event,id:unknown,rows:unknown)=>{
+    requireTrustedSender(event);
+    return notion().commit(String(event.sender.id),id,rows,(preview,request,selected)=>{
+      if(preview.kind==="note")return knowledge().importNotionNote(notionLocalId("note",request.sourceId),preview.title,preview.text);
+      const set=new Set(selected);
+      return localStore().importNotionTasks(preview.rows.filter(row=>set.has(row.id)).map(row=>({
+        id:notionLocalId("task",row.id),draft:{title:row.title,description:row.description,dueDate:row.dueDate},
+      })));
+    });
+  });
+  handle(IPC_CHANNELS.notionImportCancel,event=>{
+    requireTrustedSender(event);return notion().cancel(String(event.sender.id));
+  });
   const googleCalendar=()=>{
     if(!googleCalendarService)throw new Error("Google 日历连接暂不可用。");
     return googleCalendarService;
@@ -2460,6 +2494,9 @@ app.whenReady().then(async () => {
       // A broken optional project registry must not block offline modules.
       report("STORAGE_OPEN_FAILED","storage");
     }
+    notionImportService=new NotionImportService(new NotionVault(
+      join(app.getPath("userData"),"study-anchor-notion-import.enc"),safeStorage,
+      ()=>process.platform!=="linux"||safeStorage.getSelectedStorageBackend()!=="basic_text"));
     googleCalendarService=new GoogleCalendarService(googleDesktopClient(process.env),
       new GoogleCalendarVault(join(app.getPath("userData"),"study-anchor-google-calendar.enc"),
         safeStorage,()=>process.platform!=="linux"||safeStorage.getSelectedStorageBackend()!=="basic_text"),
@@ -2524,6 +2561,7 @@ let waitingForPersonalSyncShutdown=false;
 app.on("before-quit", (event) => {
   googleCalendarService?.cancel();
   outlookService?.cancel();
+  void notionImportService?.cancel();
   quitting=true;
   if(desktopReminderTimer){clearInterval(desktopReminderTimer);desktopReminderTimer=null;}
   desktopReminder.close();

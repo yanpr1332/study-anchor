@@ -126,6 +126,7 @@ const genericMessages:Record<string,string>={
   cloud:"团队服务操作失败，请检查连接和成员权限。",
   focus:"专注记录未能保存，请重试。",
   "google-calendar":"Google 日历操作失败，未改动本地任务或日程。",
+  "notion-import":"Notion 导入未完成，本机数据未更改。",
   "outlook-calendar":"Outlook 日历操作失败，未改动本地任务或日程。",
   backup:"备份失败，请检查本机磁盘空间和权限。",
 };
@@ -158,6 +159,15 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
     "无法读取 Outlook 日历，请检查网络后重试。","Outlook 日历受到限流，请稍后重试。",
     "Outlook 日历暂不可用，未覆盖旧快照。","Outlook 日程时间或时区无法安全转换，未覆盖旧快照。",
     "Outlook 日历超过本次读取上限，未覆盖旧快照。","Outlook 日历返回了不受信任的分页链接。",
+  ]).has(message))return message;
+  if(channel.startsWith("notion-import:")&&new Set([
+    "Notion 导入暂不可用。","Notion 令牌无效或已撤销。","请输入 Notion 集成令牌。","请使用工作区内部集成令牌。",
+    "请输入精确的 Notion 页面或数据源 ID。","本机系统加密不可用，不会保存 Notion 令牌。","无法读取本机 Notion 连接。",
+    "Notion 未授予该来源读取权限，或该 ID 不存在。","Notion 读取受到限流，请稍后重试。",
+    "无法连接 Notion，请检查网络后重试。","Notion 数据源字段缺失或类型已变化，请重新映射。",
+    "Notion 来源超出单次读取上限，未保存任何内容。","Notion 页面没有可导入文本，或超过本机笔记长度限制。",
+    "Notion 预览已失效，请重新读取。","Notion 内容或访问范围已变化，未写入本机。请重新预览。",
+    "请选择 1–20 条已预览的 Notion 任务。","请先取消正在进行的 Notion 操作。",
   ]).has(message))return message;
   if(message==="Untrusted IPC sender")return "请求已被拒绝：调用来源未通过安全验证。";
   if(message==="SMTP send acknowledgement was lost; delivery status is uncertain. Check Sent Mail before sending again")

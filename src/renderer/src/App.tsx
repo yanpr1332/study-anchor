@@ -1,3 +1,4 @@
+import NotionImportPanel from "./NotionImportPanel";
 import GoogleCalendarPanel from "./GoogleCalendarPanel";
 import TaskCSVPanel from "./TaskCSVPanel";
 import TaskDeadlineReminders from "./TaskDeadlineReminders";
@@ -995,7 +996,9 @@ export default function App() {
             setTasks(items=>[...items.filter(item=>item.id!==task.id),task]);
             setWorkbenchRefreshSignal(signal=>signal+1);
           }}/>}
-          {page === "connectors" && <><CanvasConnector onTasksChanged={refresh} /><GoogleCalendarPanel /><GoogleCalendarPanel provider="Outlook" /></>}
+          {page === "connectors" && <><CanvasConnector onTasksChanged={refresh} /><GoogleCalendarPanel /><GoogleCalendarPanel provider="Outlook" /><NotionImportPanel onImported={()=>{
+            void refresh().catch(()=>{});setKnowledgeRefreshSignal(n=>n+1);setWorkbenchRefreshSignal(n=>n+1);
+          }}/></>}
           {page === "team" && <CloudWorkspace entry={teamTarget} onEntryConsumed={()=>setTeamTarget(null)} />}
           {page === "mail" && <CampusMail searchHit={searchHit?.kind==="mail"?searchHit:undefined} />}
 

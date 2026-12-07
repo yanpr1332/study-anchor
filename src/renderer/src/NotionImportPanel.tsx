@@ -1,0 +1,120 @@
+import {useEffect,useRef,useState} from "react";
+import type {NotionColumn,NotionMapping,NotionPreview} from "../../shared/notion-import-model";
+
+export default function NotionImportPanel({onImported}:{onImported:()=>void}){
+  const [connected,setConnected]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState(""),[message,setMessage]=useState("");
+  const [kind,setKind]=useState<"note"|"tasks">("note");
+  const [sourceId,setSourceId]=useState("");
+  const [columns,setColumns]=useState<NotionColumn[]>([]);
+  const [mapping,setMapping]=useState<NotionMapping>({title:""});
+  const [preview,setPreview]=useState<NotionPreview|null>(null);
+  const [selected,setSelected]=useState<string[]>([]);
+  const counter=useRef(0),secret=useRef<HTMLInputElement>(null);
+  const notion=window.desktop?.notionImport;
+  useEffect(()=>{
+    const generation=++counter.current;
+    if(notion)void notion.status().then(result=>{
+      if(counter.current===generation)setConnected(result.connected);
+    }).catch(()=>{if(counter.current===generation)setError("无法读取本机 Notion 连接。");});
+    return()=>{counter.current++;void notion?.cancel().catch(()=>undefined);};
+  },[notion]);
+  if(!notion)return null;
+
+  async function run(action:()=>Promise<void>){
+    const generation=++counter.current;
+    setError("");setMessage("");setBusy(true);
+    try{await action();}
+    catch(e){if(counter.current===generation)setError(e instanceof Error?e.message:"Notion 操作未完成。");}
+    finally{if(counter.current===generation)setBusy(false);}
+  }
+  function clearDraft(clearColumns:boolean){
+    setPreview(null);setSelected([]);
+    if(clearColumns){setColumns([]);setMapping({title:""});}
+  }
+  function setField(key:keyof NotionMapping,value:string){
+    clearDraft(false);
+    setMapping(x=>({...x,[key]:value||undefined,title:key==="title"?value:x.title}));
+  }
+
+  return <section className="panel" aria-label="Notion 只读导入">
+    <div className="panel-heading"><div><div className="eyebrow">NOTION</div><h2>Notion 只读导入</h2></div></div>
+    <p className="privacy-note">使用仅获读取权限的内部集成，手动指定页面或数据源。预览不会创建任务或笔记，也不会修改 Notion。</p>
+    {!connected&&<form onSubmit={e=>{
+      e.preventDefault();
+      const token=secret.current?.value??"";
+      if(secret.current)secret.current.value="";
+      void run(async()=>{const result=await notion.connect(token);setConnected(result.connected);setMessage("Notion 已连接。");});
+    }}>
+      <label>内部集成令牌 <input ref={secret} type="password" autoComplete="off" required disabled={busy}/></label>
+      <div className="button-row"><button type="submit" className="primary-button" disabled={busy}>连接 Notion</button>
+        <button type="button" className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{
+          await notion.disconnect();setMessage("已清除本机连接。");
+        })}>清除本机连接</button></div>
+    </form>}
+    {connected&&<>
+      <div className="button-row">
+        <button className="secondary-button" type="button" disabled={busy} onClick={()=>void run(async()=>{
+          await notion.disconnect();setConnected(false);clearDraft(true);setMessage("已断开，导入的个人笔记和任务仍保留。");
+        })}>断开 Notion</button>
+      </div>
+      <label>来源类型 <select value={kind} disabled={busy} onChange={e=>{
+        setKind(e.target.value==="tasks"?"tasks":"note");setSourceId("");clearDraft(true);
+      }}><option value="note">页面 → 本机笔记</option><option value="tasks">数据源 → 个人任务</option></select></label>
+      <label>{kind==="note"?"页面 ID":"数据源 ID"} <input value={sourceId} maxLength={36} disabled={busy}
+        onChange={e=>{setSourceId(e.target.value);clearDraft(true);}} placeholder="请输入 Notion 资源 ID"/></label>
+      {kind==="tasks"&&<>
+        <button type="button" className="secondary-button" disabled={busy||!sourceId.trim()}
+          onClick={()=>void run(async()=>{
+            clearDraft(true);const c=await notion.columns(sourceId);setColumns(c);
+            setMapping({title:c.find(x=>x.type==="title")?.id??""});
+            if(!c.length)setMessage("这个数据源没有可映射的字段。");
+          })}>读取可映射字段</button>
+        {!!columns.length&&<div className="button-row">
+          <label>标题 <select value={mapping.title} disabled={busy} onChange={e=>setField("title",e.target.value)}>
+            <option value="">选择标题列</option>{columns.filter(x=>x.type==="title").map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+          </select></label>
+          <label>描述 <select value={mapping.description??""} disabled={busy} onChange={e=>setField("description",e.target.value)}>
+            <option value="">不导入</option>{columns.filter(x=>x.type==="rich_text").map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+          </select></label>
+          <label>截止日期 <select value={mapping.dueDate??""} disabled={busy} onChange={e=>setField("dueDate",e.target.value)}>
+            <option value="">不导入</option>{columns.filter(x=>x.type==="date").map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+          </select></label>
+        </div>}
+      </>}
+      <div className="button-row"><button type="button" className="primary-button"
+        disabled={busy||!sourceId.trim()||(kind==="tasks"&&!mapping.title)}
+        onClick={()=>void run(async()=>{
+          clearDraft(false);
+          const fields={title:mapping.title,...(mapping.description?{description:mapping.description}:{}),...(mapping.dueDate?{dueDate:mapping.dueDate}:{})};
+          setPreview(await notion.preview(kind==="note"?{kind,sourceId}:{kind,sourceId,mapping:fields}));
+        })}>读取并预览</button></div>
+      {preview&&<div className="actual-focus-list">
+        <h3>{preview.title}</h3>
+        {preview.kind==="note"?<>
+          {preview.skippedBlocks>0&&<p className="privacy-note">另有 {preview.skippedBlocks} 处嵌套或非文本内容未复制。</p>}
+          <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"22rem",overflow:"auto"}}>{preview.text}</pre>
+        </>:<>
+          <p className="privacy-note">请选择最多 20 条。未能映射：{preview.skippedRows} 条。截止日期按 Notion 的开始日期导入，不自动创建提醒。</p>
+          <ul className="planned-day-list">{preview.rows.map(row=><li key={row.id}><label>
+            <input type="checkbox" checked={selected.includes(row.id)}
+              disabled={busy||(selected.length>=20&&!selected.includes(row.id))}
+              onChange={e=>setSelected(current=>e.target.checked?[...current,row.id]:current.filter(id=>id!==row.id))}/>
+            <strong>{row.title}</strong>
+            <span> {row.dueDate??"无截止日期"}</span>{row.description&&<small> {row.description}</small>}
+          </label></li>)}</ul>
+        </>}
+        <button className="primary-button" type="button" disabled={busy||(preview.kind==="tasks"&&!selected.length)}
+          onClick={()=>void run(async()=>{
+            const result=await notion.commit(preview.id,preview.kind==="tasks"?selected:undefined);
+            clearDraft(false);
+            setMessage("本机新增 "+result.created+" 项；已有 "+result.skipped+" 项保持原样。");onImported();
+          })}>确认复制到本机</button>
+      </div>}
+    </>}
+    {busy&&<button type="button" className="small-button" onClick={()=>void notion.cancel()}>取消当前操作</button>}
+    {message&&<p role="status">{message}</p>}
+    {error&&<p role="alert">{error}</p>}
+  </section>;
+}

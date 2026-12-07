@@ -228,6 +228,8 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "mail:status",
       "mail:sync-now",
       "mail:sync-updated",
+      "notion-import:cancel","notion-import:columns","notion-import:commit","notion-import:connect",
+      "notion-import:disconnect","notion-import:preview","notion-import:status",
       "outlook-calendar:cancel","outlook-calendar:connect","outlook-calendar:disconnect","outlook-calendar:status","outlook-calendar:sync",
       "planning:apply",
       "planning:block-remove",
