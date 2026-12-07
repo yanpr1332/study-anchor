@@ -1,3 +1,4 @@
+import {MailAIEdit} from "./ai/mail-ai-edit";
 import {JAccountTimetable} from "./connectors/jaccount-timetable";
 import {AIProjectFolderQuestion} from "./ai/ai-project-folder-question";
 import {parseAIProjectId} from "../shared/ai-project-model";
@@ -338,6 +339,14 @@ let mailService: CampusMailService | null = null;
 const MAIL_SYNC_UPDATED = "mail:sync-updated";
 let mailAIService:MailAIReviewCoordinator|null=null;
 let mailReplyService:MailAIReply|null=null;
+let mailEditService:MailAIEdit|null=null;
+function mailEdit():MailAIEdit{
+  return mailEditService??=new MailAIEdit(assistant(),()=>{
+    if(contextConnectorTransitions)return null;
+    const policy=mailService?.inboxAIStatus();
+    return policy?.enabled?policy.account:null;
+  });
+}
 let mailSubmissions:MailSubmissionLedger|null=null;
 function mailReply():MailAIReply{
   return mailReplyService??=new MailAIReply(assistant(),{
@@ -361,7 +370,7 @@ function mailAI():MailAIReviewCoordinator{
 
 function cancelMailAI():void{
   mailAIService?.cancel();
-  mailReplyService?.cancel();
+  mailReplyService?.cancel();mailEditService?.cancel();
   aiService?.cancelScope("mail");
 }
 function mailAIInbox():CampusMailService{
@@ -1030,7 +1039,7 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.aiConnect,(event,input:unknown)=>{
     requireTrustedSender(event);
-    mailReplyService?.cancel();
+    mailReplyService?.cancel();mailEditService?.cancel();
     mailAIService?.cancel();
     aiPlanning?.cancel();
     aiGoals?.cancel();
@@ -1043,7 +1052,7 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.aiDisconnect,event=>{
     requireTrustedSender(event);
-    mailReplyService?.cancel();
+    mailReplyService?.cancel();mailEditService?.cancel();
     mailAIService?.cancel();
     aiPlanning?.cancel();
     aiGoals?.cancel();
@@ -1837,7 +1846,7 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.mailDisconnect, async (event) => {
     requireTrustedSender(event);
-    mailReplyService?.cancel();
+    mailReplyService?.cancel();mailEditService?.cancel();
     mailAIService?.cancel();
     assistant().cancel();
     const account = campusMail().snapshot().email;
@@ -1897,6 +1906,24 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.mailReplyCancel,(event)=>{
     mailComposeWindow(event);mailReplyService?.cancel(event.sender.id);
+  });
+  handle(IPC_CHANNELS.mailEditPrepare,(event,input:unknown)=>{
+    mailComposeWindow(event);return mailEdit().prepare(event.sender.id,input);
+  });
+  handle(IPC_CHANNELS.mailEditConfirm,(event,id:unknown)=>{
+    const window=mailComposeWindow(event);
+    return mailEdit().confirm(event.sender.id,id,async preview=>{
+      const result=await dialog.showMessageBox(window,{
+        type:"question",title:"确认仅本次把草稿选段发给模型",
+        message:"发送预览中列出的草稿片段？",
+        detail:`服务商：${preview.provider}（${preview.endpointLabel}）\n模型：${preview.model}\n仅建议替换选段，不会保存或发送邮件。`,
+        buttons:["取消","发送给模型"],defaultId:0,cancelId:0,noLink:true,
+      });
+      return !window.isDestroyed()&&result.response===1;
+    });
+  });
+  handle(IPC_CHANNELS.mailEditCancel,(event)=>{
+    mailComposeWindow(event);mailEditService?.cancel(event.sender.id);
   });
   handle(IPC_CHANNELS.mailSubmissions,event=>{
     mailComposeWindow(event);return campusMail().listSubmissions();
@@ -2768,7 +2795,7 @@ function createWindow(): void {
   focusWindow.webContents.on("render-process-gone",releaseOwnedFocus);
   focusWindow.webContents.on("did-start-navigation",details=>{
     if(details.isMainFrame&&!details.isSameDocument){
-      releaseOwnedFocus();mailReplyService?.cancel(focusWindow.webContents.id);jAccountTimetable.cancel();
+      releaseOwnedFocus();mailReplyService?.cancel(focusWindow.webContents.id);mailEditService?.cancel(focusWindow.webContents.id);jAccountTimetable.cancel();
     }
   });
   const windowOwner=mainWindow.webContents.id;
@@ -2776,7 +2803,7 @@ function createWindow(): void {
     releaseOwnedFocus();
     aiProjectFolders.clearOwner(windowOwner);aiFolderQuestion?.cancel(windowOwner);
     mailService?.cancelCompose(windowOwner);
-    mailReplyService?.cancel(windowOwner);jAccountTimetable.cancel();
+    mailReplyService?.cancel(windowOwner);mailEditService?.cancel(windowOwner);jAccountTimetable.cancel();
   });
   mainWindow.once("ready-to-show", () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -2999,7 +3026,7 @@ app.on("before-quit", (event) => {
   workspaceHistoryStore?.close();workspaceHistoryStore=null;
   mailAIService?.cancel();
   mailAIService=null;
-  mailReplyService?.cancel();mailReplyService=null;
+  mailReplyService?.cancel();mailEditService?.cancel();mailReplyService=null;mailEditService=null;
   mailService?.cancel();
   mailService?.stop();
   mailService = null;

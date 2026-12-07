@@ -1,3 +1,4 @@
+import type {MailAIEditRequest} from "../../shared/mail-ai-edit";
 import type { CanvasManagedOpenResult } from "../../shared/canvas-pairing-model";
 import type {JAccountTimetableBridge} from "../../shared/jaccount-timetable";
 import type {MailReplyPrepareInput,MailReplySourceChoice,MailReplySourcePreview,MailReplySuggestion} from "../../shared/mail-ai-reply";
@@ -147,6 +148,11 @@ declare global {
           prepare: (request: MailReplyPrepareInput) => Promise<AIPreview>;
           confirm: (id: string) => Promise<MailReplySuggestion|null>;
           cancel: () => Promise<void>;
+        };
+        editAI: {
+          prepare:(request:MailAIEditRequest)=>Promise<AIPreview>;
+          confirm:(id:string)=>Promise<MailReplySuggestion|null>;
+          cancel:()=>Promise<void>;
         };
         aiPrepare: (selection:MailAISelection) => Promise<AIPreview>;
         aiConfirm: (approvalId:string) => Promise<MailAIReview>;

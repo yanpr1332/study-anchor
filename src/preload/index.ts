@@ -1,3 +1,4 @@
+import type {MailAIEditRequest} from "../shared/mail-ai-edit";
 import type { CanvasManagedOpenResult } from "../shared/canvas-pairing-model";
 import type {JAccountTimetableBridge} from "../shared/jaccount-timetable";
 import type {MailReplyPrepareInput,MailReplySourceChoice,MailReplySourcePreview,MailReplySuggestion} from "../shared/mail-ai-reply";
@@ -180,6 +181,11 @@ const desktopApi = Object.freeze({
       confirm: (id: string) =>
         ipcRenderer.invoke(IPC_CHANNELS.mailReplyConfirm,id) as Promise<MailReplySuggestion|null>,
       cancel: () => ipcRenderer.invoke(IPC_CHANNELS.mailReplyCancel) as Promise<void>,
+    }),
+    editAI: Object.freeze({
+      prepare:(request:MailAIEditRequest)=>ipcRenderer.invoke(IPC_CHANNELS.mailEditPrepare,request) as Promise<AIPreview>,
+      confirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.mailEditConfirm,id) as Promise<MailReplySuggestion|null>,
+      cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.mailEditCancel) as Promise<void>,
     }),
     aiPrepare: (selection:MailAISelection) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailAIPrepare,selection) as Promise<AIPreview>,
