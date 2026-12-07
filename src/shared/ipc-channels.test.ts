@@ -159,6 +159,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "focus:rename",
       "focus:summary",
       "google-calendar:cancel","google-calendar:connect","google-calendar:disconnect","google-calendar:status","google-calendar:sync",
+      "jaccount-timetable:cancel","jaccount-timetable:read","jaccount-timetable:status",
       "knowledge:cards",
       "knowledge:create-card",
       "knowledge:card-edit",
@@ -280,6 +281,11 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "calendar:fixed-list","calendar:fixed-reminders","calendar:ics-cancel","calendar:ics-confirm",
       "calendar:ics-export","calendar:ics-preview",
     ].sort());
+  });
+  it("exposes only read-only jAccount timetable methods, never credential inputs",()=>{
+    expect(Object.values(IPC_CHANNELS).filter(x=>x.startsWith("jaccount-timetable:"))).toEqual([
+      "jaccount-timetable:status","jaccount-timetable:read","jaccount-timetable:cancel",
+    ]);
   });
   it("preserves all mail and cloud handlers without overlap", () => {
     const all = Object.values(IPC_CHANNELS);

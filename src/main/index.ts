@@ -1,3 +1,4 @@
+import {JAccountTimetable} from "./connectors/jaccount-timetable";
 import {AIProjectFolderQuestion} from "./ai/ai-project-folder-question";
 import {parseAIProjectId} from "../shared/ai-project-model";
 import {AIProjectFolders} from "./ai/ai-project-folder";
@@ -302,6 +303,8 @@ function localModels():KnowledgeOfflineModels{
 }
 let notionImportService:NotionImportService|null=null;
 let outlookService:GoogleCalendarService|null=null;
+// No approved school OAuth adapter is configured; the production path is intentionally disabled.
+const jAccountTimetable=new JAccountTimetable();
 let googleCalendarService:GoogleCalendarService|null=null;
 let canvasVault: CanvasCredentialVault | null = null;
 let canvasSync: CanvasSyncService | null = null;
@@ -1871,6 +1874,25 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.notionImportCancel,event=>{
     requireTrustedSender(event);return notion().cancel(String(event.sender.id));
   });
+  handle(IPC_CHANNELS.jAccountTimetableStatus,event=>{
+    requireTrustedSender(event);return jAccountTimetable.status();
+  });
+  handle(IPC_CHANNELS.jAccountTimetableRead,(event,term:unknown)=>{
+    requireTrustedSender(event);
+    const window=BrowserWindow.fromWebContents(event.sender);
+    if(!window||window!==mainWindow||window.isDestroyed()||quitting)throw Error("需要有效的主窗口。");
+    return jAccountTimetable.read(term,async requested=>{
+      const result=await dialog.showMessageBox(window,{
+        type:"question",title:"读取本人交大课表",message:`仅在本机只读预览${requested??"当前学期"}课表？`,
+        detail:"不读取成绩、考试或其他账号；不会保存、上传、发给 AI 或写入日历。",
+        buttons:["取消","读取课表"],defaultId:0,cancelId:0,noLink:true,
+      });
+      return result.response===1&&!window.isDestroyed()&&!quitting;
+    });
+  });
+  handle(IPC_CHANNELS.jAccountTimetableCancel,event=>{
+    requireTrustedSender(event);jAccountTimetable.cancel();
+  });
   const googleCalendar=()=>{
     if(!googleCalendarService)throw new Error("Google 日历连接暂不可用。");
     return googleCalendarService;
@@ -2564,7 +2586,7 @@ function createWindow(): void {
   focusWindow.webContents.on("render-process-gone",releaseOwnedFocus);
   focusWindow.webContents.on("did-start-navigation",details=>{
     if(details.isMainFrame&&!details.isSameDocument){
-      releaseOwnedFocus();mailReplyService?.cancel(focusWindow.webContents.id);
+      releaseOwnedFocus();mailReplyService?.cancel(focusWindow.webContents.id);jAccountTimetable.cancel();
     }
   });
   const windowOwner=mainWindow.webContents.id;
@@ -2572,7 +2594,7 @@ function createWindow(): void {
     releaseOwnedFocus();
     aiProjectFolders.clearOwner(windowOwner);aiFolderQuestion?.cancel(windowOwner);
     mailService?.cancelCompose(windowOwner);
-    mailReplyService?.cancel(windowOwner);
+    mailReplyService?.cancel(windowOwner);jAccountTimetable.cancel();
   });
   mainWindow.once("ready-to-show", () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -2768,6 +2790,7 @@ app.whenReady().then(async () => {
 
 let waitingForPersonalSyncShutdown=false;
 app.on("before-quit", (event) => {
+  jAccountTimetable.cancel();
   googleCalendarService?.cancel();
   outlookService?.cancel();
   void notionImportService?.cancel();

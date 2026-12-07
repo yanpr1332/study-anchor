@@ -1,3 +1,4 @@
+import type {JAccountTimetableBridge} from "../shared/jaccount-timetable";
 import type {MailReplyPrepareInput,MailReplySourceChoice,MailReplySourcePreview,MailReplySuggestion} from "../shared/mail-ai-reply";
 import type {AIProjectFolderBridge,AIFolderQuestionBridge} from "../shared/ai-project-folder-model";
 import type {NotionBridge} from "../shared/notion-import-model";
@@ -347,6 +348,11 @@ const desktopApi = Object.freeze({
     preview:input=>ipcRenderer.invoke(IPC_CHANNELS.notionImportPreview,input),
     commit:(id,rows)=>ipcRenderer.invoke(IPC_CHANNELS.notionImportCommit,id,rows),
     cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.notionImportCancel),
+  }),
+  jAccountTimetable:Object.freeze<JAccountTimetableBridge>({
+    status:()=>ipcRenderer.invoke(IPC_CHANNELS.jAccountTimetableStatus),
+    read:term=>ipcRenderer.invoke(IPC_CHANNELS.jAccountTimetableRead,term),
+    cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.jAccountTimetableCancel),
   }),
   googleCalendar:Object.freeze<GoogleCalendarBridge>({
     status:()=>ipcRenderer.invoke(IPC_CHANNELS.googleCalendarStatus),

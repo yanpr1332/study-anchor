@@ -349,3 +349,4 @@
 - **MAIL-08（发送结果和防误重发）**：明确 SMTP 应答、Message-ID 和主机加密防重记录，结果不明须人工核对再走发送确认。见 [135](../w5/135_P0_CAMPUS_MAIL_SMTP_OUTCOME.md)。
 - **MAIL-07（监督核对收件、抄送、密送）**：人工填写、分组确认、仅信封携带密送地址、兼容草稿和未决投递防重。见 [136](../w5/136_P0_CAMPUS_MAIL_REVIEWED_RECIPIENTS.md)。
 - **P0 发布证据**：新增独立 PRD V1.0 15 条 E2E 清单，CI、双平台和正式测试账号证据不能互换。见 [137](../w5/137_P0_RELEASE_EVIDENCE.md)。
+- **INT-02 / E2E-01（jAccount 课表只读基础）**：官方本人课表客户端与最小预览，正式授权适配器未启用。见 [138](../w5/138_P0_JACCOUNT_TIMETABLE_READ.md)。
