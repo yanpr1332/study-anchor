@@ -290,7 +290,9 @@ export class CampusMailService {
   }
 
   private preview(intent: NonNullable<CampusMailService["sendIntent"]>): MailSendPreview {
-    return {...intent.draft, to: [...intent.draft.to], from: intent.from, confirmationId: intent.id,
+    return {...intent.draft, to:[...intent.draft.to],
+      ...(intent.draft.cc?{cc:[...intent.draft.cc]}:{}),
+      ...(intent.draft.bcc?{bcc:[...intent.draft.bcc]}:{}), from: intent.from, confirmationId: intent.id,
       expiresAt: new Date(intent.expires).toISOString(),
       attachments: intent.attachments.map(({summary}) => ({...summary}))};
   }

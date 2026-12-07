@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { replyAddress, MAIL_ATTACHMENT_MAX_COUNT, type MailAttachment, type MailRecord, type MailSendPreview, type MailSyncState, type MailSavedDraft } from "../../shared/mail-model";
+import { replyAddress, MAIL_ATTACHMENT_MAX_COUNT, MAIL_RECIPIENT_MAX_COUNT, type MailAttachment, type MailRecord, type MailSendPreview, type MailSyncState, type MailSavedDraft } from "../../shared/mail-model";
 import {suggestedTaskTitle,type MailCandidate,type MailCandidateAction,type ReviewedMailTask} from "../../shared/mail-candidates";
 import type {MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import MailCalendarCandidateForm from "./MailCalendarCandidateForm";
@@ -44,6 +44,8 @@ export default function CampusMail({searchHit}:{
   const [error,setError] = useState("");
   const [notice,setNotice] = useState("");
   const [recipientText,setRecipientText] = useState("");
+  const [ccText,setCcText]=useState("");
+  const [bccText,setBccText]=useState("");
   const [subject,setSubject] = useState("");
   const [body,setBody] = useState("");
   const [attachments,setAttachments] = useState<MailAttachment[]>([]);
@@ -79,7 +81,7 @@ export default function CampusMail({searchHit}:{
   useEffect(() => {
     if (composeAccount.current && composeAccount.current !== status.email) {
       setReplyAIKey(null);setAttachments([]);setPreview(null);setEditingDraftId(null);
-      setRecipientText("");setSubject("");setBody("");setReplyMessageId(undefined);
+      setRecipientText("");setCcText("");setBccText("");setSubject("");setBody("");setReplyMessageId(undefined);
       void window.desktop.mail.cancelCompose(false).catch(()=>{});
     }
     composeAccount.current = status.email;
@@ -151,7 +153,7 @@ export default function CampusMail({searchHit}:{
     try {
       await window.desktop.mail.disconnect();
       setStatus(initial);setAttachments([]);setMessages([]);setCandidates([]);setCandidateEditor(null);setCalendarEditor(null);setSavedDrafts([]);setEditingDraftId(null);
-      setReplyMessageId(undefined);setRecipientText("");setSubject("");setBody("");
+      setReplyMessageId(undefined);setRecipientText("");setCcText("");setBccText("");setSubject("");setBody("");
       setEmail("");setUsername("");setPassword("");
       setNotice("已清理本机邮箱凭据、邮件头和加密草稿；为防重保留本机加密发送记录。未改动服务器邮件。");
     } catch(reason){setError(message(reason));}
@@ -189,13 +191,17 @@ export default function CampusMail({searchHit}:{
     finally{setBusy(false);}
   }
 
+  function composerRecipients() {
+    const addresses=(input:string)=>input.split(/[;,，；]/).map(value=>value.trim()).filter(Boolean);
+    return {to:addresses(recipientText),cc:addresses(ccText),bcc:addresses(bccText)};
+  }
+
   async function prepare(event:FormEvent<HTMLFormElement>):Promise<void>{
     event.preventDefault();
     if (busy || preview) return;
     setBusy(true);setError("");setNotice("");
     try {
-      const to=recipientText.split(/[;,]/).map(value=>value.trim()).filter(Boolean);
-      const response=await window.desktop.mail.prepareSend({to,subject,body,attachmentIds:attachments.map(file=>file.id),...(replyMessageId ? {replyMessageId} : {})});
+      const response=await window.desktop.mail.prepareSend({...composerRecipients(),subject,body,attachmentIds:attachments.map(file=>file.id),...(replyMessageId ? {replyMessageId} : {})});
       setPreview(response);
     } catch(reason){setError(message(reason));}
     finally{setBusy(false);}
@@ -213,7 +219,7 @@ export default function CampusMail({searchHit}:{
       const code=entry.code!==null?`（SMTP ${entry.code}）`:"";
       const summary=`${mailSubmissionLabel[entry.status]}${code}。邮件标识：${entry.messageId}。${recorded?"":"本机记录未能更新，仍按结果待确认保留。"}`;
       if(entry.status!=="accepted"){setNotice(summary+" 当前草稿与附件选择仍在。");return;}
-      setAttachments([]);setRecipientText("");setSubject("");setBody("");setReplyMessageId(undefined);
+      setAttachments([]);setRecipientText("");setCcText("");setBccText("");setSubject("");setBody("");setReplyMessageId(undefined);
       if (editingDraftId) {
         try {
           await window.desktop.mail.deleteDraft(editingDraftId);
@@ -243,7 +249,7 @@ export default function CampusMail({searchHit}:{
 
   async function startReply(record:MailRecord,draftBody=""):Promise<boolean> {
     if (busy || record.account!==composeAccount.current) return false;
-    if(draftBody&&(recipientText||subject||body||attachments.length||preview)&&
+    if(draftBody&&(recipientText||ccText||bccText||subject||body||attachments.length||preview)&&
       !window.confirm("采用建议正文会替换当前编辑中的邮件内容及附件选择。已保存的本机草稿不会删除。继续？"))
       return false;
     setBusy(true);setError("");
@@ -252,7 +258,7 @@ export default function CampusMail({searchHit}:{
       await window.desktop.mail.cancelCompose(false);
       if(record.account!==composeAccount.current)throw Error("邮箱已变化，请重新打开来信。");
       setAttachments([]);setEditingDraftId(null);setReplyMessageId(record.messageId ?? undefined);
-      setRecipientText(address);setSubject((/^re:/i.test(record.subject)?record.subject:"Re: "+record.subject).slice(0,180));
+      setRecipientText(address);setCcText("");setBccText("");setSubject((/^re:/i.test(record.subject)?record.subject:"Re: "+record.subject).slice(0,180));
       setBody(draftBody);setPreview(null);setNotice(draftBody
         ?"已将建议正文放入回复编辑器。请核对收件人与正文，邮件尚未发送。"
         :"已准备回复草稿，请核对收件人并撰写正文；不会自动发送。");
@@ -266,9 +272,8 @@ export default function CampusMail({searchHit}:{
     if (busy || preview) return;
     setBusy(true);setError("");setNotice("");
     try {
-      const to=recipientText.split(/[;,]/).map(value=>value.trim()).filter(Boolean);
       const saved=await window.desktop.mail.saveDraft({
-        ...(editingDraftId ? {id:editingDraftId}:{}),to,subject,body,
+        ...(editingDraftId ? {id:editingDraftId}:{}),...composerRecipients(),subject,body,
         ...(replyMessageId ? {replyMessageId}:{}),
       });
       setEditingDraftId(saved.id);
@@ -286,6 +291,7 @@ export default function CampusMail({searchHit}:{
     try {
       await window.desktop.mail.cancelCompose(false);setAttachments([]);
       setEditingDraftId(draft.id);setRecipientText(draft.to.join(", "));
+      setCcText(draft.cc?.join(", ")??"");setBccText(draft.bcc?.join(", ")??"");
       setSubject(draft.subject);setBody(draft.body);setReplyMessageId(draft.replyMessageId);
       setPreview(null);setNotice("已载入本机文字草稿；如需附件，请重新选择。");
     } catch(reason){setError(message(reason));}
@@ -459,7 +465,8 @@ export default function CampusMail({searchHit}:{
           <h3>本机草稿（{savedDrafts.length}）</h3>
           <ul className="mail-list">{savedDrafts.map(item=><li key={item.id}>
             <strong>{item.subject||"（无主题）"}</strong>
-            <div className="mail-meta"><span>{item.to.join("、")||"未填写收件人"}</span><span>{date(item.updatedAt)}</span></div>
+            <div className="mail-meta"><span>{item.to.join("、")||"未填写收件人"}</span>{item.cc?.length? <span>抄送 {item.cc.length} 人</span>:null}
+              {item.bcc?.length?<span>密送 {item.bcc.length} 人</span>:null}<span>{date(item.updatedAt)}</span></div>
             <div className="button-row"><button className="secondary-button" disabled={busy} onClick={()=>void loadDraft(item)}>载入编辑</button>
             <button className="secondary-button" disabled={busy} onClick={()=>void removeDraft(item)}>删除草稿</button></div>
           </li>)}</ul>
@@ -470,6 +477,8 @@ export default function CampusMail({searchHit}:{
             <strong className="review-stage-label">待确认 · 邮件尚未发送</strong>
             <p><strong>发件人：</strong>{preview.from}</p>
             <p><strong>收件人：</strong>{preview.to.join("、")}</p>
+            <p><strong>抄送：</strong>{preview.cc?.join("、")||"无"}</p>
+            <p><strong>密送：</strong>{preview.bcc?.join("、")||"无"}</p>
             <p><strong>主题：</strong>{preview.subject}</p>
             {preview.replyMessageId&&<p><strong>回复邮件：</strong>{preview.replyMessageId}</p>}
             <div className="mail-preview-body">{preview.body}</div>
@@ -486,8 +495,13 @@ export default function CampusMail({searchHit}:{
           </div>
         ) : (
           <form className="mail-form" onSubmit={(event)=>void prepare(event)}>
-            <label>收件人（最多 5 个，用英文逗号分隔）<input type="text" value={recipientText}
+            <label>收件人<input type="text" value={recipientText}
               required disabled={busy} placeholder="person@sjtu.edu.cn" onChange={event=>setRecipientText(event.target.value)} /></label>
+            <label>抄送（选填）<input type="text" value={ccText} maxLength={1300} disabled={busy}
+              onChange={event=>setCcText(event.target.value)} /></label>
+            <label>密送（选填）<input type="text" value={bccText} maxLength={1300} disabled={busy}
+              onChange={event=>setBccText(event.target.value)} /></label>
+            <p className="privacy-note">三栏合计最多 {MAIL_RECIPIENT_MAX_COUNT} 人，多个地址用逗号分隔。密送地址不写入邮件头。</p>
             <label>主题<input type="text" value={subject} required disabled={busy} maxLength={180}
               onChange={event=>setSubject(event.target.value)} /></label>
             <label>正文<textarea id="mail-compose-body" rows={8} value={body} required disabled={busy} maxLength={10000}
@@ -509,7 +523,7 @@ export default function CampusMail({searchHit}:{
               <button className="secondary-button" disabled={busy} type="button" onClick={()=>void saveCurrentDraft()}>{editingDraftId?"更新本机草稿":"保存本机草稿"}</button>
             </div>
             {replyMessageId&&<p className="privacy-note">正在回复邮件 {replyMessageId}。收件人由发件地址预填，仍须你亲自核对。</p>}
-            <p className="privacy-note">正文为纯文本。不支持 HTML、抄送或自动群发。SMTP 不会自动重试。结果不明时先在本机记录里找到邮件标识，再通过校邮或收件人核对，不要盲目重发。</p>
+            <p className="privacy-note">正文为纯文本。不支持 HTML 或自动群发。SMTP 不会自动重试。结果不明时先在本机记录里找到邮件标识，再通过校邮或收件人核对，不要盲目重发。</p>
           </form>
         )}
       </section>}

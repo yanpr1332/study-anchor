@@ -1830,7 +1830,9 @@ function registerIpcHandlers(): void {
       const choice = await dialog.showMessageBox(window, {
         type: "question", title: "确认发送校园邮件",
         message: "发送后无法撤回。确认发送已核对的邮件？",
-        detail: [`发件人：${preview.from}`, `收件人：${preview.to.join("、")}`, `主题：${preview.subject}`,
+        detail: [`发件人：${preview.from}`, `收件人：${preview.to.join("、")}`,
+          `抄送：${preview.cc?.join("、")||"无"}`, `密送：${preview.bcc?.join("、")||"无"}`,
+          `主题：${preview.subject}`,
           files.length ? `附件（${files.length}）：\n${files.join("\n")}` : "附件：无"].join("\n"),
         buttons: ["取消", "确认发送"], defaultId: 0, cancelId: 0, noLink: true,
       });

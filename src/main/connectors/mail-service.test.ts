@@ -290,6 +290,23 @@ describe("MAIL-08 restart-safe SMTP recovery",()=>{
       expect(f.smtp.send.mock.calls[1][3]).not.toBe(original);
     }finally{f.store.close();}
   });
+  it("binds all recipient groups to the once-only review and resists mutated preview objects",async()=>{
+    const f=setup();
+    try{
+      await f.service.connect(f.credentials);
+      const intent={...d,cc:["copy@example.org"],bcc:["blind@example.org"]};
+      const preview=await f.service.prepareSend(intent,3);
+      expect(preview).toMatchObject(intent);
+      preview.bcc![0]="forged@example.org";
+      await f.service.confirmSend(preview.confirmationId,3,async snapshot=>{
+        expect(snapshot.bcc).toEqual(intent.bcc);
+        snapshot.cc!.push("also-forged@example.org");
+        return true;
+      });
+      expect(f.smtp.send.mock.calls[0][1]).toEqual(intent);
+    }finally{f.store.close();}
+  });
+
   it("never tries SMTP when durable system-encrypted recording is unavailable",async()=>{
     const f=setup();
     try{

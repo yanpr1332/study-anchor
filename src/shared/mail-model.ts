@@ -37,6 +37,8 @@ export interface MailSyncState {
 
 export interface MailDraft {
   to: string[];
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   body: string;
   replyMessageId?: string;
@@ -49,6 +51,7 @@ export interface MailSavedDraft extends MailDraft {
   updatedAt: string;
 }
 
+export const MAIL_RECIPIENT_MAX_COUNT = 5;
 export const MAIL_ATTACHMENT_MAX_COUNT = 5;
 export const MAIL_ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
 export const MAIL_ATTACHMENT_TOTAL_BYTES = 10 * 1024 * 1024;
@@ -127,14 +130,31 @@ export function parseCampusMailCredentials(input: unknown): CampusMailCredential
   return { email, username: data.username, password: data.password };
 }
 
+/** Recipient lists are explicit. A renderer cannot supply an alternate envelope. */
+export function mailEnvelopeRecipients(draft:Pick<MailDraft,"to"|"cc"|"bcc">):string[]{
+  return [...draft.to,...(draft.cc??[]),...(draft.bcc??[])];
+}
+
+function parseMailRecipients(data:Record<string,unknown>,requireTo:boolean):Pick<MailDraft,"to"|"cc"|"bcc">{
+  const parseList=(raw:unknown,required:boolean):string[]=>{
+    if(!required&&raw===undefined)return [];
+    if(!Array.isArray(raw)||raw.length>MAIL_RECIPIENT_MAX_COUNT)
+      throw Error("收件、抄送和密送合计最多 5 个地址。");
+    return Array.from(raw,normalizeAddress);
+  };
+  const to=parseList(data.to,true),cc=parseList(data.cc,false),bcc=parseList(data.bcc,false);
+  const all=mailEnvelopeRecipients({to,cc,bcc});
+  if((requireTo&&to.length===0)||all.length>MAIL_RECIPIENT_MAX_COUNT)
+    throw Error("发送须填写至少一个收件地址，收件、抄送和密送合计最多 5 个。");
+  if(new Set(all).size!==all.length)throw Error("Duplicate recipients across To, Cc and Bcc");
+  // Empty optional lists stay absent, so existing encrypted drafts keep their format.
+  return {to,...(cc.length?{cc}:{}),...(bcc.length?{bcc}:{})};
+}
+
 export function parseMailDraft(input: unknown): MailDraft {
   const data = object(input);
-  exactKeys(data, ["to", "subject", "body", "replyMessageId"]);
-  if (!Array.isArray(data.to) || data.to.length < 1 || data.to.length > 5) {
-    throw new Error("Choose one to five recipients");
-  }
-  const to = data.to.map(normalizeAddress);
-  if (new Set(to).size !== to.length) throw new Error("Duplicate recipients");
+  exactKeys(data, ["to", "cc", "bcc", "subject", "body", "replyMessageId"]);
+  const recipients=parseMailRecipients(data,true);
   if (typeof data.subject !== "string" || !data.subject.trim() ||
       data.subject.length > 180 || /[\r\n\x00-\x1f\x7f]/.test(data.subject)) {
     throw new Error("Invalid mail subject");
@@ -144,7 +164,7 @@ export function parseMailDraft(input: unknown): MailDraft {
     throw new Error("Invalid mail body");
   }
   return {
-    to, subject: data.subject.trim(), body: data.body,
+    ...recipients, subject: data.subject.trim(), body: data.body,
     ...(data.replyMessageId === undefined ? {} : {replyMessageId: parseReplyMessageId(data.replyMessageId)}),
   };
 }
@@ -177,19 +197,17 @@ function parseReplyMessageId(value: unknown): string {
 /** Saving a draft may be incomplete; sending always uses strict parseMailDraft. */
 export function parseMailDraftSave(input: unknown): MailDraftSaveInput {
   const data = object(input);
-  exactKeys(data, ["id", "to", "subject", "body", "replyMessageId"]);
+  exactKeys(data, ["id", "to", "cc", "bcc", "subject", "body", "replyMessageId"]);
   if (data.id !== undefined &&
       (typeof data.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(data.id)))
     throw Error("Invalid draft identifier");
-  if (!Array.isArray(data.to) || data.to.length > 5) throw Error("Too many draft recipients");
-  const to = data.to.map(normalizeAddress);
-  if (new Set(to).size !== to.length) throw Error("Duplicate draft recipients");
+  const recipients=parseMailRecipients(data,false);
   if (typeof data.subject !== "string" || data.subject.length > 180 ||
       /[\r\n\x00-\x1f\x7f]/.test(data.subject)) throw Error("Invalid draft subject");
   if (typeof data.body !== "string" || data.body.length > 10000 || /\x00/.test(data.body))
     throw Error("Invalid draft body");
   return {
-    to, subject: data.subject, body: data.body,
+    ...recipients, subject: data.subject, body: data.body,
     ...(data.id === undefined ? {} : {id: data.id as string}),
     ...(data.replyMessageId === undefined ? {} : {replyMessageId: parseReplyMessageId(data.replyMessageId)}),
   };

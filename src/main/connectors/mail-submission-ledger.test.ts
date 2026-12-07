@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -56,6 +57,18 @@ describe("encrypted local SMTP receipts",()=>{
       expect(Buffer.from(row.sealed).toString()).not.toContain(account);
       expect(JSON.stringify(stored)).not.toContain("top secret");
     }finally{raw.close();}
+  });
+
+  it("preserves old To-only hashes and blocks unchanged envelope retries across group moves",async()=>{
+    const {open}=fixture(),a=open();
+    const draft={to:["a@example.org","b@example.org"],subject:"Fixture",body:"Unchanged"};
+    const oldDigest=createHash("sha256").update(JSON.stringify([draft.to,draft.subject,draft.body,null,[]])).digest("hex");
+    expect(submissionFingerprint(draft,[])).toBe(oldDigest);
+    const moved=submissionFingerprint({...draft,to:[draft.to[0]],bcc:[draft.to[1]]},[]);
+    expect(moved).toBe(oldDigest);
+    await a.begin(account,oldDigest,createMailMessageId());
+    await expect(a.begin(account,moved,createMailMessageId())).rejects.toThrow("不要重复发送");
+    expect(submissionFingerprint({...draft,cc:["new@example.org"]},[])).not.toBe(oldDigest);
   });
 
   it("fails closed if encryption is unavailable or bytes cannot be decoded",async()=>{
