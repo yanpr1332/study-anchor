@@ -1,3 +1,4 @@
+import MailAIEditPanel from "./MailAIEditPanel";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { replyAddress, MAIL_ATTACHMENT_MAX_COUNT, MAIL_RECIPIENT_MAX_COUNT, type MailAttachment, type MailRecord, type MailSendPreview, type MailSyncState, type MailInboxAIStatus, type MailSavedDraft } from "../../shared/mail-model";
 import {suggestedTaskTitle,type MailCandidate,type MailCandidateAction,type ReviewedMailTask} from "../../shared/mail-candidates";
@@ -53,6 +54,7 @@ export default function CampusMail({searchHit}:{
   const [bccText,setBccText]=useState("");
   const [subject,setSubject] = useState("");
   const [body,setBody] = useState("");
+  const bodyField=useRef<HTMLTextAreaElement|null>(null);
   const [attachments,setAttachments] = useState<MailAttachment[]>([]);
   const composeAccount = useRef<string|null>(null);
   const [submissionVersion,setSubmissionVersion]=useState(0);
@@ -582,8 +584,10 @@ export default function CampusMail({searchHit}:{
             <p className="privacy-note">三栏合计最多 {MAIL_RECIPIENT_MAX_COUNT} 人，多个地址用逗号分隔。密送地址不写入邮件头。</p>
             <label>主题<input type="text" value={subject} required disabled={busy} maxLength={180}
               onChange={event=>setSubject(event.target.value)} /></label>
-            <label>正文<textarea id="mail-compose-body" rows={8} value={body} required disabled={busy} maxLength={10000}
+            <label>正文<textarea id="mail-compose-body" ref={bodyField} rows={8} value={body} required disabled={busy} maxLength={10000}
               onChange={event=>setBody(event.target.value)} /></label>
+            {aiAllowed&&<MailAIEditPanel key={JSON.stringify([status.email,editingDraftId,replyMessageId])}
+              body={body} input={bodyField} disabled={busy} onReplace={setBody}/>}
             <div className="mail-drafts" aria-label="本次发送的本机附件">
               <strong>本机附件（{attachments.length}/{MAIL_ATTACHMENT_MAX_COUNT}）</strong>
               {attachments.length>0 && <ul className="mail-list">{attachments.map(file=>
