@@ -1,3 +1,4 @@
+import type {GoogleCalendarBridge} from "../shared/google-calendar-model";
 import type {ChatFileMessageDraft,ChatFilesResult,ChatFileSendResult} from "../shared/team-chat-files";
 import type {CollectionPreview,CollectionSelection,CollectionRequest,CollectionResult} from "../shared/team-knowledge-collections";
 import type {TeamTaskAttachmentResult,TeamTaskAttachmentRequest} from "../shared/team-task-attachments";
@@ -316,6 +317,13 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.cloudAdoptPersonalSyncLegacy,input) as Promise<{saved:true}>,
     resolvePersonalSyncConflict:(input:PersonalSyncResolutionRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudResolvePersonalSyncConflict,input) as Promise<{resolved:true;choice:"keep-local"|"use-remote"}>,
+  }),
+  googleCalendar:Object.freeze<GoogleCalendarBridge>({
+    status:()=>ipcRenderer.invoke(IPC_CHANNELS.googleCalendarStatus),
+    connect:()=>ipcRenderer.invoke(IPC_CHANNELS.googleCalendarConnect),
+    sync:()=>ipcRenderer.invoke(IPC_CHANNELS.googleCalendarSync),
+    cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.googleCalendarCancel),
+    disconnect:()=>ipcRenderer.invoke(IPC_CHANNELS.googleCalendarDisconnect),
   }),
   canvas: Object.freeze({
     status: () => ipcRenderer.invoke(IPC_CHANNELS.canvasStatus) as Promise<CanvasConnectionStatus>,

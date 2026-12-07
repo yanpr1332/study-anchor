@@ -1,3 +1,4 @@
+import type {GoogleCalendarBridge} from "../../shared/google-calendar-model";
 import type {ChatFileMessageDraft,ChatFilesResult,ChatFileSendResult} from "../../shared/team-chat-files";
 import type {CollectionPreview,CollectionSelection,CollectionRequest,CollectionResult} from "../../shared/team-knowledge-collections";
 import type {TeamTaskAttachmentResult,TeamTaskAttachmentRequest} from "../../shared/team-task-attachments";
@@ -215,6 +216,7 @@ declare global {
         resolvePersonalSyncConflict:(input:PersonalSyncResolutionRequest) =>
           Promise<{resolved:true;choice:"keep-local"|"use-remote"}>;
       };
+      googleCalendar:GoogleCalendarBridge;
       canvas: {
         status: () => Promise<CanvasConnectionStatus>;
         connect: (input: CanvasPersonalTokenInput) => Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>;
