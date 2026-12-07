@@ -242,4 +242,4 @@ export function replyAddress(from: string): string {
 
 /** User-requested folder previews are not persisted or sent to AI. */
 export interface MailFolderChoice { id: string; label: string; }
-export interface MailFolderHeader { from: string; subject: string; date: string | null; }
+export interface MailFolderHeader { from: string; subject: string; date: string | null; analysisId?:string; }

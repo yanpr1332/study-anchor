@@ -10,7 +10,7 @@ import { AIKeyVault } from "./ai-vault";
 import { AIUsageLedger } from "./ai-usage";
 import { OpenAIResponsesClient } from "./openai-responses";
 
-export type AIApprovalScope="chat"|"mail"|"mail-reply"|"mail-compose"|"project-plan"|"project-goal"|"project-knowledge"|"project-folder"|"project-context"|"knowledge-review-card"|"knowledge-graph-draft"|"knowledge-graph-edge";
+export type AIApprovalScope="chat"|"mail"|"mail-folder"|"mail-reply"|"mail-compose"|"project-plan"|"project-goal"|"project-knowledge"|"project-folder"|"project-context"|"knowledge-review-card"|"knowledge-graph-draft"|"knowledge-graph-edge";
 type ActiveKey={settings:AIPrivateSettings;source:AIKeySource};
 type PendingIntent={
   id:string;prompt:string;expires:number;generation:number;credentialFingerprint:string;scope:AIApprovalScope;
@@ -138,7 +138,7 @@ export class AIService {
   }
 
   prepare(promptInput:unknown,now=new Date(),scope:AIApprovalScope="chat"):AIPreview {
-    if(scope!=="chat"&&scope!=="mail"&&scope!=="mail-reply"&&scope!=="mail-compose"&&scope!=="project-plan"&&scope!=="project-goal"&&scope!=="project-knowledge"&&scope!=="project-folder"&&scope!=="project-context"&&scope!=="knowledge-review-card"&&scope!=="knowledge-graph-draft"&&scope!=="knowledge-graph-edge")throw Error("Invalid AI approval scope");
+    if(scope!=="chat"&&scope!=="mail"&&scope!=="mail-folder"&&scope!=="mail-reply"&&scope!=="mail-compose"&&scope!=="project-plan"&&scope!=="project-goal"&&scope!=="project-knowledge"&&scope!=="project-folder"&&scope!=="project-context"&&scope!=="knowledge-review-card"&&scope!=="knowledge-graph-draft"&&scope!=="knowledge-graph-edge")throw Error("Invalid AI approval scope");
     const prompt=parseAIPrompt(promptInput);
     if(!this.active)throw Error("Connect your own AI provider API key or set a supported API_KEY environment variable first");
     if(this.inflight)throw Error("An AI request is already in progress");

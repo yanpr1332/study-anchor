@@ -39,6 +39,7 @@ import type {
 } from "../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../shared/mail-ai";
 import type {MailTriageMutation,MailTriageNote,MailTriageSource} from "../shared/mail-triage-note";
+import type {MailFolderAIResult} from "../shared/mail-folder-ai";
 import type {RecoveryPreview,RecoveryResult,RecoveryConfirmation} from "../shared/recovery-model";
 import type { MailCandidate, MailCandidateChoice, MailCandidateChoiceResult } from "../shared/mail-candidates";
 
@@ -165,6 +166,9 @@ const desktopApi = Object.freeze({
     list: () => ipcRenderer.invoke(IPC_CHANNELS.mailList) as Promise<MailRecord[]>,
     folders: () => ipcRenderer.invoke(IPC_CHANNELS.mailFolders) as Promise<MailFolderChoice[]>,
     previewFolder: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.mailFolderPreview, id) as Promise<MailFolderHeader[]>,
+    folderAIPrepare:(ids:string[])=>ipcRenderer.invoke(IPC_CHANNELS.mailFolderAIPrepare,ids) as Promise<AIPreview>,
+    folderAIConfirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.mailFolderAIConfirm,id) as Promise<MailFolderAIResult>,
+    folderAICancel:(clear=false)=>ipcRenderer.invoke(IPC_CHANNELS.mailFolderAICancel,clear) as Promise<void>,
     readBody: (record: MailRecord) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailReadBody, record) as Promise<string>,
     saveIncomingAttachment: (id: string) =>

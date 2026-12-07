@@ -108,6 +108,7 @@ import {DesktopTrayController} from "./desktop-tray-controller";
 import {TRAY_WINDOWS_1X,TRAY_WINDOWS_2X,TRAY_MAC_1X,TRAY_MAC_2X} from "./desktop-tray-icon";
 import {parseAIProjectSourceGrant} from "../shared/ai-project-model";
 import {MailAIReply} from "./ai/mail-ai-reply";
+import {MailFolderAI} from "./ai/mail-folder-ai";
 import { MailAIReviewCoordinator } from "./ai/mail-ai-coordinator";
 
 /**
@@ -345,6 +346,10 @@ let mailStore: CampusMailStore | null = null;
 let mailService: CampusMailService | null = null;
 const MAIL_SYNC_UPDATED = "mail:sync-updated";
 let mailAIService:MailAIReviewCoordinator|null=null;
+let mailFolderAIService:MailFolderAI|null=null;
+function mailFolderAI():MailFolderAI{
+  return mailFolderAIService??=new MailFolderAI(assistant(),(owner,ids)=>mailAIInbox().folderAnalysis(owner,ids));
+}
 let mailReplyService:MailAIReply|null=null;
 let mailEditService:MailAIEdit|null=null;
 function mailEdit():MailAIEdit{
@@ -377,6 +382,7 @@ function mailAI():MailAIReviewCoordinator{
 
 function cancelMailAI():void{
   mailAIService?.cancel();
+  mailFolderAIService?.cancel();
   mailReplyService?.cancel();mailEditService?.cancel();
   aiService?.cancelScope("mail");
 }
@@ -1779,11 +1785,31 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.mailFolders, async (event) => {
     requireTrustedSender(event);
-    return campusMail().discoverFolders();
+    mailFolderAIService?.cancel();
+    return mailAIInbox().discoverFolders();
   });
-  handle(IPC_CHANNELS.mailFolderPreview, async (event, id: unknown) => {
+  const folderOwner=(event:IpcMainInvokeEvent):number=>{
     requireTrustedSender(event);
-    return campusMail().previewFolder(id);
+    if(!mainWindow||mainWindow.isDestroyed()||mainWindow.webContents!==event.sender)
+      throw Error("请在主窗口选择邮件文件夹。");
+    return event.sender.id;
+  };
+  handle(IPC_CHANNELS.mailFolderPreview, async (event, id: unknown) => {
+    const owner=folderOwner(event);
+    mailFolderAIService?.cancel(owner);
+    return mailAIInbox().previewFolder(id,owner);
+  });
+  handle(IPC_CHANNELS.mailFolderAIPrepare,(event,ids:unknown)=>{
+    return mailFolderAI().prepare(folderOwner(event),ids);
+  });
+  handle(IPC_CHANNELS.mailFolderAIConfirm,(event,id:unknown)=>{
+    return mailFolderAI().confirm(folderOwner(event),id);
+  });
+  handle(IPC_CHANNELS.mailFolderAICancel,(event,clear:unknown=false)=>{
+    const owner=folderOwner(event);
+    if(typeof clear!=="boolean")throw Error("无效的邮件文件夹操作。");
+    if(clear)mailService?.clearFolderSnapshot();
+    mailFolderAIService?.cancel(owner);
   });
   handle(IPC_CHANNELS.mailReadBody, async (event, record: unknown) => {
     requireTrustedSender(event);
@@ -1877,6 +1903,7 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     mailReplyService?.cancel();mailEditService?.cancel();
     mailAIService?.cancel();
+    mailFolderAIService?.cancel();
     assistant().cancel();
     const account = campusMail().snapshot().email;
     await withContextConnectorTransition(()=>campusMail().disconnect());
@@ -2859,15 +2886,17 @@ function createWindow(): void {
   const focusWindow=mainWindow;
   const releaseOwnedFocus=()=>{if(mainWindow===focusWindow)releaseFocus("window");};
   focusWindow.on("unresponsive",releaseOwnedFocus);
-  focusWindow.webContents.on("render-process-gone",releaseOwnedFocus);
+  const clearFolderSession=()=>{mailService?.clearFolderSnapshot();mailFolderAIService?.cancel();};
+  focusWindow.webContents.on("render-process-gone",()=>{releaseOwnedFocus();clearFolderSession();});
   focusWindow.webContents.on("did-start-navigation",details=>{
     if(details.isMainFrame&&!details.isSameDocument){
-      releaseOwnedFocus();mailReplyService?.cancel(focusWindow.webContents.id);mailEditService?.cancel(focusWindow.webContents.id);jAccountTimetable.cancel();
+      releaseOwnedFocus();clearFolderSession();mailReplyService?.cancel(focusWindow.webContents.id);mailEditService?.cancel(focusWindow.webContents.id);jAccountTimetable.cancel();
     }
   });
   const windowOwner=mainWindow.webContents.id;
   mainWindow.webContents.once("destroyed",()=>{
     releaseOwnedFocus();
+    clearFolderSession();
     aiProjectFolders.clearOwner(windowOwner);aiFolderQuestion?.cancel(windowOwner);
     mailService?.cancelCompose(windowOwner);
     mailReplyService?.cancel(windowOwner);mailEditService?.cancel(windowOwner);jAccountTimetable.cancel();

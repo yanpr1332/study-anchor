@@ -16,6 +16,7 @@ import { CampusMailDraftVault } from "./mail-drafts";
 import type {EncryptionProvider} from "./canvas-credentials";
 import {parseMailTriage} from "../../shared/mail-ai";
 import {parseMailTriageMutation,parseMailTriageSource,type MailTriageNote,type MailTriageSource} from "../../shared/mail-triage-note";
+import {MAIL_FOLDER_AI_SCOPE_TTL,parseMailFolderAISelection} from "../../shared/mail-folder-ai";
 import {MailSubmissionLedger,submissionFingerprint} from "./mail-submission-ledger";
 import { MAIL_INCOMING_EXTENSIONS, saveIncomingMailFile, validIncomingMailDestination } from "./mail-incoming-save";
 import {recoverMailAttachment, stageMailAttachment, type StagedMailAttachment} from "./mail-attachments";
@@ -40,6 +41,10 @@ export class CampusMailService {
   private generation = 0;
   private aiScopeRevision = 0;
   private folderChoices = new Map<string, string>();
+  private folderScopeRevision=0;
+  private folderSnapshot:{
+    owner:number;account:string;generation:number;expires:number;rows:Map<string,MailFolderHeader>;
+  }|null=null;
   private folderReadRunning = false;
   private attachmentReadRunning = false;
   private incomingSaveReview: {
@@ -89,6 +94,7 @@ export class CampusMailService {
   cancel(): void {
     this.generation++;
     this.folderChoices.clear();
+    this.folderSnapshot=null;
     this.incomingSaveReview=null;
     this.pending=null;
     this.invalidateCompose();
@@ -104,6 +110,7 @@ export class CampusMailService {
     this.store.merge(credentials.email,remote.uidValidity,remote.messages);
     this.generation++;
     this.folderChoices.clear();
+    this.folderSnapshot=null;
     this.invalidateCompose();
     this.state={connected:true,email:credentials.email,running:false,
       lastAttempt:new Date().toISOString(),lastSuccess:new Date().toISOString(),
@@ -170,6 +177,7 @@ export class CampusMailService {
   }
 
   async discoverFolders(): Promise<MailFolderChoice[]> {
+    this.clearFolderSnapshot();
     return this.readFolderScope(async credentials => {
       if (!this.reader.listFolders) throw Error();
       const generation = this.generation;
@@ -186,14 +194,60 @@ export class CampusMailService {
     });
   }
 
-  async previewFolder(id: unknown): Promise<MailFolderHeader[]> {
+  async previewFolder(id: unknown,owner?:number): Promise<MailFolderHeader[]> {
     if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) throw Error("无效的邮件文件夹。");
+    this.clearFolderSnapshot();
+    const scopeRevision=this.folderScopeRevision;
     return this.readFolderScope(async credentials => {
       const name = this.folderChoices.get(id);
-      if (!name) throw Error();
+      if (!name||/^inbox$/i.test(name)) throw Error();
+      const generation=this.generation;
       const remote = await this.reader.readRecent(credentials, name);
-      return remote.messages.map(({ from, subject, date }) => ({ from, subject, date }));
+      if(generation!==this.generation||scopeRevision!==this.folderScopeRevision)throw Error();
+      const rows=new Map<string,MailFolderHeader>();
+      const headers=remote.messages.slice(0,50).map(({from,subject,date})=>{
+        const header={from,subject,date};
+        if(owner===undefined)return header;
+        const analysisId=randomUUID();
+        rows.set(analysisId,header);
+        return {...header,analysisId};
+      });
+      if(owner!==undefined&&rows.size)this.folderSnapshot={
+        owner,account:credentials.email,generation,expires:Date.now()+MAIL_FOLDER_AI_SCOPE_TTL,rows,
+      };
+      return headers;
     });
+  }
+
+  clearFolderSnapshot():void{
+    this.folderScopeRevision++;
+    this.folderSnapshot=null;
+  }
+
+  folderAnalysis(owner:number,raw:unknown):{headers:MailFolderHeader[];verify:()=>Promise<void>}{
+    const ids=parseMailFolderAISelection(raw),snapshot=this.folderSnapshot;
+    const assertCurrent=()=>{
+      if(!snapshot||this.folderSnapshot!==snapshot||snapshot.owner!==owner||
+        !this.state.connected||snapshot.account!==this.state.email||snapshot.generation!==this.generation)
+        throw Error("邮件文件夹快照已清除或邮箱已切换，请重新选择。");
+      if(snapshot.expires<=Date.now()){
+        this.folderSnapshot=null;
+        throw Error("邮件文件夹快照已过期，请重新选择。");
+      }
+      return snapshot;
+    };
+    const current=assertCurrent();
+    const headers=ids.map(id=>{
+      const row=current.rows.get(id);
+      if(!row)throw Error("所选邮件不属于当前文件夹快照。");
+      return {...row};
+    });
+    return {headers,verify:async()=>{
+      assertCurrent();
+      const saved=await this.vault.load();
+      if(saved?.email!==current.account)throw Error("当前邮箱授权已变化。");
+      assertCurrent();
+    }};
   }
 
   /** Bind every on-demand read to the cached original and current mailbox generation. */
@@ -423,6 +477,7 @@ export class CampusMailService {
     const saved=await this.vault.load();
     this.generation++;
     this.folderChoices.clear();
+    this.folderSnapshot=null;
     this.incomingSaveReview=null;
     this.pending=null;
     this.invalidateCompose();
