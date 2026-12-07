@@ -169,6 +169,14 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
     "Notion 预览已失效，请重新读取。","Notion 内容或访问范围已变化，未写入本机。请重新预览。",
     "请选择 1–20 条已预览的 Notion 任务。","请先取消正在进行的 Notion 操作。",
   ]).has(message))return message;
+  if(channel.startsWith("ai:project-folder-")&&new Set([
+    "本机文件夹权限已撤销、过期或不属于此项目。","已授权的文件夹已变化，请重新选择。",
+    "文件已变化或不在有效授权范围内，请重新选择文件夹。","请选择一个未归档的 AI 项目。",
+    "请选择普通本机文件夹。","请选择普通本机文件夹，不能选择链接。",
+    "请选择具体文件夹，不要选择驱动器或系统根目录。","文件夹项目过多，请选择更小的文件夹。",
+    "文件夹中可预览的文件过多，请选择更小的文件夹。","已打开文件夹选择器。",
+    "本机文件夹授权已达上限，请先撤销不用的授权。","此项目已有文件预览正在读取。","请在主窗口选择本机文件夹。",
+  ]).has(message))return message;
   if(message==="Untrusted IPC sender")return "请求已被拒绝：调用来源未通过安全验证。";
   if(message==="SMTP send acknowledgement was lost; delivery status is uncertain. Check Sent Mail before sending again")
     return "邮件发送状态不确定：请先检查已发送邮件，避免重复发送。";
