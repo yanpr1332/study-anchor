@@ -126,6 +126,7 @@ const genericMessages:Record<string,string>={
   cloud:"团队服务操作失败，请检查连接和成员权限。",
   focus:"专注记录未能保存，请重试。",
   "google-calendar":"Google 日历操作失败，未改动本地任务或日程。",
+  "outlook-calendar":"Outlook 日历操作失败，未改动本地任务或日程。",
   backup:"备份失败，请检查本机磁盘空间和权限。",
 };
 
@@ -136,7 +137,7 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
   if(channel.startsWith("google-calendar:")&&new Set([
     "Google 日历连接暂不可用。","请先连接 Google 日历。","尚未配置 Google 桌面 OAuth 客户端。",
     "Google 日历授权已失效，请重新连接。","未授予 Google 日历读取权限。","本机系统加密不可用，不会保存 Google 日历资料。",
-    "Google 日历授权超时，请重试。","无法打开系统浏览器。","无法启动本机 Google 日历授权回调。",
+    "Google 日历授权超时，请重试。","无法打开系统浏览器。","无法启动本机日历授权回调。",
     "已有 Google 日历操作正在进行。","Google 日历请求受到限流，请稍后手动重试。",
     "Google 未允许读取日历。请检查 Calendar API 和应用授权。",
     "Google 未接受授权请求，请检查桌面 OAuth 客户端配置或重新授权。",
@@ -145,6 +146,18 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
     "Google 日历超过本机同步上限，已保留旧快照。",
     "Google 日历未返回新的增量游标，已保留旧快照。",
     "无法解密 Google 日历快照，可以断开本机连接后重试。","无法读取加密的 Google 日历快照。",
+  ]).has(message))return message;
+  if(channel.startsWith("outlook-calendar:")&&new Set([
+    "Outlook 日历连接暂不可用。","尚未配置 Outlook 桌面 OAuth 客户端。","请先连接 Outlook 日历。",
+    "Outlook 日历授权已失效，请重新连接。","未授予 Outlook 日历读取权限。","无法启动本机日历授权回调。",
+    "Outlook 日历授权超时，请重试。","无法打开系统浏览器。","无法连接 Microsoft 授权服务，请检查网络后重试。",
+    "Microsoft 未接受 Outlook 日历授权，请检查配置或组织审批。",
+    "Microsoft 拒绝读取 Outlook 日历，请核对权限或组织审批。",
+    "Microsoft 没有返回所需的 Outlook 日历只读权限。","没有获得 Outlook 日历的持续只读授权。",
+    "本机系统加密不可用，不会保存 Outlook 日历资料。","无法解密 Outlook 日历快照，可以断开本机连接后重试。",
+    "无法读取 Outlook 日历，请检查网络后重试。","Outlook 日历受到限流，请稍后重试。",
+    "Outlook 日历暂不可用，未覆盖旧快照。","Outlook 日程时间或时区无法安全转换，未覆盖旧快照。",
+    "Outlook 日历超过本次读取上限，未覆盖旧快照。","Outlook 日历返回了不受信任的分页链接。",
   ]).has(message))return message;
   if(message==="Untrusted IPC sender")return "请求已被拒绝：调用来源未通过安全验证。";
   if(message==="SMTP send acknowledgement was lost; delivery status is uncertain. Check Sent Mail before sending again")

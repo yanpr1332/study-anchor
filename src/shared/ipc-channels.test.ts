@@ -228,6 +228,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "mail:status",
       "mail:sync-now",
       "mail:sync-updated",
+      "outlook-calendar:cancel","outlook-calendar:connect","outlook-calendar:disconnect","outlook-calendar:status","outlook-calendar:sync",
       "planning:apply",
       "planning:block-remove",
       "planning:block-update",

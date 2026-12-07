@@ -1,3 +1,4 @@
+import {outlookCalendarService,outlookDesktopClient} from "./connectors/outlook-calendar";
 import {GoogleCalendarService,GoogleCalendarVault} from "./connectors/google-calendar";
 import {googleDesktopClient} from "./connectors/google-calendar-oauth";
 import {teamFileName,teamFileFolder,teamFileAudience,TEAM_FILE_EXTENSIONS,TEAM_FILE_MAX_BYTES,
@@ -278,6 +279,7 @@ function localModels():KnowledgeOfflineModels{
   if(!offlineModels)throw Error("Local embedding models are not initialized");
   return offlineModels;
 }
+let outlookService:GoogleCalendarService|null=null;
 let googleCalendarService:GoogleCalendarService|null=null;
 let canvasVault: CanvasCredentialVault | null = null;
 let canvasSync: CanvasSyncService | null = null;
@@ -1676,6 +1678,30 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return googleCalendar().disconnect();
   });
+  const outlookCalendar=()=>{
+    if(!outlookService)throw new Error("Outlook 日历连接暂不可用。");
+    return outlookService;
+  };
+  handle(IPC_CHANNELS.outlookCalendarStatus,event=>{
+    requireTrustedSender(event);
+    return outlookCalendar().status();
+  });
+  handle(IPC_CHANNELS.outlookCalendarConnect,event=>{
+    requireTrustedSender(event);
+    return outlookCalendar().connect();
+  });
+  handle(IPC_CHANNELS.outlookCalendarSync,event=>{
+    requireTrustedSender(event);
+    return outlookCalendar().sync();
+  });
+  handle(IPC_CHANNELS.outlookCalendarCancel,event=>{
+    requireTrustedSender(event);
+    return outlookCalendar().cancelAndRead();
+  });
+  handle(IPC_CHANNELS.outlookCalendarDisconnect,event=>{
+    requireTrustedSender(event);
+    return outlookCalendar().disconnect();
+  });
   handle(IPC_CHANNELS.canvasStatus, async (event) => {
     requireTrustedSender(event);
     const stored = await credentials().load();
@@ -2438,6 +2464,10 @@ app.whenReady().then(async () => {
       new GoogleCalendarVault(join(app.getPath("userData"),"study-anchor-google-calendar.enc"),
         safeStorage,()=>process.platform!=="linux"||safeStorage.getSelectedStorageBackend()!=="basic_text"),
       url=>shell.openExternal(url));
+    outlookService=outlookCalendarService(outlookDesktopClient(process.env),
+      new GoogleCalendarVault(join(app.getPath("userData"),"study-anchor-outlook-calendar.enc"),safeStorage,
+        ()=>process.platform!=="linux"||safeStorage.getSelectedStorageBackend()!=="basic_text","Outlook"),
+      url=>shell.openExternal(url));
     canvasVault = new CanvasCredentialVault(join(app.getPath("userData"), "study-anchor-canvas.enc"), safeStorage);
     mailStore = new CampusMailStore(join(app.getPath("userData"), "study-anchor-mail.sqlite"));
     const mailVault = new CampusMailVault(join(app.getPath("userData"), "study-anchor-campus-mail.enc"), safeStorage);
@@ -2493,6 +2523,7 @@ app.whenReady().then(async () => {
 let waitingForPersonalSyncShutdown=false;
 app.on("before-quit", (event) => {
   googleCalendarService?.cancel();
+  outlookService?.cancel();
   quitting=true;
   if(desktopReminderTimer){clearInterval(desktopReminderTimer);desktopReminderTimer=null;}
   desktopReminder.close();
