@@ -53,11 +53,12 @@ export default function GoogleCalendarPanel({day,openConnections}:{day?:string;o
       {openConnections&&<button type="button" className="small-button" onClick={openConnections}>管理连接</button>}
     </div>
     {!day&&<>
-      <p className="privacy-note">只读主日历。手动读取最近 30 天和未来 90 天，数据加密保存在本机，不写回 Google，不加入 AI 或团队同步。</p>
+      <p className="privacy-note">只读主日历。手动同步约最近 30 天和未来 90 天，数据加密保存在本机，不写回 Google，不加入 AI 或团队同步。</p>
       {!snapshot&&<p className="empty-state">尚未取得本机连接状态。</p>}
       {snapshot&&!snapshot.configured&&<p className="empty-state">尚未配置桌面 OAuth 客户端。请按仓库的 Google 日历接入文档配置并重启。</p>}
       {snapshot?.issue==="configuration-changed"&&<p role="status">OAuth 客户端已变化，旧连接数据不会显示。请重新连接或清除旧副本。</p>}
       {snapshot?.issue==="authorization-expired"&&<p role="status">读取授权已失效，请重新连接。</p>}
+      {snapshot?.issue==="snapshot-expired"&&<p role="status">上次快照已失效，旧日程已隐藏。请重新手动同步。</p>}
       <div className="button-row">
         {snapshot?.configured&&!snapshot.connected&&<button type="button" className="primary-button" disabled={busy!==null}
           onClick={()=>void run("connect")}>在浏览器中授权并读取</button>}
@@ -70,9 +71,9 @@ export default function GoogleCalendarPanel({day,openConnections}:{day?:string;o
       </div>
       {busy&&<p role="status">{busy==="connect"?"请在系统浏览器里完成 Google 授权。":busy==="sync"?"正在读取只读日程…":busy==="cancel"?"正在取消…":"正在断开连接…"}</p>}
       {error&&<p role="alert">{error}</p>}
-      {snapshot?.syncedAt&&<p className="privacy-note">上次成功读取：{new Date(snapshot.syncedAt).toLocaleString("zh-CN")}</p>}
+      {snapshot?.syncedAt&&<p className="privacy-note">上次成功读取：{new Date(snapshot.syncedAt).toLocaleString("zh-CN")}{snapshot.syncMode==="incremental"?" · 增量同步":snapshot.syncMode==="full"?" · 完整刷新":""}</p>}
     </>}
-    {snapshot?.connected&&(events.length>0?<ul className="planned-day-list">
+    {snapshot?.connected&&snapshot.issue!=="snapshot-expired"&&(events.length>0?<ul className="planned-day-list">
       {events.slice(0,day?100:40).map(event=><li key={event.id}>
         <span>{eventTime(event)}</span><strong>{event.title}</strong>
       </li>)}

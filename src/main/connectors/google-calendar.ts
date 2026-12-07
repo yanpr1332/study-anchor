@@ -23,8 +23,11 @@ function normalizedTime(s:unknown):string|null{
   const d=new Date(s);
   return Number.isFinite(d.getTime())?d.toISOString():null;
 }
+function eventId(id:unknown):id is string{
+  return typeof id==="string"&&id.length>=1&&id.length<=1024&&!/[\x00-\x1f\x7f]/.test(id);
+}
 function eventOf(id:unknown,title:unknown,start:unknown,end:unknown,allDay:boolean):GoogleCalendarEvent|null{
-  if(typeof id!=="string"||id.length<1||id.length>1024||/[\x00-\x1f\x7f]/.test(id))return null;
+  if(!eventId(id))return null;
   const from=allDay?(dateOnly(start)?start:null):normalizedTime(start);
   const until=allDay?(dateOnly(end)?end:null):normalizedTime(end);
   if(!from||!until||from>=until)return null;
@@ -32,15 +35,25 @@ function eventOf(id:unknown,title:unknown,start:unknown,end:unknown,allDay:boole
   return {id,title:label||"（无标题）",start:from,end:until,allDay};
 }
 
-export async function fetchGooglePrimaryCalendar(
-  accessToken:string,now:Date,signal:AbortSignal,transport:GoogleTransport,
-):Promise<GoogleCalendarEvent[]>{
+class GoogleCursorExpired extends Error {}
+class GoogleFullRefreshRequired extends Error {}
+type SyncCursor={token:string;anchor:string};
+type CalendarRead={events:GoogleCalendarEvent[];cursor:SyncCursor|null};
+
+async function readGooglePrimaryCalendar(accessToken:string,now:Date,signal:AbortSignal,transport:GoogleTransport,
+  from?:{cursor:SyncCursor;events:GoogleCalendarEvent[]},
+):Promise<CalendarRead>{
   if(!isOAuthToken(accessToken))throw new Error("无效的 Google 日历访问令牌。");
-  const query=new URLSearchParams({singleEvents:"true",showDeleted:"false",orderBy:"startTime",maxResults:"250",
-    timeMin:new Date(now.getTime()-30*dayMs).toISOString(),timeMax:new Date(now.getTime()+90*dayMs).toISOString(),
-    fields:"nextPageToken,items(id,summary,status,start(date,dateTime),end(date,dateTime))"});
-  const tokens=new Set<string>(),events=new Map<string,GoogleCalendarEvent>();
+  const anchor=from?Date.parse(from.cursor.anchor):now.getTime();
+  // Round out to whole seconds; Google ignores fractional seconds on these bounds.
+  const base=Math.floor(anchor/1000)*1000;
+  const min=new Date(base-30*dayMs).toISOString(),max=new Date(base+90*dayMs).toISOString();
+  const query=new URLSearchParams({singleEvents:"true",showDeleted:"true",maxResults:"250",
+    fields:"nextPageToken,nextSyncToken,items(id,summary,status,recurringEventId,recurrence,originalStartTime,start(date,dateTime),end(date,dateTime))",
+    ...(from?{syncToken:from.cursor.token}:{timeMin:min,timeMax:max})});
+  const tokens=new Set<string>(),events=new Map((from?.events??[]).map(e=>[e.id,e]));
   for(let page=0;page<12;page++){
+    signal.throwIfAborted();
     const url=new URL(eventEndpoint);url.search=query.toString();
     let res:Response;
     try{
@@ -49,6 +62,7 @@ export async function fetchGooglePrimaryCalendar(
     }catch{throw new Error("无法读取 Google 日历，请检查网络后手动重试。");}
     if(!res.ok){
       await res.body?.cancel().catch(()=>undefined);
+      if(res.status===410&&from)throw new GoogleCursorExpired();
       if(res.status===401)throw new GoogleAuthorizationExpired();
       if(res.status===429)throw new Error("Google 日历请求受到限流，请稍后手动重试。");
       if(res.status===403)throw new Error("Google 未允许读取日历。请检查 Calendar API 和应用授权。");
@@ -59,21 +73,51 @@ export async function fetchGooglePrimaryCalendar(
       throw new Error("Google 日历返回了无效页面，已保留旧快照。");
     for(const item of (raw.items as unknown[]|undefined)??[]){
       const e=record(item);
-      if(e?.status==="cancelled")continue;
+      if(e?.status==="cancelled"){
+        if(!from)continue;
+        // Only known single-event tombstones are safe to apply locally. An
+        // unknown ID could identify a recurring series rather than an instance.
+        if(!eventId(e.id)||!events.has(e.id)||e.recurringEventId!==undefined||e.originalStartTime!==undefined||
+          e.recurrence!==undefined)throw new GoogleFullRefreshRequired();
+        events.delete(e.id);
+        continue;
+      }
       const start=record(e?.start),end=record(e?.end);
       const allDay=start?.date!==undefined||end?.date!==undefined;
+      if(from&&(allDay||e?.recurringEventId!==undefined||e?.originalStartTime!==undefined||e?.recurrence!==undefined)){
+        // Let Google project recurrence exceptions and all-day boundaries
+        // using the calendar's authoritative timezone and series rules.
+        throw new GoogleFullRefreshRequired();
+      }
       const event=allDay?eventOf(e?.id,e?.summary,start?.date,end?.date,true):
         eventOf(e?.id,e?.summary,start?.dateTime,end?.dateTime,false);
       if(!event)throw new Error("Google 返回了一条无法安全读取的日程，已保留旧快照。");
+      // Delta requests cannot send time bounds. A moved event can disappear
+      // from the cached interval without being deleted on Google.
+      if(from&&(event.end<=min||event.start>=max)){events.delete(event.id);continue;}
       events.set(event.id,event);
-      if(events.size>maxEvents)throw new Error("Google 日历超过本机同步上限，已保留旧快照。");
+      if(events.size>maxEvents){
+        if(from)throw new GoogleFullRefreshRequired();
+        throw new Error("Google 日历超过本机同步上限，已保留旧快照。");
+      }
     }
     const next=raw.nextPageToken;
-    if(next===undefined)return [...events.values()].sort((a,b)=>a.start.localeCompare(b.start)||a.id.localeCompare(b.id));
+    if(next===undefined){
+      if(from&&!isOAuthToken(raw.nextSyncToken))
+        throw new Error("Google 日历未返回新的增量游标，已保留旧快照。");
+      const cursor=isOAuthToken(raw.nextSyncToken)?{token:raw.nextSyncToken,anchor:new Date(base).toISOString()}:null;
+      return {cursor,events:[...events.values()].sort((a,b)=>a.start.localeCompare(b.start)||a.id.localeCompare(b.id))};
+    }
     if(!isOAuthToken(next)||tokens.has(next))throw new Error("Google 日历分页异常，已保留旧快照。");
     tokens.add(next);query.set("pageToken",next);
   }
+  if(from)throw new GoogleFullRefreshRequired();
   throw new Error("Google 日历分页超过本机同步上限，已保留旧快照。");
+}
+export async function fetchGooglePrimaryCalendar(
+  accessToken:string,now:Date,signal:AbortSignal,transport:GoogleTransport,
+):Promise<GoogleCalendarEvent[]>{
+  return (await readGooglePrimaryCalendar(accessToken,now,signal,transport)).events;
 }
 
 interface SavedGoogleCalendar {
@@ -81,6 +125,9 @@ interface SavedGoogleCalendar {
   refreshToken:string|null;
   syncedAt:string;
   events:GoogleCalendarEvent[];
+  cursor?:SyncCursor|null;
+  lastMode?:"incremental"|"full";
+  requiresFullRefresh?:boolean;
 }
 
 export class GoogleCalendarVault {
@@ -109,7 +156,12 @@ export class GoogleCalendarVault {
         if(!e)throw new Error("invalid cached calendar event");
         return e;
       });
-      return {clientKey:key,refreshToken:token,syncedAt:sync,events};
+      const rawCursor=record(data.cursor),anchor=normalizedTime(rawCursor?.anchor);
+      const cursor=anchor&&isOAuthToken(rawCursor?.token)?{token:rawCursor.token,anchor}:null;
+      const lastMode=data.lastMode==="full"||data.lastMode==="incremental"?data.lastMode:undefined;
+      const requiresFullRefresh=data.requiresFullRefresh===true;
+      return {clientKey:key,refreshToken:token,syncedAt:sync,events:requiresFullRefresh?[]:events,
+        cursor:requiresFullRefresh?null:cursor,lastMode,requiresFullRefresh};
     }catch{throw new Error("无法解密 Google 日历快照，可以断开本机连接后重试。");}
   }
   async save(state:SavedGoogleCalendar){
@@ -138,10 +190,14 @@ export class GoogleCalendarService {
   private snapshot(state:SavedGoogleCalendar|null):GoogleCalendarSnapshot{
     const configured=!!this.client;
     const valid=!!state&&!!this.client&&googleClientKey(this.client)===state.clientKey;
-    return {configured,connected:valid&&!!state?.refreshToken&&!this.expired,
-      issue:state&&!valid?"configuration-changed":(this.expired||valid&&!state.refreshToken)?"authorization-expired":null,
-      syncedAt:valid&&!this.expired&&state?.refreshToken?state.syncedAt:null,
-      events:valid&&!this.expired&&state?.refreshToken?state.events:[]};
+    const connected=valid&&!!state?.refreshToken&&!this.expired;
+    const visible=connected&&!state?.requiresFullRefresh;
+    return {configured,connected,
+      issue:state&&!valid?"configuration-changed":(this.expired||valid&&!state.refreshToken)?"authorization-expired":
+        connected&&state?.requiresFullRefresh?"snapshot-expired":null,
+      syncedAt:visible?state?.syncedAt??null:null,
+      events:visible?state?.events??[]:[],
+      syncMode:visible?state?.lastMode??null:null};
   }
   async status():Promise<GoogleCalendarSnapshot>{
     if(this.disconnecting)return this.disconnecting;
@@ -172,7 +228,7 @@ export class GoogleCalendarService {
         throw new Error("请先连接 Google 日历。");
       try{
         const credentials=await exchangeGoogleToken(client,{refreshToken:stored.refreshToken},signal,this.transport);
-        return await this.collect(client,credentials,signal);
+        return await this.collect(client,credentials,signal,stored);
       }catch(error){
         if(error instanceof GoogleAuthorizationExpired&&!signal.aborted){
           this.expired=true;
@@ -182,13 +238,30 @@ export class GoogleCalendarService {
       }
     });
   }
-  private async collect(client:GoogleDesktopClient,credentials:{accessToken:string;refreshToken:string},signal:AbortSignal){
+  private async collect(client:GoogleDesktopClient,credentials:{accessToken:string;refreshToken:string},signal:AbortSignal,
+    previous?:SavedGoogleCalendar){
     signal.throwIfAborted();
-    const now=this.now();
+    const now=this.now(),clientKey=googleClientKey(client);
     const syncSignal=AbortSignal.any([signal,AbortSignal.timeout(90_000)]);
-    const events=await fetchGooglePrimaryCalendar(credentials.accessToken,now,syncSignal,this.transport);
+    const base=previous?.cursor;
+    const age=base?now.getTime()-Date.parse(base.anchor):Infinity;
+    let read:CalendarRead|undefined,lastMode:"incremental"|"full"="full";
+    if(previous&&base&&!previous.requiresFullRefresh&&age>=0&&age<dayMs){
+      try{
+        read=await readGooglePrimaryCalendar(credentials.accessToken,now,syncSignal,this.transport,{cursor:base,events:previous.events});
+        lastMode="incremental";
+      }catch(error){
+        if(error instanceof GoogleCursorExpired){
+          // A 410 can indicate changed access. Do not show an old snapshot
+          // if rebuilding fails. Retain the encrypted connection for retry.
+          await this.vault.save({clientKey,refreshToken:credentials.refreshToken,syncedAt:previous.syncedAt,
+            events:[],cursor:null,requiresFullRefresh:true});
+        }else if(!(error instanceof GoogleFullRefreshRequired))throw error;
+      }
+    }
+    read??=await readGooglePrimaryCalendar(credentials.accessToken,now,syncSignal,this.transport);
     signal.throwIfAborted();
-    const saved={clientKey:googleClientKey(client),refreshToken:credentials.refreshToken,syncedAt:now.toISOString(),events};
+    const saved={clientKey,refreshToken:credentials.refreshToken,syncedAt:now.toISOString(),...read,lastMode};
     await this.vault.save(saved);
     signal.throwIfAborted();
     this.expired=false;
