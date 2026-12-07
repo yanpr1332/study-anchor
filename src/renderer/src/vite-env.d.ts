@@ -36,6 +36,7 @@ import type {
   MailDraftSaveInput, MailSavedDraft, MailConfirmResult, MailSubmission, MailReconcileChoice,
 } from "../../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../../shared/mail-ai";
+import type {MailTriageMutation,MailTriageNote,MailTriageSource} from "../../shared/mail-triage-note";
 import type {RecoveryPreview,RecoveryResult,RecoveryConfirmation} from "../../shared/recovery-model";
 import type { MailCandidate, MailCandidateChoice, MailCandidateChoiceResult } from "../../shared/mail-candidates";
 
@@ -132,6 +133,8 @@ declare global {
         status: () => Promise<MailSyncState>;
         inboxAIStatus: () => Promise<MailInboxAIStatus | null>;
         setInboxAI: (input: MailInboxAIStatus) => Promise<MailInboxAIStatus>;
+        readTriage:(source:MailTriageSource)=>Promise<MailTriageNote|null>;
+        writeTriage:(input:MailTriageMutation)=>Promise<MailTriageNote|null>;
         connect: (input: CampusMailConnectInput) => Promise<MailSyncState>;
         list: () => Promise<MailRecord[]>;
         folders: () => Promise<MailFolderChoice[]>;

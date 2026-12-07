@@ -1746,6 +1746,14 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return campusMail().inboxAIStatus();
   });
+  handle(IPC_CHANNELS.mailTriageRead,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return mailAIInbox().readTriage(input);
+  });
+  handle(IPC_CHANNELS.mailTriageWrite,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return mailAIInbox().writeTriage(input);
+  });
   handle(IPC_CHANNELS.mailInboxAISet, (event, input: unknown) => {
     requireTrustedSender(event);
     const result=mailAIInbox().setInboxAI(input);
@@ -3011,7 +3019,12 @@ app.whenReady().then(async () => {
       for (const window of BrowserWindow.getAllWindows()) {
         if (!window.isDestroyed()) window.webContents.send(MAIL_SYNC_UPDATED);
       }
-    }, mailDraftVault, mailSubmissions);
+    }, mailDraftVault, mailSubmissions,{
+      isAsyncEncryptionAvailable:async()=>await safeStorage.isAsyncEncryptionAvailable()&&
+        (process.platform!=="linux"||safeStorage.getSelectedStorageBackend()!=="basic_text"),
+      encryptStringAsync:value=>safeStorage.encryptStringAsync(value),
+      decryptStringAsync:value=>safeStorage.decryptStringAsync(value),
+    });
     store.purgeExpiredHiddenCanvasTasks();
     canvasSync = new CanvasSyncService(store, selectedCanvasApi, () => {
       const state=canvasSync?.snapshot();

@@ -38,6 +38,7 @@ import type {
   MailDraftSaveInput, MailSavedDraft, MailConfirmResult, MailSubmission, MailReconcileChoice,
 } from "../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../shared/mail-ai";
+import type {MailTriageMutation,MailTriageNote,MailTriageSource} from "../shared/mail-triage-note";
 import type {RecoveryPreview,RecoveryResult,RecoveryConfirmation} from "../shared/recovery-model";
 import type { MailCandidate, MailCandidateChoice, MailCandidateChoiceResult } from "../shared/mail-candidates";
 
@@ -157,6 +158,8 @@ const desktopApi = Object.freeze({
     status: () => ipcRenderer.invoke(IPC_CHANNELS.mailStatus) as Promise<MailSyncState>,
     inboxAIStatus: () => ipcRenderer.invoke(IPC_CHANNELS.mailInboxAIStatus) as Promise<MailInboxAIStatus | null>,
     setInboxAI: (input: MailInboxAIStatus) => ipcRenderer.invoke(IPC_CHANNELS.mailInboxAISet, input) as Promise<MailInboxAIStatus>,
+    readTriage:(source:MailTriageSource)=>ipcRenderer.invoke(IPC_CHANNELS.mailTriageRead,source) as Promise<MailTriageNote|null>,
+    writeTriage:(input:MailTriageMutation)=>ipcRenderer.invoke(IPC_CHANNELS.mailTriageWrite,input) as Promise<MailTriageNote|null>,
     connect: (input: CampusMailConnectInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailConnect, input) as Promise<MailSyncState>,
     list: () => ipcRenderer.invoke(IPC_CHANNELS.mailList) as Promise<MailRecord[]>,

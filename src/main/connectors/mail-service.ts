@@ -11,8 +11,11 @@ import {deriveForward,deriveReplyAll} from "./mail-derived-draft";
 import { ImapInboxReader } from "./mail-imap";
 import { SmtpSender,createMailMessageId,isOwnMailMessageId } from "./mail-smtp";
 import { CampusMailVault } from "./mail-vault";
-import { CampusMailStore } from "./mail-store";
+import { CampusMailStore, mailTriageBinding } from "./mail-store";
 import { CampusMailDraftVault } from "./mail-drafts";
+import type {EncryptionProvider} from "./canvas-credentials";
+import {parseMailTriage} from "../../shared/mail-ai";
+import {parseMailTriageMutation,parseMailTriageSource,type MailTriageNote,type MailTriageSource} from "../../shared/mail-triage-note";
 import {MailSubmissionLedger,submissionFingerprint} from "./mail-submission-ledger";
 import { MAIL_INCOMING_EXTENSIONS, saveIncomingMailFile, validIncomingMailDestination } from "./mail-incoming-save";
 import {recoverMailAttachment, stageMailAttachment, type StagedMailAttachment} from "./mail-attachments";
@@ -56,6 +59,7 @@ export class CampusMailService {
     private readonly notify: () => void = () => {},
     private readonly drafts: CampusMailDraftVault | null = null,
     private readonly submissions: Pick<MailSubmissionLedger,"begin"|"settle"|"list"|"reconcile"> | null = null,
+    private readonly triageCrypto: EncryptionProvider|null=null,
   ) {}
 
   snapshot(): MailSyncState {
@@ -361,6 +365,58 @@ export class CampusMailService {
   async list(): Promise<MailRecord[]> {
     const saved=await this.vault.load();
     return saved ? this.store.list(saved.email) : [];
+  }
+
+  private async triageGuard(source:MailTriageSource):Promise<()=>void>{
+    const generation=this.generation;
+    const saved=await this.vault.load();
+    const verify=()=>{
+      if(generation!==this.generation||saved?.email!==source.account||
+        !this.state.connected||this.state.email!==source.account)
+        throw Error("邮箱已断开或切换，请重新打开邮件。");
+    };
+    verify();
+    return verify;
+  }
+
+  async readTriage(raw:unknown):Promise<MailTriageNote|null>{
+    const source=parseMailTriageSource(raw),verify=await this.triageGuard(source);
+    const stored=this.store.readTriage(source);
+    if(!stored)return null;
+    let triage:MailTriageNote["triage"]=null;
+    try{
+      if(this.triageCrypto&&await this.triageCrypto.isAsyncEncryptionAvailable()){
+        const decrypted=await this.triageCrypto.decryptStringAsync(Buffer.from(stored.ciphertext));
+        const item=JSON.parse(decrypted.result);
+        if(item?.binding===mailTriageBinding(source)&&item?.revision===stored.revision)
+          triage=parseMailTriage(item.triage);
+      }
+    }catch{/* Unreadable local data is not silently replaced; user can delete it. */}
+    verify();
+    if(this.store.readTriage(source)?.revision!==stored.revision)
+      throw Error("本机整理已经修改，请重新打开。");
+    return {revision:stored.revision,triage};
+  }
+
+  async writeTriage(raw:unknown):Promise<MailTriageNote|null>{
+    const {source,revision,triage}=parseMailTriageMutation(raw),verify=await this.triageGuard(source);
+    if(!triage){
+      this.store.writeTriage(source,revision,null);
+      return null;
+    }
+    if(!this.triageCrypto||!await this.triageCrypto.isAsyncEncryptionAvailable())
+      throw Error("系统加密不可用，未保存邮件整理结果。");
+    verify();
+    const next=randomUUID();
+    let ciphertext:Buffer;
+    try{
+      ciphertext=await this.triageCrypto.encryptStringAsync(JSON.stringify({
+        binding:mailTriageBinding(source),revision:next,triage,
+      }));
+    }catch{throw Error("无法使用系统加密，未保存邮件整理结果。");}
+    verify();
+    this.store.writeTriage(source,revision,{revision:next,ciphertext});
+    return {revision:next,triage};
   }
 
   async disconnect():Promise<void> {

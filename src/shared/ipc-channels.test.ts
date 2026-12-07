@@ -250,6 +250,8 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "mail:status",
       "mail:inbox-ai-status",
       "mail:inbox-ai-set",
+      "mail:triage-read",
+      "mail:triage-write",
       "mail:sync-now",
       "mail:sync-updated",
       "notion-import:cancel","notion-import:columns","notion-import:commit","notion-import:connect",
@@ -302,7 +304,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
   it("preserves all mail and cloud handlers without overlap", () => {
     const all = Object.values(IPC_CHANNELS);
     expect(new Set(all).size).toBe(all.length);
-    expect(all.filter((name) => name.startsWith("mail:"))).toHaveLength(38);
+    expect(all.filter((name) => name.startsWith("mail:"))).toHaveLength(40);
     expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(69);
     expect(all.filter(name=>name.startsWith("cloud:file-"))).toHaveLength(7);
   });

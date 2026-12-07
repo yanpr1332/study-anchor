@@ -215,6 +215,8 @@ export const IPC_CHANNELS = {
   mailStatus: "mail:status",
   mailInboxAIStatus: "mail:inbox-ai-status",
   mailInboxAISet: "mail:inbox-ai-set",
+  mailTriageRead: "mail:triage-read",
+  mailTriageWrite: "mail:triage-write",
   mailConnect: "mail:connect",
   mailList: "mail:list",
   mailFolders: "mail:folders",
