@@ -1,6 +1,6 @@
 import AIProjectFolderQuestion from "./AIProjectFolderQuestion";
 import {useEffect,useRef,useState} from "react";
-import type {AIProjectFolderExcerpt,AIProjectFolderView} from "../../shared/ai-project-folder-model";
+import type {AIProjectFolderExcerpt,AIProjectFolderView,AIProjectLocalSource} from "../../shared/ai-project-folder-model";
 
 export default function AIProjectFolderPanel({projectId}:{projectId:string}){
   const [grant,setGrant]=useState<AIProjectFolderView|null>(null);
@@ -24,11 +24,11 @@ export default function AIProjectFolderPanel({projectId}:{projectId:string}){
   },[grant]);
   if(!folders)return null;
 
-  async function choose(){
+  async function choose(source:AIProjectLocalSource){
     const id=++current.current;
     setBusy(true);setError("");setExcerpt(null);
     try{
-      const selected=await folders!.choose(projectId);
+      const selected=await folders!.choose(projectId,source);
       if(id===current.current)setGrant(selected);
     }catch(e){if(id===current.current)setError(e instanceof Error?e.message:"无法选择文件夹。");}
     finally{if(id===current.current)setBusy(false);}
@@ -52,19 +52,22 @@ export default function AIProjectFolderPanel({projectId}:{projectId:string}){
   }
 
   return <div className="actual-focus-list" aria-label="本机文件夹权限">
-    <h3>本机文件夹（仅本机预览）</h3>
+    <h3>本机文件夹和 Git 仓库（只读）</h3>
     <p className="privacy-note">仅当前项目、当前窗口有效，30 分钟自动失效。只列出所选目录第一层的 TXT/Markdown；点击文件后才读取正文。默认不会发给模型、同步或修改原件。只有主动选段并逐次确认才可用于模型问答。</p>
+    <p className="privacy-note">Git 仓库需另选要授权的文件，不读取 Git 元数据，不连接远程。新授权会替换当前授权。</p>
     <div className="button-row">
       <button type="button" className="secondary-button" disabled={busy}
-        onClick={()=>void choose()}>{grant?"重新选择文件夹":"选择并授权文件夹"}</button>
-      {(grant||busy)&&<button type="button" className="secondary-button" onClick={()=>void revoke()}>撤销文件夹权限</button>}
+        onClick={()=>void choose("folder")}>选择并授权普通文件夹</button>
+      <button type="button" className="secondary-button" disabled={busy}
+        onClick={()=>void choose("git")}>选择 Git 仓库与文件</button>
+      {(grant||busy)&&<button type="button" className="secondary-button" onClick={()=>void revoke()}>撤销本机文件权限</button>}
     </div>
     {grant&&<>
-      <p>当前文件夹：{grant.label} · 有效至 {new Date(grant.expiresAt).toLocaleTimeString("zh-CN")}</p>
+      <p>{grant.source==="git"?"当前 Git 仓库":"当前文件夹"}：{grant.label} · 有效至 {new Date(grant.expiresAt).toLocaleTimeString("zh-CN")}</p>
       {grant.files.length>0?<ul className="planned-day-list">{grant.files.map(f=><li key={f.id}>
         <button type="button" className="small-button" disabled={busy} onClick={()=>void read(f.id)}>{f.name}</button>
         <span>{f.bytes} 字节</span>
-      </li>)}</ul>:<p className="empty-state">在所选文件夹第一层没有符合条件的文件。</p>}
+      </li>)}</ul>:<p className="empty-state">当前没有可预览的文件。</p>}
     </>}
     {excerpt&&<AIProjectFolderQuestion key={excerpt.fileId} projectId={projectId} fileId={excerpt.fileId} excerpt={excerpt}/>}
     {error&&<p role="alert">{error}</p>}

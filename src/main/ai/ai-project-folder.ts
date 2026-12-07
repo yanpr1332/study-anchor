@@ -1,7 +1,7 @@
 import {randomUUID} from "node:crypto";
 import {constants,type BigIntStats} from "node:fs";
 import {lstat,open,opendir,realpath} from "node:fs/promises";
-import {basename,dirname,extname,join,normalize,parse,resolve} from "node:path";
+import {basename,dirname,extname,join,normalize,parse,relative,resolve,sep} from "node:path";
 import {TextDecoder} from "node:util";
 import {parseAIProjectId} from "../../shared/ai-project-model";
 import type {AIProjectFolderExcerpt,AIProjectFolderFile,AIProjectFolderView} from "../../shared/ai-project-folder-model";
@@ -14,8 +14,8 @@ const noGrant="本机文件夹权限已撤销、过期或不属于此项目。";
 const folderChanged="已授权的文件夹已变化，请重新选择。";
 const unsafeFile="文件已变化或不在有效授权范围内，请重新选择文件夹。";
 const noProject="请选择一个未归档的 AI 项目。";
-type ScopedFile=AIProjectFolderFile&{entry:BigIntStats};
-type FolderGrant={owner:number;root:string;stat:BigIntStats;expires:number;files:ScopedFile[]};
+type ScopedFile=AIProjectFolderFile&{entry:BigIntStats;parts?:string[]};
+type FolderGrant={owner:number;root:string;stat:BigIntStats;expires:number;files:ScopedFile[];gitMarker?:BigIntStats};
 
 function samePath(a:string,b:string):boolean{
   const a1=normalize(a),b1=normalize(b);
@@ -27,11 +27,80 @@ const stableFile=(expected:BigIntStats,current:BigIntStats)=>current.isFile()&&!
 const supported=(name:string)=>name.length<=200&&!name.startsWith(".")&&!/[\\/:\x00-\x1f\x7f]/.test(name)&&
   [".txt",".md",".markdown"].includes(extname(name).toLowerCase());
 
-async function assertRoot(grant:Pick<FolderGrant,"root"|"stat">){
+export const PROJECT_GIT_EXTENSIONS=[
+  "txt","md","markdown","ts","tsx","js","jsx","mjs","cjs","py","rs","go","java","kt","c","h","cpp","cs","css",
+];
+const gitInvalid="请选择普通 Git 工作区的根目录；不支持工作树链接、子模块根或裸仓库。";
+const gitSelectionInvalid="只能选择仓库中明确选定的普通文本或源文件；不读取链接、嵌套仓库、隐藏路径或常见凭据文件。";
+
+async function gitMarker(root:string):Promise<BigIntStats>{
+  try{
+    const marker=join(root,".git"),stat=await lstat(marker,{bigint:true});
+    if(!stat.isDirectory()||stat.isSymbolicLink()||stat.ino===0n||
+      !samePath(await realpath(marker),marker))throw Error();
+    // Check only filesystem types. Do not open HEAD, parse config, or invoke Git.
+    const head=await lstat(join(marker,"HEAD"),{bigint:true});
+    const objects=await lstat(join(marker,"objects"),{bigint:true});
+    if(!head.isFile()||head.isSymbolicLink()||!objects.isDirectory()||objects.isSymbolicLink())throw Error();
+    const after=await lstat(marker,{bigint:true});
+    if(!sameObject(stat,after))throw Error();
+    return stat;
+  }catch{throw Error(gitInvalid);}
+}
+
+async function gitPath(root:string,parts:string[]):Promise<string>{
+  if(parts.length<1||parts.length>12||parts.some(p=>p.length>200||p.startsWith(".")||
+    /[\\/:\x00-\x1f\x7f]/.test(p)||/[. ]$/.test(p)||
+    /(^|[-_.])(secret[s]?|credential[s]?|password[s]?|token[s]?)([-_.]|$)/i.test(p)||
+    /^(?:id_(?:rsa|ecdsa|ed25519|dsa)|node_modules|vendor|con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p)))throw Error(gitSelectionInvalid);
+  const leaf=parts.at(-1)!;
+  if(!PROJECT_GIT_EXTENSIONS.includes(extname(leaf).slice(1).toLowerCase()))throw Error(gitSelectionInvalid);
+  let parent=root;
+  for(const part of parts.slice(0,-1)){
+    parent=join(parent,part);
+    const item=await lstat(parent,{bigint:true});
+    if(!item.isDirectory()||item.isSymbolicLink()||!samePath(await realpath(parent),parent))throw Error(gitSelectionInvalid);
+    // Do not implicitly extend this grant across a nested repository boundary.
+    try{await lstat(join(parent,".git"));throw Error(gitSelectionInvalid);}
+    catch(error){if((error as NodeJS.ErrnoException).code!=="ENOENT")throw Error(gitSelectionInvalid);}
+  }
+  return join(parent,leaf);
+}
+
+async function selectGitFiles(
+  path:string, pick:(canonicalRoot:string)=>Promise<string[]|null>,
+):Promise<Pick<FolderGrant,"root"|"stat"|"files"|"gitMarker">|null>{
+  if(!localAbsolute(path)||path.length>4096)throw Error(gitInvalid);
+  const root=resolve(path),stat=await lstat(root,{bigint:true});
+  if(samePath(root,parse(root).root)||!stat.isDirectory()||stat.isSymbolicLink()||
+    !samePath(await realpath(root),root)||root.slice(parse(root).root.length).split(sep).some(x=>x.startsWith(".")))throw Error(gitInvalid);
+  const marker=await gitMarker(root);
+  const picked=await pick(root);
+  if(!picked)return null;
+  if(!picked.length||picked.length>20)throw Error("每次明确选择 1 至 20 个本机文件。");
+  const grant={root,stat,gitMarker:marker};
+  await assertRoot(grant);
+  const result:ScopedFile[]=[];
+  for(const file of picked){
+    if(!localAbsolute(file)||file.length>4096)throw Error(gitSelectionInvalid);
+    const absolute=resolve(file),parts=relative(root,absolute).split(sep);
+    const full=await gitPath(root,parts);
+    if(!samePath(full,absolute)||!samePath(await realpath(full),full))throw Error(gitSelectionInvalid);
+    const info=await lstat(full,{bigint:true});
+    if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1n||info.ino===0n||
+      info.size>BigInt(maxFileBytes)||result.some(x=>sameObject(x.entry,info)))throw Error(gitSelectionInvalid);
+    result.push({id:randomUUID(),name:parts.join("/"),bytes:Number(info.size),entry:info,parts});
+  }
+  await assertRoot(grant);
+  return {...grant,files:result};
+}
+
+async function assertRoot(grant:Pick<FolderGrant,"root"|"stat"|"gitMarker">){
   try{
     const current=await lstat(grant.root,{bigint:true});
     if(!current.isDirectory()||current.isSymbolicLink()||!sameObject(grant.stat,current)||
-      !samePath(await realpath(grant.root),grant.root))throw Error(folderChanged);
+      !samePath(await realpath(grant.root),grant.root)||
+      (grant.gitMarker&&!sameObject(grant.gitMarker,await gitMarker(grant.root))))throw Error(folderChanged);
   }catch{throw Error(folderChanged);}
 }
 
@@ -65,10 +134,11 @@ async function scanSelectedRoot(path:string):Promise<Pick<FolderGrant,"root"|"st
 
 async function readScopedFile(grant:FolderGrant,file:ScopedFile):Promise<string>{
   await assertRoot(grant);
-  const full=join(grant.root,file.name);
-  if(!supported(file.name)||!samePath(dirname(full),grant.root))throw Error(unsafeFile);
+  const filePath=()=>grant.gitMarker&&file.parts?gitPath(grant.root,file.parts):Promise.resolve(join(grant.root,file.name));
   let handle:Awaited<ReturnType<typeof open>>|undefined;
   try{
+    const full=await filePath();
+    if(!grant.gitMarker&&(!supported(file.name)||!samePath(dirname(full),grant.root)))throw Error(unsafeFile);
     if(!samePath(await realpath(full),full)||!stableFile(file.entry,await lstat(full,{bigint:true})))throw Error(unsafeFile);
     handle=await open(full,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
     // Verify the opened object, not just the pathname. A renamed directory
@@ -82,7 +152,8 @@ async function readScopedFile(grant:FolderGrant,file:ScopedFile):Promise<string>
       offset+=result.bytesRead;
     }
     if(offset!==file.bytes||!stableFile(file.entry,await handle.stat({bigint:true}))||
-      !stableFile(file.entry,await lstat(full,{bigint:true}))||!samePath(await realpath(full),full))throw Error(unsafeFile);
+      !stableFile(file.entry,await lstat(full,{bigint:true}))||!samePath(await realpath(full),full)||
+      !samePath(await filePath(),full))throw Error(unsafeFile);
     await assertRoot(grant);
     const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,offset));
     if(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text))throw Error(unsafeFile);
@@ -106,7 +177,7 @@ export class AIProjectFolders {
     for(const [id,g] of this.grants)if(g.expires<=this.now()||!this.active(id))this.invalidate(id);
   }
   private info(grant:FolderGrant):AIProjectFolderView{
-    return {label:basename(grant.root).replace(/[\x00-\x1f\x7f]/g," "),expiresAt:new Date(grant.expires).toISOString(),
+    return {...(grant.gitMarker?{source:"git" as const}:{}),label:basename(grant.root).replace(/[\x00-\x1f\x7f]/g," "),expiresAt:new Date(grant.expires).toISOString(),
       files:grant.files.map(({id,name,bytes})=>({id,name,bytes}))};
   }
   status(owner:number,raw:unknown):AIProjectFolderView|null{
@@ -114,7 +185,8 @@ export class AIProjectFolders {
     const grant=this.grants.get(id);
     return grant?.owner===owner?this.info(grant):null;
   }
-  async choose(owner:number,raw:unknown,pick:()=>Promise<string|null>):Promise<AIProjectFolderView|null>{
+  async choose(owner:number,raw:unknown,pick:()=>Promise<string|null>,
+    pickGitFiles?:(root:string)=>Promise<string[]|null>):Promise<AIProjectFolderView|null>{
     const id=this.validate(raw);this.cleanup();
     if(this.choosing.has(id))throw Error("已打开文件夹选择器。");
     if(this.choosing.size>=maxActiveGrants||(!this.grants.has(id)&&this.grants.size>=maxActiveGrants))
@@ -125,7 +197,17 @@ export class AIProjectFolders {
       const dir=await pick();
       if(!dir)return this.status(owner,id);
       if(this.choosing.get(id)!==pickState||!this.active(id))throw Error(noGrant);
-      const scanned=await scanSelectedRoot(dir);
+      let scanned;
+      try{
+        scanned=pickGitFiles?await selectGitFiles(dir,root=>{
+          if(this.choosing.get(id)!==pickState||!this.active(id))throw Error(noGrant);
+          return pickGitFiles(root);
+        }):await scanSelectedRoot(dir);
+      }catch(error){
+        if(pickGitFiles&&(error as NodeJS.ErrnoException).code)throw Error(gitSelectionInvalid);
+        throw error;
+      }
+      if(!scanned)return this.status(owner,id);
       if(this.choosing.get(id)!==pickState||!this.active(id))throw Error(noGrant);
       if(!this.grants.has(id)&&this.grants.size>=maxActiveGrants)
         throw Error("本机文件夹授权已达上限，请先撤销不用的授权。");

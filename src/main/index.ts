@@ -1,7 +1,7 @@
 import {JAccountTimetable} from "./connectors/jaccount-timetable";
 import {AIProjectFolderQuestion} from "./ai/ai-project-folder-question";
 import {parseAIProjectId} from "../shared/ai-project-model";
-import {AIProjectFolders} from "./ai/ai-project-folder";
+import {AIProjectFolders,PROJECT_GIT_EXTENSIONS} from "./ai/ai-project-folder";
 import {NotionImportService,NotionVault,notionLocalId} from "./connectors/notion-import";
 import {outlookCalendarService,outlookDesktopClient} from "./connectors/outlook-calendar";
 import {GoogleCalendarService,GoogleCalendarVault} from "./connectors/google-calendar";
@@ -869,17 +869,26 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.aiProjectFolderStatus,(event,id:unknown)=>{
     requireTrustedSender(event);return aiProjectFolders.status(event.sender.id,id);
   });
-  handle(IPC_CHANNELS.aiProjectFolderChoose,(event,id:unknown)=>{
+  handle(IPC_CHANNELS.aiProjectFolderChoose,(event,id:unknown,source:unknown="folder")=>{
     requireTrustedSender(event);
+    if(source!=="folder"&&source!=="git")throw Error("无效的本机授权来源。");
     const window=BrowserWindow.fromWebContents(event.sender);
     if(!window||window!==mainWindow||window.isDestroyed())throw Error("请在主窗口选择本机文件夹。");
     aiFolderQuestion?.cancel(event.sender.id,parseAIProjectId(id));
     return aiProjectFolders.choose(event.sender.id,id,async()=>{
       const selected=await dialog.showOpenDialog(window,{
-        title:"为当前 AI 项目授权一个本机文件夹（30 分钟，仅预览）",properties:["openDirectory"],
+        title:source==="git"?"选择普通 Git 仓库根目录（下一步再选文件）"
+          :"为当前 AI 项目授权一个本机文件夹（30 分钟，仅预览）",properties:["openDirectory"],
       });
       return selected.canceled||window.isDestroyed()?null:selected.filePaths[0]??null;
-    });
+    },source==="git"?async root=>{
+      const selected=await dialog.showOpenDialog(window,{
+        title:"仅授权这次明确选定的仓库文件（30 分钟，只读）",
+        defaultPath:root,properties:["openFile","multiSelections"],
+        filters:[{name:"可预览的源文件与文本",extensions:PROJECT_GIT_EXTENSIONS}],
+      });
+      return selected.canceled||window.isDestroyed()?null:selected.filePaths;
+    }:undefined);
   });
   handle(IPC_CHANNELS.aiProjectFolderRead,(event,id:unknown,fileId:unknown)=>{
     requireTrustedSender(event);return aiProjectFolders.read(event.sender.id,id,fileId);
