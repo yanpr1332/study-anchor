@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { CanvasAppPrincipal } from "./sjtu-account";
 import type { CanvasHttpAuth } from "./sjtu-http";
 
 export const CANVAS_SESSION_COOKIE = "__Host-sa-canvas";
@@ -105,6 +106,11 @@ export function createSjtuCanvasSessions(database: DatabaseSync, indexKey: Uint8
   }
   return {
     authenticate,
+    isBrowserActive(principal: CanvasAppPrincipal) {
+      const row = database.prepare("SELECT expires_ms FROM canvas_sessions_v1 WHERE session_id=? AND account_id=? AND channel='browser'")
+        .get(principal.sessionId,principal.accountId);
+      return typeof row?.expires_ms === "number" && row.expires_ms > epoch();
+    },
     issueBrowser(accountId: string) {
       const { token, ...session } = mint(accountId, "browser");
       return {...session, setCookie: cookieHeader(token, BROWSER_SECONDS)};

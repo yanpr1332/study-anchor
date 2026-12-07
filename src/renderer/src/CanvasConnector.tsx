@@ -28,6 +28,13 @@ export default function CanvasConnector({ onTasksChanged }: { onTasksChanged: ()
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [pairing, setPairing] = useState<{code:string;expiresAt:string}|null>(null);
+
+  useEffect(()=>{
+    if(!pairing)return;
+    const timer=window.setTimeout(()=>setPairing(null), Math.max(0,Date.parse(pairing.expiresAt)-Date.now()));
+    return ()=>window.clearTimeout(timer);
+  },[pairing]);
 
   useEffect(() => {
     let active = true;
@@ -67,7 +74,7 @@ export default function CanvasConnector({ onTasksChanged }: { onTasksChanged: ()
       const connected = await window.desktop.canvas.connect({ baseUrl, token });
       setStatus(connected.status);
       setCourses(connected.courses);
-      setToken("");setShowReconnect(false);
+      setToken("");setShowReconnect(false);setPairing(null);
       setCourseSettings(await window.desktop.canvas.courseSettings());
       setAssignments([]);
       setCourseId(null);
@@ -86,12 +93,24 @@ export default function CanvasConnector({ onTasksChanged }: { onTasksChanged: ()
     setNotice("");
     try {
       if (action === "open") {
-        await window.desktop.canvas.openManaged();
-        setNotice("在浏览器使用同一 Study Anchor 账号完成授权，再回到这里验证。");
+        setPairing(null);
+        const opened = await window.desktop.canvas.openManaged();
+        setPairing(opened.pairing ?? null);
+        if (opened.pairing) {
+          setStatus({...disconnected,managedAvailable:true});
+          setCourses([]);setCourseSettings([]);setAssignments([]);setCourseId(null);
+          setNotice("只在刚打开的浏览器页面输入本机的配对码。确认后回来验证，配对码五分钟有效。");
+        } else setNotice("在浏览器使用同一 Study Anchor 账号完成授权，再回到这里验证。");
       } else {
         const result = await window.desktop.canvas.verifyManaged();
         setStatus(result.status);
         setCourses(result.courses);
+        setPairing(null);
+        if(result.needsSchoolApproval){
+          setAssignments([]);setCourseId(null);setCourseSettings([]);
+          setNotice("桌面已配对。请在刚打开的浏览器完成学校授权，再回到这里验证并同步。");
+          return;
+        }
         setCourseSettings(await window.desktop.canvas.courseSettings());
         setCourseId(null);
         setAssignments([]);
@@ -162,11 +181,11 @@ export default function CanvasConnector({ onTasksChanged }: { onTasksChanged: ()
     setError("");
     try {
       await window.desktop.canvas.disconnect();
-      setStatus({ ...disconnected, managedAvailable: status.managedAvailable });
+      setStatus({ ...disconnected, managedAvailable: status.managedAvailable });setPairing(null);
       setCourseSettings([]);
       setCourses([]);
       setAssignments([]);
-      setToken("");setShowReconnect(false);
+      setToken("");setShowReconnect(false);setPairing(null);
       setCourseId(null);
       setNotice(official ? "学校授权已撤销，本地已同步任务仍在。" : "Canvas 已断开，本机加密 Token 已删除。本地已同步任务仍在。");
     } catch (reason) {
@@ -213,6 +232,7 @@ export default function CanvasConnector({ onTasksChanged }: { onTasksChanged: ()
                 </button>
               </div>
             )}
+          {pairing && <p className="privacy-note">本机配对码：<strong>{pairing.code}</strong>。不要转发。</p>}
           {status.connected && !showReconnect ? (
             <>
               <p className="help-text">连接方式：{status.mode === "sjtu-managed-oauth" ? "交大 Canvas 学校授权" : "开发者个人 Token（系统加密保存）"}</p>

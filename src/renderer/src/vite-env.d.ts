@@ -1,3 +1,4 @@
+import type { CanvasManagedOpenResult } from "../../shared/canvas-pairing-model";
 import type {JAccountTimetableBridge} from "../../shared/jaccount-timetable";
 import type {MailReplyPrepareInput,MailReplySourceChoice,MailReplySourcePreview,MailReplySuggestion} from "../../shared/mail-ai-reply";
 import type {AIProjectFolderBridge,AIFolderQuestionBridge} from "../../shared/ai-project-folder-model";
@@ -242,8 +243,8 @@ declare global {
       notionImport:NotionBridge;
       canvas: {
         status: () => Promise<CanvasConnectionStatus>;
-        openManaged: () => Promise<{ opened: true }>;
-        verifyManaged: () => Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>;
+        openManaged: () => Promise<CanvasManagedOpenResult>;
+        verifyManaged: () => Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[]; needsSchoolApproval?: true }>;
         connect: (input: CanvasPersonalTokenInput) => Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>;
         courses: () => Promise<CanvasCourse[]>;
         assignments: (courseId: number) => Promise<CanvasAssignment[]>;

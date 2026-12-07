@@ -51,6 +51,8 @@ import { CanvasApi } from "./connectors/canvas-api";
 import { CanvasCredentialVault } from "./connectors/canvas-credentials";
 import { CanvasSyncService, type CanvasReadSource } from "./connectors/canvas-sync";
 import { ManagedCanvasGateway, SJTU_CANVAS } from "./connectors/canvas-gateway";
+import { CanvasDesktopPairing } from "./connectors/canvas-pairing";
+import type { CanvasManagedOpenResult } from "../shared/canvas-pairing-model";
 import { SharedCloudClient } from "./cloud/supabase-client";
 import { WorkspaceRealtimeBridge } from "./cloud/workspace-realtime";
 import {WorkspaceHistoryStore} from "./cloud/workspace-history-store";
@@ -310,14 +312,21 @@ let googleCalendarService:GoogleCalendarService|null=null;
 let canvasVault: CanvasCredentialVault | null = null;
 let canvasSync: CanvasSyncService | null = null;
 // Consume this narrowly scoped, operator-injected credential before spawning children.
-const managedCanvas = (() => {
-  const origin = process.env.STUDY_ANCHOR_CANVAS_GATEWAY_ORIGIN;
+const managedOrigin = process.env.STUDY_ANCHOR_CANVAS_GATEWAY_ORIGIN;
+const initialManaged = (() => {
   const bearer = process.env.STUDY_ANCHOR_CANVAS_GATEWAY_BEARER;
   delete process.env.STUDY_ANCHOR_CANVAS_GATEWAY_BEARER;
-  if (!origin || !bearer) return null;
-  try { return new ManagedCanvasGateway(origin, bearer); }
+  if (!managedOrigin || !bearer) return null;
+  try { return new ManagedCanvasGateway(managedOrigin, bearer); }
   catch { return null; }
 })();
+let managedCanvas = initialManaged;
+const managedPairing = (() => {
+  if (!managedOrigin || initialManaged) return null;
+  try { return new CanvasDesktopPairing(managedOrigin); } catch { return null; }
+})();
+let managedAwaitingSchool = false;
+const managedAvailable = () => managedCanvas !== null || managedPairing !== null;
 let managedCanvasSource: CanvasReadSource | null = null;
 let canvasChanging = false;
 let canvasSourceRevision = 0;
@@ -469,7 +478,7 @@ async function changeCanvasSource<T>(work: () => Promise<T>): Promise<T> {
 
 function managedCanvasStatus(connected: boolean): CanvasConnectionStatus {
   return { connected, baseUrl: SJTU_CANVAS, mode: connected ? "sjtu-managed-oauth" : null,
-    managedAvailable: managedCanvas !== null };
+    managedAvailable: managedAvailable() };
 }
 
 function assertCanvasSource(revision: number): void {
@@ -2042,44 +2051,76 @@ function registerIpcHandlers(): void {
     if (canvasChanging) throw new Error("正在切换 Canvas 连接，请稍后重试。");
     if (managedCanvasSource) return managedCanvasStatus(true);
     const stored = await credentials().load();
-    if (!stored) return { connected: false, baseUrl: null, mode: null, managedAvailable: managedCanvas !== null };
-    return { connected: true, baseUrl: stored.baseUrl, mode: "developer-local-token", managedAvailable: managedCanvas !== null };
+    if (!stored) return { connected: false, baseUrl: null, mode: null, managedAvailable: managedAvailable() };
+    return { connected: true, baseUrl: stored.baseUrl, mode: "developer-local-token", managedAvailable: managedAvailable() };
   });
-  handle(IPC_CHANNELS.canvasManagedOpen, async event => {
+  handle(IPC_CHANNELS.canvasManagedOpen, async (event):Promise<CanvasManagedOpenResult> => {
     requireTrustedSender(event);
-    if (!managedCanvas) throw new Error("尚未配置学校批准的 Canvas 授权服务。");
-    if (canvasChanging) throw new Error("正在切换 Canvas 连接，请稍后重试。");
-    try { await shell.openExternal(managedCanvas.browserEntry()); }
-    catch { throw new Error("无法打开 Canvas 授权浏览器窗口。"); }
-    return { opened: true as const };
+    return changeCanvasSource(async()=>{
+      if (await credentials().load()) throw new Error("请先断开开发者个人 Token，再启用学校授权。");
+      if (managedPairing && !managedAwaitingSchool) {
+        const pairing = await managedPairing.begin();
+        try { await shell.openExternal(managedPairing.approvalPage()); }
+        catch { managedPairing.cancel(); throw new Error("无法打开 Canvas 配对浏览器窗口。"); }
+        managedCanvas = null;
+        managedCanvasSource = null;
+        return { opened: true, pairing };
+      }
+      if (!managedCanvas) throw new Error("尚未配置学校批准的 Canvas 授权服务。");
+      try { await shell.openExternal(managedCanvas.browserEntry()); }
+      catch { throw new Error("无法打开 Canvas 授权浏览器窗口。"); }
+      return { opened: true };
+    });
   });
   handle(IPC_CHANNELS.canvasManagedVerify, async event => {
     requireTrustedSender(event);
-    const gateway = managedCanvas;
-    if (!gateway) throw new Error("尚未配置学校批准的 Canvas 授权服务。");
     const result = await changeCanvasSource(async () => {
       if (await credentials().load()) throw new Error("请先断开开发者个人 Token，再启用学校授权。");
-      const userId = await gateway.connectedAccount();
-      if (userId === null) throw new Error("尚未完成 Canvas 授权，请确认浏览器和桌面使用同一个 Study Anchor 账号。");
+      if (!managedCanvas && managedPairing) {
+        managedCanvas = await managedPairing.claim();
+        if (!managedCanvas) throw new Error("浏览器尚未确认配对，请输入桌面显示的配对码后再试。");
+      }
+      const gateway = managedCanvas;
+      if (!gateway) throw new Error("尚未配置学校批准的 Canvas 授权服务。");
+      let userId: number | null;
+      try { userId = await gateway.connectedAccount(); }
+      catch(error) {
+        if(managedPairing && error instanceof Error && error.message.includes("invalid or expired")) {
+          managedCanvas = null;
+          managedCanvasSource = null;
+          managedAwaitingSchool = false;
+        }
+        throw error;
+      }
+      if (userId === null) {
+        managedAwaitingSchool = true;
+        try { await shell.openExternal(gateway.browserEntry()); }
+        catch { throw new Error("配对已完成，但未能打开 Canvas 授权页。请再次点击浏览器授权。"); }
+        return { status: managedCanvasStatus(false), courses: [], needsSchoolApproval: true as const };
+      }
       const source = gateway.reader(userId);
       const courses = await source.listCourses();
       managedCanvasSource = source;
+      managedAwaitingSchool = false;
       return { status: managedCanvasStatus(true), courses };
     });
-    void coordinator().sync();
+    if (result.status.connected) void coordinator().sync();
     return result;
   });
   handle(IPC_CHANNELS.canvasConnect, async (event, input: unknown) => {
     requireTrustedSender(event);
     if (managedCanvasSource) throw new Error("请先撤销当前学校授权连接。");
     const result = await changeCanvasSource(async () => {
+      managedPairing?.cancel();
+      if(managedPairing)managedCanvas = null;
+      managedAwaitingSchool = false;
       const config = parseCanvasPersonalTokenInput(input);
       const api = new CanvasApi(config.baseUrl, config.token);
       const [courses] = await Promise.all([api.listCourses(),api.getCurrentUserId()]);
       await credentials().save({ baseUrl: api.origin, token: config.token });
       return {
         status: { connected: true, baseUrl: api.origin, mode: "developer-local-token" as const,
-          managedAvailable: managedCanvas !== null },
+          managedAvailable: managedAvailable() },
         courses,
       };
     });
@@ -2161,6 +2202,9 @@ function registerIpcHandlers(): void {
       } else {
         await credentials().clear();
       }
+      managedPairing?.cancel();
+      if(managedPairing)managedCanvas = null;
+      managedAwaitingSchool = false;
       return { disconnected: true };
     });
   });
