@@ -177,6 +177,13 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
     "文件夹中可预览的文件过多，请选择更小的文件夹。","已打开文件夹选择器。",
     "本机文件夹授权已达上限，请先撤销不用的授权。","此项目已有文件预览正在读取。","请在主窗口选择本机文件夹。",
   ]).has(message))return message;
+  if(channel.startsWith("ai:project-folder-question-")&&new Set([
+    "文件选段请求已撤销、过期或与当前项目不符。","文件选段已变化，未按旧预览发送，请重新选择。",
+    "请选中一段文字、填写问题，并单独允许本次外发。","选段不在已预览的文本范围内。",
+    "已有文件选段问答正在处理。","请在主窗口确认文件选段外发。",
+    "选段已发送给服务商，但文件或权限随后变化，未返回答案。请核对用量。",
+    "选段已发送，但服务商返回的格式或引用无效。请核对用量。",
+  ]).has(message))return message;
   if(message==="Untrusted IPC sender")return "请求已被拒绝：调用来源未通过安全验证。";
   if(message==="SMTP send acknowledgement was lost; delivery status is uncertain. Check Sent Mail before sending again")
     return "邮件发送状态不确定：请先检查已发送邮件，避免重复发送。";
