@@ -80,7 +80,7 @@ describe("encrypted campus mail draft lifecycle",()=>{
     const {dir,crypto,drafts}=fixture();
     const store=new CampusMailStore(join(dir,"headers.sqlite"));
     const vault=new CampusMailVault(join(dir,"credentials.enc"),crypto);
-    const sender={send:vi.fn(async()=>undefined)};
+    const sender={send:vi.fn(async()=>({status:"accepted",code:250} as const))};
     const reader={readRecent:vi.fn(async()=>({uidValidity:1,messages:[]}))};
     const service=new CampusMailService(vault,store,reader,sender,()=>{},drafts);
     await service.connect({email:account,username:"student",password:"secret"});

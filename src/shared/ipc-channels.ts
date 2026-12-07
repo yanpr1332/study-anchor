@@ -215,6 +215,8 @@ export const IPC_CHANNELS = {
   mailPickAttachment: "mail:pick-attachment",
   mailRemoveAttachment: "mail:remove-attachment",
   mailCancelCompose: "mail:cancel-compose",
+  mailSubmissions: "mail:submissions",
+  mailSubmissionReconcile: "mail:submission-reconcile",
   mailPrepareSend: "mail:prepare-send",
   mailConfirmSend: "mail:confirm-send",
   mailReadBody: "mail:read-body",

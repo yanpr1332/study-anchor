@@ -4,13 +4,15 @@ import {
   MAIL_ATTACHMENT_MAX_COUNT, MAIL_ATTACHMENT_TOTAL_BYTES, type MailAttachment,
   type CampusMailCredentials, type MailDraft,
   type MailRecord, type MailSendPreview, type MailSyncState,
-  type MailDraftSaveInput, type MailSavedDraft,
+  type MailDraftSaveInput, type MailSavedDraft, type MailConfirmResult,
+  type MailSubmission, type MailReconcileChoice, type MailTransportOutcome,
 } from "../../shared/mail-model";
 import { ImapInboxReader } from "./mail-imap";
-import { SmtpSender } from "./mail-smtp";
+import { SmtpSender,createMailMessageId,isOwnMailMessageId } from "./mail-smtp";
 import { CampusMailVault } from "./mail-vault";
 import { CampusMailStore } from "./mail-store";
 import { CampusMailDraftVault } from "./mail-drafts";
+import {MailSubmissionLedger,submissionFingerprint} from "./mail-submission-ledger";
 import {recoverMailAttachment, stageMailAttachment, type StagedMailAttachment} from "./mail-attachments";
 
 const POLL_MINUTES = 10;
@@ -43,6 +45,7 @@ export class CampusMailService {
     private readonly sender: Pick<SmtpSender,"send"> = new SmtpSender(),
     private readonly notify: () => void = () => {},
     private readonly drafts: CampusMailDraftVault | null = null,
+    private readonly submissions: Pick<MailSubmissionLedger,"begin"|"settle"|"list"|"reconcile"> | null = null,
   ) {}
 
   snapshot(): MailSyncState {
@@ -292,8 +295,34 @@ export class CampusMailService {
       attachments: intent.attachments.map(({summary}) => ({...summary}))};
   }
 
+  async listSubmissions():Promise<MailSubmission[]>{
+    const generation=this.generation;
+    const saved=await this.vault.load();
+    if(!saved||saved.email!==this.state.email)return [];
+    if(!this.submissions)throw Error("本机加密发送记录不可用。");
+    const entries=await this.submissions.list(saved.email);
+    if(generation!==this.generation||saved.email!==this.state.email)throw Error("邮箱授权已变化。");
+    return entries;
+  }
+
+  async reconcileSubmission(id:unknown,choice:unknown,
+    approve:(entry:MailSubmission,choice:MailReconcileChoice)=>Promise<boolean>):Promise<boolean>{
+    if(!this.submissions||!isOwnMailMessageId(id)||(choice!=="observed_by_user"&&choice!=="retry_allowed"))
+      throw Error("无效的发送核对请求。");
+    if(this.sending)throw Error("本次发送尚未结束，请稍等。");
+    const generation=this.generation,account=this.state.email;
+    const entry=(await this.listSubmissions()).find(item=>item.messageId===id&&item.status==="uncertain");
+    if(!account||!entry||generation!==this.generation||account!==this.state.email)
+      throw Error("此记录已变化或不属于当前邮箱。");
+    if(!await approve(entry,choice))return false;
+    if(generation!==this.generation||account!==this.state.email||this.sending)
+      throw Error("邮箱或发送记录已变化，请重新核对。");
+    await this.submissions.reconcile(account,id,choice);
+    return true;
+  }
+
   async confirmSend(id: unknown, owner: number, approve: (preview: MailSendPreview) => Promise<boolean>):
-    Promise<{accepted: true} | {accepted: false}> {
+    Promise<MailConfirmResult> {
     if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid email send confirmation");
     const intent = this.sendIntent;
     if (intent?.owner === owner) this.sendIntent = null; // one use, even on rejection or SMTP errors.
@@ -302,7 +331,7 @@ export class CampusMailService {
     }
     this.sending = true;
     try {
-      if (!await approve(this.preview(intent))) return {accepted: false};
+      if (!await approve(this.preview(intent))) return {kind:"canceled"};
       const check = () => {
         if (intent.generation !== this.generation || intent.revision !== this.revision ||
             intent.from !== this.state.email || intent.expires < Date.now()) {
@@ -314,9 +343,25 @@ export class CampusMailService {
       if (!credentials || credentials.email !== intent.from) throw new Error("Mailbox changed; compose the message again");
       const attachments = await Promise.all(intent.attachments.map(recoverMailAttachment));
       check();
-      await this.sender.send(credentials, intent.draft, attachments);
-      if (this.staged?.owner === owner && this.revision === intent.revision) this.staged = null;
-      return {accepted: true};
+      if(!this.submissions)throw Error("本机加密发送记录不可用；未尝试发送。");
+      const messageId=createMailMessageId();
+      const reserved=await this.submissions.begin(credentials.email,submissionFingerprint(intent.draft,attachments),messageId);
+      let result:MailTransportOutcome;
+      try{check();}
+      catch(error){
+        await this.submissions.settle(credentials.email,messageId,{status:"not_submitted",code:null});
+        throw error;
+      }
+      try{result=await this.sender.send(credentials,intent.draft,attachments,messageId,check);}
+      catch{result={status:"uncertain",code:null};}
+      if(result.status==="accepted"&&this.staged?.owner===owner&&this.revision===intent.revision)this.staged=null;
+      try{
+        return {kind:"result",entry:await this.submissions.settle(credentials.email,messageId,result),recorded:true};
+      }catch{
+        // Do not report failure after a known successful DATA reply. The
+        // persisted pending record still prevents duplicate submission.
+        return {kind:"result",entry:{...reserved,...result},recorded:false};
+      }
     } finally {
       this.sending = false;
     }
