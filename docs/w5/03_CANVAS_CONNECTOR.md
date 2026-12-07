@@ -16,6 +16,8 @@
 
 个人 Token 是开发阶段的单人验证手段，不能要求五名成员各自生成 Token 用作多用户正式授权。后续必须采用学校/Canvas 管理员 Developer Key + OAuth 授权，并在拿到正式授权前把它标记为外部阻塞。
 
+正式 OAuth 的独立服务端准备见 [交大 Canvas OAuth 服务端准备](101_P0_SJTU_CANVAS_OAUTH_STAGING.md)。该模块只经模拟测试，尚未部署，也没有启用桌面 OAuth。
+
 所有人都不应把 Token 发送给 AI、放进 GitHub Issue/PR、提交仓库、共享到 Supabase 或团队消息。此连接器没有任何后台自动上传行为。
 
 ## 数据与权限边界
