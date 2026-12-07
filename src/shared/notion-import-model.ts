@@ -1,10 +1,14 @@
 export type NotionColumn={id:string;name:string;type:"title"|"rich_text"|"date"};
 export type NotionMapping={title:string;description?:string;dueDate?:string};
 export type NotionTaskDraft={id:string;title:string;description:string;dueDate:string|null};
+export type NotionTaskFields=Omit<NotionTaskDraft,"id">;
+export type NotionTaskPlan=
+  | {action:"create"|"unchanged"|"protected"|"removed"}
+  | {action:"update";before:NotionTaskFields};
 export type NotionPreview=
   | {kind:"note";id:string;title:string;text:string;skippedBlocks:number}
-  | {kind:"tasks";id:string;title:string;rows:NotionTaskDraft[];skippedRows:number};
-export type NotionCommitResult={created:number;skipped:number};
+  | {kind:"tasks";id:string;title:string;rows:(NotionTaskDraft&{plan?:NotionTaskPlan})[];skippedRows:number};
+export type NotionCommitResult={created:number;skipped:number;updated?:number};
 export interface NotionBridge {
   status():Promise<{connected:boolean}>;
   connect(token:string):Promise<{connected:boolean}>;
