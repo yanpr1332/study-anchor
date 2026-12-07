@@ -39,16 +39,22 @@ function safe(value:string,max:number):string{
 export class MailAIReviewCoordinator {
   private pending:Snapshot|null=null;
   private review:Review|null=null;
+  private generation=0;
   constructor(
     private readonly ai:Pick<AIService,"prepare"|"confirm">,
     private readonly authority:Authority,
     private readonly clock:()=>number=()=>Date.now(),
   ){}
-  cancel():void{this.pending=null;this.review=null;}
-  private async assertCurrent(records:readonly MailRecord[],
+  cancel():void{this.generation++;this.pending=null;this.review=null;}
+  private requireGeneration(generation:number):void{
+    if(this.generation!==generation)throw Error("Mail AI request was canceled or replaced");
+  }
+  private async assertCurrent(records:readonly MailRecord[],generation:number,
     allowAccepted=false):Promise<void>{
+    this.requireGeneration(generation);
     if(!records.length)throw Error("No authorized mail source selected");
     const current=await this.authority.list();
+    this.requireGeneration(generation);
     for(const original of records){
       const found=current.find(m=>m.account===original.account&&
         m.uid===original.uid&&m.uidValidity===original.uidValidity);
@@ -63,7 +69,9 @@ export class MailAIReviewCoordinator {
   async prepare(input:unknown):Promise<AIPreview>{
     const selection=parseMailAISelection(input);
     this.cancel();
+    const generation=this.generation;
     const headers=await this.authority.list();
+    this.requireGeneration(generation);
     const selected=selection.sources.map(id=>{
       const source=headers.find(m=>m.uidValidity===id.uidValidity&&m.uid===id.uid);
       if(!source)throw Error("Selected mail is not in current authorized inbox");
@@ -71,18 +79,19 @@ export class MailAIReviewCoordinator {
     });
     if(selected.some(x=>x.account!==selected[0].account))
       throw Error("Cannot mix mail accounts in AI review");
-    await this.assertCurrent(selected);
+    await this.assertCurrent(selected,generation);
     if(selection.includeBodies&&!this.authority.readBody)
       throw Error("Mail body permission is not supported in this mailbox");
     const evidence:Array<{uid:number;uidValidity:number;subject:string;body?:string}>=[];
     for(const item of selected){
       if(selection.includeBodies){
+        this.requireGeneration(generation);
         const body=await this.authority.readBody!(item);
         evidence.push({uid:item.uid,uidValidity:item.uidValidity,subject:item.subject,
           body:safe(body,1100)});
       }else evidence.push({uid:item.uid,uidValidity:item.uidValidity,subject:item.subject});
     }
-    await this.assertCurrent(selected);
+    await this.assertCurrent(selected,generation);
     const disclosed=selected.map(x=>({
       uid:x.uid,uidValidity:x.uidValidity,
       subject:safe(x.subject,180),from:safe(x.from,96),
@@ -108,17 +117,18 @@ export class MailAIReviewCoordinator {
     return preview;
   }
   async confirm(raw:unknown):Promise<MailAIReview>{
-    const id=parseAIApprovalId(raw),pending=this.pending;
+    const id=parseAIApprovalId(raw),pending=this.pending,generation=this.generation;
     this.pending=null;
     this.review=null;
     if(!pending||pending.approvalId!==id)
       throw Error("Mail AI approval expired or was replaced");
     // Fail before spending the user's API quota if their inbox changed.
-    await this.assertCurrent(pending.records);
-    const answer:AIAnswer=await this.ai.confirm(id,new Date(this.clock()),undefined,"mail");
+    const verify=()=>this.assertCurrent(pending.records,generation);
+    await verify();
+    const answer:AIAnswer=await this.ai.confirm(id,new Date(this.clock()),verify,"mail");
     const classified=parseMailAIAnswer(answer.text,pending.evidence);
     // Reject a stale mailbox after network latency, before offering a draft.
-    await this.assertCurrent(pending.records);
+    await verify();
     const proposals=classified.map(item=>({
       ...item,subject:pending.records.find(x=>mailAIKey(x)===mailAIKey(item))!.subject,
     }));
@@ -128,7 +138,7 @@ export class MailAIReviewCoordinator {
       model:answer.model,usage:answer.usage,items:proposals};
   }
   async apply(raw:unknown):Promise<MailCandidateChoiceResult>{
-    const input=parseMailAIApply(raw),review=this.review;
+    const input=parseMailAIApply(raw),review=this.review,generation=this.generation;
     if(!review||review.reviewId!==input.reviewId||this.clock()>review.expires)
       throw Error("AI mail draft expired; analyze and review again");
     const proposal=review.proposals.find(x=>mailAIKey(x)===mailAIKey(input));
@@ -136,7 +146,7 @@ export class MailAIReviewCoordinator {
       throw Error("Only a reviewed task candidate can be accepted");
     const original=review.records.find(x=>mailAIKey(x)===mailAIKey(input));
     if(!original)throw Error("Mail review source missing");
-    await this.assertCurrent([original],true);
+    await this.assertCurrent([original],generation,true);
     return this.authority.accept(original,{title:input.title,dueDate:input.dueDate});
   }
 }

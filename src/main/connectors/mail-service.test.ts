@@ -370,3 +370,56 @@ describe("on-demand folder privacy", () => {
     } finally { store.close(); }
   });
 });
+
+describe("device-local inbox AI policy",()=>{
+  it("blocks both AI entry points without interfering with inbox sync or manual reading",async()=>{
+    const {store,vault,imap,smtp,credentials}=setup();
+    const readBody=vi.fn(async()=>({envelope:{uid:7,uidValidity:3,from:"Teacher",
+      subject:"Homework",date:null,messageId:null},body:"Private inbox body"}));
+    const service=new CampusMailService(vault,store,{...imap,readBody},smtp);
+    try {
+      expect(service.inboxAIStatus()).toBeNull();
+      await service.connect(credentials);
+      const [record]=await service.listAIInbox();
+      expect(()=>service.setInboxAI({account:"other@sjtu.edu.cn",enabled:false})).toThrow("无效");
+      expect(()=>service.setInboxAI({account:credentials.email,enabled:"false"})).toThrow("无效");
+      expect(()=>service.setInboxAI({account:credentials.email,enabled:false,folder:"Archive"})).toThrow("无效");
+      expect(service.setInboxAI({account:credentials.email,enabled:false})).toMatchObject({enabled:false});
+      await expect(service.listAIInbox()).rejects.toThrow("不允许");
+      await expect(service.readAIInboxBody(record)).rejects.toThrow("不允许");
+      expect(readBody).not.toHaveBeenCalled();
+      await service.sync();
+      await expect(service.list()).resolves.toEqual([record]);
+      await expect(service.readApprovedBody(record)).resolves.toBe("Private inbox body");
+      expect(smtp.send).not.toHaveBeenCalled();
+      await service.disconnect();
+      await service.connect({...credentials,email:"other@sjtu.edu.cn"});
+      expect(service.inboxAIStatus()).toEqual({account:"other@sjtu.edu.cn",enabled:true});
+      await service.disconnect();
+      await service.connect(credentials);
+      expect(service.inboxAIStatus()).toEqual({account:credentials.email,enabled:false});
+    } finally {store.close();}
+  });
+
+  it("discards an AI body read if the setting changes during the request",async()=>{
+    const {store,vault,imap,smtp,credentials}=setup();
+    const envelope={uid:7,uidValidity:3,from:"Teacher",subject:"Homework",date:null,messageId:null};
+    let finish!: (r:{envelope:typeof envelope;body:string})=>void;
+    let started!: ()=>void;
+    const entered=new Promise<void>(resolve=>{started=resolve;});
+    const readBody=()=>new Promise<{envelope:typeof envelope;body:string}>(resolve=>{
+      finish=resolve;started();
+    });
+    const service=new CampusMailService(vault,store,{...imap,readBody},smtp);
+    try {
+      await service.connect(credentials);
+      const [record]=await service.listAIInbox();
+      const pending=service.readAIInboxBody(record);
+      await entered;
+      service.setInboxAI({account:credentials.email,enabled:false});
+      service.setInboxAI({account:credentials.email,enabled:true});
+      finish({envelope,body:"Discard this old result"});
+      await expect(pending).rejects.toThrow("范围已变化");
+    } finally {store.close();}
+  });
+});

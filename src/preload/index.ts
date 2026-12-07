@@ -32,7 +32,7 @@ import type {
 import type { CanvasAssignment, CanvasConnectionStatus, CanvasCourse, CanvasPersonalTokenInput, CanvasImportResult, CanvasSyncResult, CanvasAutoSyncSummary, CanvasCourseSetting } from "../shared/canvas-model";
 
 import type {
-  CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState, MailFolderChoice, MailFolderHeader,
+  CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState, MailFolderChoice, MailFolderHeader, MailInboxAIStatus,
   MailDraftSaveInput, MailSavedDraft, MailConfirmResult, MailSubmission, MailReconcileChoice,
 } from "../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../shared/mail-ai";
@@ -153,6 +153,8 @@ const desktopApi = Object.freeze({
   }),
   mail: Object.freeze({
     status: () => ipcRenderer.invoke(IPC_CHANNELS.mailStatus) as Promise<MailSyncState>,
+    inboxAIStatus: () => ipcRenderer.invoke(IPC_CHANNELS.mailInboxAIStatus) as Promise<MailInboxAIStatus | null>,
+    setInboxAI: (input: MailInboxAIStatus) => ipcRenderer.invoke(IPC_CHANNELS.mailInboxAISet, input) as Promise<MailInboxAIStatus>,
     connect: (input: CampusMailConnectInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailConnect, input) as Promise<MailSyncState>,
     list: () => ipcRenderer.invoke(IPC_CHANNELS.mailList) as Promise<MailRecord[]>,

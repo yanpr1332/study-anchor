@@ -213,6 +213,8 @@ export const IPC_CHANNELS = {
   taskSubtasksList: "tasks:subtasks-list",
   taskSubtasksMutate: "tasks:subtasks-mutate",
   mailStatus: "mail:status",
+  mailInboxAIStatus: "mail:inbox-ai-status",
+  mailInboxAISet: "mail:inbox-ai-set",
   mailConnect: "mail:connect",
   mailList: "mail:list",
   mailFolders: "mail:folders",

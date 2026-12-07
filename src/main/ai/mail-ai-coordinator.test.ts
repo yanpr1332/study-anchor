@@ -20,14 +20,16 @@ function fixture(){
     approvalId:id,prompt,model:"gpt-4.1-mini",provider:"openai" as const,endpointLabel:"openai",
     expiresAt:new Date(now+120000).toISOString(),maxOutputTokens:512,
   }));
-  const confirm=vi.fn(async()=>({
+  const confirm=vi.fn(async(_id:string,_now:Date,verify?:()=>Promise<void>)=>{
+    await verify?.();
+    return {
     text:JSON.stringify({items:[{
       uid:13,uidValidity:5,kind:"coursework",title:"Write lab report",
       dueDate:"2026-12-05",reason:"Explicit due date is in subject",
     }]}),
     model:"gpt-4.1-mini",usage:{inputTokens:90,outputTokens:70},
     createdAt:new Date(now).toISOString(),
-  }));
+  };});
   const readBody=vi.fn(async()=>"Teacher: please submit lab report 2026-12-06");
   const coordinator=new MailAIReviewCoordinator({prepare,confirm},{
     list:async()=>headers,
@@ -56,7 +58,7 @@ describe("Alpha 01 mail AI user consent and source-safe task creation",()=>{
     expect(f.prepare).toHaveBeenCalledWith(expect.any(String),expect.any(Date),"mail");
     expect(f.store.listTasks()).toHaveLength(0);
     const result=await f.coordinator.confirm(id);
-    expect(f.confirm).toHaveBeenCalledWith(id,expect.any(Date),undefined,"mail");
+    expect(f.confirm).toHaveBeenCalledWith(id,expect.any(Date),expect.any(Function),"mail");
     expect(f.confirm).toHaveBeenCalledTimes(1);
     expect(result.items).toMatchObject([{
       uidValidity:5,uid:13,kind:"coursework",dueDate:"2026-12-05",
@@ -99,6 +101,34 @@ describe("Alpha 01 mail AI user consent and source-safe task creation",()=>{
     await expect(f.coordinator.confirm(id)).rejects.toThrow("changed");
     expect(f.confirm).not.toHaveBeenCalled();
     expect(f.store.listTasks()).toHaveLength(0);
+  });
+  it("rechecks cancellation after asynchronous credential lookup, before contacting the model",async()=>{
+    const f=fixture(), ask=vi.fn();
+    await f.coordinator.prepare(selection);
+    f.confirm.mockImplementationOnce(async(_id,_now,verify)=>{
+      f.coordinator.cancel();
+      await verify?.();
+      ask();
+      throw Error("Unexpected provider request");
+    });
+    await expect(f.coordinator.confirm(id)).rejects.toThrow("canceled");
+    expect(ask).not.toHaveBeenCalled();
+  });
+  it("cannot revive a pending preview by turning analysis back on",async()=>{
+    const f=fixture();
+    let finish!: (text:string)=>void;
+    let started!: ()=>void;
+    const entered=new Promise<void>(resolve=>{started=resolve;});
+    f.readBody.mockImplementationOnce(()=>new Promise<string>(resolve=>{
+      finish=resolve;started();
+    }));
+    const pending=f.coordinator.prepare({...selection,includeBodies:true});
+    await entered;
+    f.coordinator.cancel();
+    finish("Private inbox body");
+    await expect(pending).rejects.toThrow("canceled");
+    expect(f.prepare).not.toHaveBeenCalled();
+    await expect(f.coordinator.confirm(id)).rejects.toThrow("expired");
   });
   it("rejects mailbox changes after network latency and skips suggestions",async()=>{
     const f=fixture();

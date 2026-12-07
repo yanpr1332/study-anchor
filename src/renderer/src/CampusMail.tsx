@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { replyAddress, MAIL_ATTACHMENT_MAX_COUNT, MAIL_RECIPIENT_MAX_COUNT, type MailAttachment, type MailRecord, type MailSendPreview, type MailSyncState, type MailSavedDraft } from "../../shared/mail-model";
+import { replyAddress, MAIL_ATTACHMENT_MAX_COUNT, MAIL_RECIPIENT_MAX_COUNT, type MailAttachment, type MailRecord, type MailSendPreview, type MailSyncState, type MailInboxAIStatus, type MailSavedDraft } from "../../shared/mail-model";
 import {suggestedTaskTitle,type MailCandidate,type MailCandidateAction,type ReviewedMailTask} from "../../shared/mail-candidates";
 import type {MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import MailCalendarCandidateForm from "./MailCalendarCandidateForm";
@@ -57,11 +57,20 @@ export default function CampusMail({searchHit}:{
   const [editingDraftId,setEditingDraftId] = useState<string|null>(null);
   const [replyMessageId,setReplyMessageId] = useState<string|undefined>(undefined);
   const [replyAIKey,setReplyAIKey]=useState<string|null>(null);
+  const [inboxAI,setInboxAI]=useState<MailInboxAIStatus|null>(null);
+  const aiReadRevision=useRef(0);
+  const aiAllowed=!!status.email&&inboxAI?.account===status.email&&inboxAI.enabled;
   const [openedBody,setOpenedBody] = useState<{key:string;text:string}|null>(null);
 
   useEffect(() => {
     let active=true;
     const update=() => {
+      const revision=++aiReadRevision.current;
+      void window.desktop.mail.inboxAIStatus().then(policy=>{
+        if(active&&aiReadRevision.current===revision)setInboxAI(policy);
+      }).catch(()=>{
+        if(active&&aiReadRevision.current===revision)setInboxAI(null);
+      });
       void Promise.all([window.desktop.mail.status(),window.desktop.mail.list(),window.desktop.mail.candidates(),window.desktop.mail.savedDrafts()])
         .then(([next,list,suggestions,drafts]) => {
           if (!active) return;
@@ -87,6 +96,29 @@ export default function CampusMail({searchHit}:{
     }
     composeAccount.current = status.email;
   },[status.email]);
+
+  useEffect(()=>{
+    if(!aiAllowed)setReplyAIKey(null);
+  },[aiAllowed]);
+
+  async function changeInboxAI():Promise<void>{
+    if(busy||!inboxAI||inboxAI.account!==status.email)return;
+    setBusy(true);setError("");setNotice("");
+    aiReadRevision.current++;
+    try{
+      const policy=await window.desktop.mail.setInboxAI({account:inboxAI.account,enabled:!inboxAI.enabled});
+      aiReadRevision.current++;
+      setInboxAI(policy);
+      setNotice(policy.enabled?"收件箱可参与 AI；每次仍需你的授权。":"已关闭收件箱 AI。同步、阅读和手动回复不受影响。");
+    }catch(reason){
+      setInboxAI(null);
+      setError(message(reason));
+      const revision=++aiReadRevision.current;
+      await window.desktop.mail.inboxAIStatus().then(policy=>{
+        if(aiReadRevision.current===revision)setInboxAI(policy);
+      }).catch(()=>{});
+    }finally{setBusy(false);}
+  }
 
   async function chooseAttachment():Promise<void>{
     if (busy || preview) return;
@@ -153,7 +185,7 @@ export default function CampusMail({searchHit}:{
     setBusy(true);setError("");setPreview(null);setOpenedBody(null);setReplyAIKey(null);
     try {
       await window.desktop.mail.disconnect();
-      setStatus(initial);setAttachments([]);setMessages([]);setCandidates([]);setCandidateEditor(null);setCalendarEditor(null);setSavedDrafts([]);setEditingDraftId(null);
+      setStatus(initial);setInboxAI(null);setAttachments([]);setMessages([]);setCandidates([]);setCandidateEditor(null);setCalendarEditor(null);setSavedDrafts([]);setEditingDraftId(null);
       setReplyMessageId(undefined);setRecipientText("");setCcText("");setBccText("");setSubject("");setBody("");
       setEmail("");setUsername("");setPassword("");
       setNotice("已清理本机邮箱凭据、邮件头和加密草稿；为防重保留本机加密发送记录。未改动服务器邮件。");
@@ -390,6 +422,14 @@ export default function CampusMail({searchHit}:{
         <section className="panel mail-inbox">
           <div className="eyebrow">LOCAL INBOX HEADERS</div>
           <div className="panel-heading"><h2>最近收件</h2><span className="muted-tag">{messages.length} 条</span></div>
+          {status.connected && <div className="privacy-note">
+            <p>AI 范围：收件箱 {inboxAI?.account!==status.email || !inboxAI ? "设置不可用，暂停使用" : aiAllowed ? "仅在逐次授权后参与" : "已排除"}。
+              其他文件夹始终排除。设置仅保存在本机。</p>
+            <button type="button" className="secondary-button"
+              disabled={busy||!inboxAI||inboxAI.account!==status.email} onClick={()=>void changeInboxAI()}>
+              {aiAllowed?"关闭收件箱 AI 分析":"允许收件箱 AI 分析"}
+            </button>
+          </div>}
           {messages.length ? (
             <ul className="mail-list">{messages.map(item=>{
               const matched=searchHit?.account===status.email&&searchHit?.account===item.account&&
@@ -409,12 +449,12 @@ export default function CampusMail({searchHit}:{
                   onClick={()=>void startDerived(item,"reply-all")}>回复全部</button>
                 <button className="secondary-button" disabled={busy||item.account!==status.email}
                   onClick={()=>void startDerived(item,"forward")}>转发纯文本摘录</button>
-                <button className="secondary-button" disabled={busy||item.account!==status.email}
+                {aiAllowed && <button className="secondary-button" disabled={busy||item.account!==status.email}
                   onClick={()=>setReplyAIKey(key=>key===candidateKey(item)?null:candidateKey(item))}>
                   {replyAIKey===candidateKey(item)?"收起 AI 回复":"起草 AI 回复"}
-                </button>
+                </button>}
               </div>
-              {replyAIKey===candidateKey(item)&&item.account===status.email&&
+              {aiAllowed&&replyAIKey===candidateKey(item)&&item.account===status.email&&
                 <MailAIReplyPanel key={replyAIKey} record={item} onApply={startReply} onClose={()=>setReplyAIKey(null)}/>}
               {openedBody?.key===`${item.account}:${item.uidValidity}:${item.uid}` &&
                 <div className="mail-preview-body" aria-label="本次授权阅读的纯文本正文">{openedBody.text}</div>}
@@ -487,7 +527,7 @@ export default function CampusMail({searchHit}:{
           ))}</ul>
         ) : <p className="empty-state">暂无待处理的邮件任务候选。</p>}
       </section>}
-      {status.connected && <MailAIReviewPanel messages={messages}/>}
+      {aiAllowed && <MailAIReviewPanel key={status.email} messages={messages}/>}
       {status.connected && <section className="panel mail-compose">
         <div className="eyebrow">CONFIRMED SEND ONLY</div><h2>撰写、保存草稿与回复纯文本邮件</h2>
         <p className="privacy-note">最多保存 20 份仅在本机 OS 安全加密的草稿；支持重启恢复，断开邮箱后会清除。草稿不会自动上传或发送。</p>

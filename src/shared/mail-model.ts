@@ -35,6 +35,12 @@ export interface MailSyncState {
   messageCount: number;
 }
 
+/** Device-local policy for the currently connected INBOX only. */
+export interface MailInboxAIStatus {
+  account: string;
+  enabled: boolean;
+}
+
 export interface MailDraft {
   to: string[];
   cc?: string[];

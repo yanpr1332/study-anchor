@@ -93,6 +93,15 @@ describe("project context analysis",()=>{
     await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("no longer available");
     expect(f.confirm).not.toHaveBeenCalled();
   });
+  it("removes excluded inbox headers and bodies from the catalog and rejects prepared evidence",async()=>{
+    const f=setup();f.grant(1);f.grant(2);f.enable();
+    await f.coordinator.prepare(f.request);
+    f.replace(contextSnapshots([task,canvas],scope,[mail],null));
+    expect(f.coordinator.catalog().map(source=>source.sourceType)).toEqual(["task","canvas-assignment"]);
+    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("no longer available");
+    expect(f.confirm).not.toHaveBeenCalled();
+    expect(f.readMailBody).not.toHaveBeenCalled();
+  });
   it("checks revocation after credential resolution immediately before network I/O",async()=>{
     const f=setup();f.grant(1);f.grant(2);f.enable();await f.coordinator.prepare(f.request);
     f.confirm.mockImplementationOnce(async(_id,_now,verify)=>{

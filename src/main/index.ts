@@ -258,7 +258,7 @@ function contextSources(){
   const scope=!contextConnectorTransitions&&canvas?.connected&&!canvas.running&&!canvas.lastError
     ?canvasSync?.scope()??null:null;
   const account=!contextConnectorTransitions&&mail?.connected&&!mail.running&&!mail.lastError&&mail.lastSuccess
-    ?mail.email:null;
+    &&mailService?.inboxAIStatus()?.enabled ?mail.email:null;
   return contextSnapshots(localStore().listTasks(),scope,
     account&&mailStore?mailStore.list(account):[],account,knowledge().listDocuments());
 }
@@ -329,14 +329,14 @@ let mailReplyService:MailAIReply|null=null;
 let mailSubmissions:MailSubmissionLedger|null=null;
 function mailReply():MailAIReply{
   return mailReplyService??=new MailAIReply(assistant(),{
-    list:()=>campusMail().list(),readBody:record=>campusMail().readApprovedBody(record),
+    list:()=>mailAIInbox().listAIInbox(),readBody:record=>mailAIInbox().readAIInboxBody(record),
   });
 }
 function mailAI():MailAIReviewCoordinator{
   if(!mailAIService){
     mailAIService=new MailAIReviewCoordinator(assistant(),{
-      list:()=>campusMail().list(),
-      readBody:record=>campusMail().readApprovedBody(record),
+      list:()=>mailAIInbox().listAIInbox(),
+      readBody:record=>mailAIInbox().readAIInboxBody(record),
       decisions:account=>localStore().mailCandidateDecisions(account),
       accept:(record,draft)=>{
         if(fixedCalendar().mailCalendarReceipt(mailCalendarIdentity(record)))throw Error(MAIL_CALENDAR_ERRORS.decided);
@@ -345,6 +345,16 @@ function mailAI():MailAIReviewCoordinator{
     });
   }
   return mailAIService;
+}
+
+function cancelMailAI():void{
+  mailAIService?.cancel();
+  mailReplyService?.cancel();
+  aiService?.cancelScope("mail");
+}
+function mailAIInbox():CampusMailService{
+  if(contextConnectorTransitions)throw Error("连接正在变化，请稍后重新选择邮件。");
+  return campusMail();
 }
 
 function campusMail(): CampusMailService {
@@ -1684,12 +1694,27 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return campusMail().snapshot();
   });
+  handle(IPC_CHANNELS.mailInboxAIStatus, (event) => {
+    requireTrustedSender(event);
+    return campusMail().inboxAIStatus();
+  });
+  handle(IPC_CHANNELS.mailInboxAISet, (event, input: unknown) => {
+    requireTrustedSender(event);
+    const result=mailAIInbox().setInboxAI(input);
+    cancelMailAI();
+    aiContext?.cancel();
+    aiService?.cancelScope("project-context");
+    for(const window of BrowserWindow.getAllWindows()){
+      if(!window.isDestroyed())window.webContents.send(MAIL_SYNC_UPDATED);
+    }
+    return result;
+  });
   handle(IPC_CHANNELS.mailConnect, async (event, input: unknown) => {
     requireTrustedSender(event);
-    mailReplyService?.cancel();
+    cancelMailAI();
     return withContextConnectorTransition(async()=>{
       try{return await campusMail().connect(input);}
-      finally{mailReplyService?.cancel();}
+      finally{cancelMailAI();}
     });
   });
   handle(IPC_CHANNELS.mailList, async (event) => {
@@ -2805,7 +2830,7 @@ app.whenReady().then(async () => {
       );
       aiGoals=new AIGoalPlanner(aiService,aiProjectStore,localStore());
       aiContext=new AIProjectContextCoordinator(aiService,aiProjectStore,contextSources,()=>new Date(),{
-        readMailBody:record=>campusMail().readApprovedBody(record),
+        readMailBody:record=>mailAIInbox().readAIInboxBody(record),
         createLocalTask:draft=>localStore().createTask(draft),
         knowledge:knowledge(),
         search:(query,documentIds)=>localModels().search(query,documentIds),
