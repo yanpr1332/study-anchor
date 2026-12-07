@@ -1,3 +1,4 @@
+import type { CanvasManagedOpenResult } from "../shared/canvas-pairing-model";
 import type {JAccountTimetableBridge} from "../shared/jaccount-timetable";
 import type {MailReplyPrepareInput,MailReplySourceChoice,MailReplySourcePreview,MailReplySuggestion} from "../shared/mail-ai-reply";
 import type {AIProjectFolderBridge,AIFolderQuestionBridge} from "../shared/ai-project-folder-model";
@@ -376,8 +377,8 @@ const desktopApi = Object.freeze({
   }),
   canvas: Object.freeze({
     status: () => ipcRenderer.invoke(IPC_CHANNELS.canvasStatus) as Promise<CanvasConnectionStatus>,
-    openManaged: () => ipcRenderer.invoke(IPC_CHANNELS.canvasManagedOpen) as Promise<{ opened: true }>,
-    verifyManaged: () => ipcRenderer.invoke(IPC_CHANNELS.canvasManagedVerify) as Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>,
+    openManaged: () => ipcRenderer.invoke(IPC_CHANNELS.canvasManagedOpen) as Promise<CanvasManagedOpenResult>,
+    verifyManaged: () => ipcRenderer.invoke(IPC_CHANNELS.canvasManagedVerify) as Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[]; needsSchoolApproval?: true }>,
     connect: (input: CanvasPersonalTokenInput) => ipcRenderer.invoke(IPC_CHANNELS.canvasConnect, input) as Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>,
     courses: () => ipcRenderer.invoke(IPC_CHANNELS.canvasCourses) as Promise<CanvasCourse[]>,
     assignments: (courseId: number) => ipcRenderer.invoke(IPC_CHANNELS.canvasAssignments, courseId) as Promise<CanvasAssignment[]>,

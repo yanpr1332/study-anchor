@@ -1,3 +1,5 @@
+import { CANVAS_PAIR_ROOT } from "../../src/shared/canvas-pairing-model";
+import { createSjtuCanvasDeviceRoutes } from "./sjtu-device";
 import type { DatabaseSync } from "node:sqlite";
 import { CanvasAccountError, createSjtuCanvasAccount } from "./sjtu-account";
 import { createSjtuCanvasHandler, type CanvasHttpAuth } from "./sjtu-http";
@@ -58,5 +60,10 @@ export function createSjtuManagedCanvasHost(options: Omit<HostOptions, "authenti
       return auth;
     },
   });
-  return { handle, sessions };
+  const device = createSjtuCanvasDeviceRoutes(options.origin,sessions,options.allowRequest);
+  return {
+    handle: (request: Request) => new URL(request.url).pathname.startsWith(CANVAS_PAIR_ROOT)
+      ? device(request) : handle(request),
+    sessions,
+  };
 }
