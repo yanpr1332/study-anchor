@@ -164,6 +164,8 @@ const desktopApi = Object.freeze({
     previewFolder: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.mailFolderPreview, id) as Promise<MailFolderHeader[]>,
     readBody: (record: MailRecord) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailReadBody, record) as Promise<string>,
+    saveIncomingAttachment: (id: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.mailSaveIncomingAttachment,id) as Promise<boolean>,
     previewIncomingAttachments: (record: MailRecord) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailPreviewIncomingAttachments, record) as Promise<MailIncomingAttachment[] | null>,
     deriveDraft: (mode:"reply-all"|"forward",record:MailRecord) =>

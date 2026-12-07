@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { SJTU_IMAP_PORT, SJTU_MAIL_HOST, type CampusMailCredentials, type MailEnvelope, type MailIncomingAttachment } from "../../shared/mail-model";
 import { connectMailTls, type MailWire, type MailWireFactory } from "./mail-wire";
 import type {VisibleMailAddresses} from "./mail-derived-draft";
 import { parseImapFolder, validMailFolderName, type ImapSelectableFolder } from "./mail-folders";
 import { mailThreadReferences } from "../../shared/mail-threads";
-import { MAX_STRUCTURE_LENGTH, parseMailBodyStructure } from "./mail-body-structure";
+import { MAX_STRUCTURE_LENGTH, parseMailAttachmentParts, type IncomingMailPart } from "./mail-body-structure";
+import { decodeIncomingMailFile, MAIL_INCOMING_ENCODED_MAX } from "./mail-incoming-save";
 import {extractApprovedMailText} from "./mail-body-text";
 
 const MAX_MESSAGES_PER_SYNC = 50;
@@ -181,7 +183,51 @@ export class ImapInboxReader {
 
   /** BODYSTRUCTURE carries metadata only; never fetch MIME payloads or mark a message read. */
   async readAttachmentMetadata(credentials: CampusMailCredentials, uid: number, expectedValidity: number):
-    Promise<MailIncomingAttachment[]> {
+    Promise<Array<MailIncomingAttachment & {saveProof?:string}>> {
+    return this.withAttachmentParts(credentials,uid,expectedValidity,async(_wire,parts,proof)=>
+      parts.map(({metadata,saveAvailable})=>({...metadata,...(saveAvailable?{saveProof:proof}:{})})));
+  }
+
+  async readSelectedAttachment(credentials:CampusMailCredentials,uid:number,validity:number,index:number,
+    expected:MailIncomingAttachment,expectedProof:string,verify:()=>void):Promise<Buffer>{
+    return this.withAttachmentParts(credentials,uid,validity,async(wire,parts,proof)=>{
+      const part=parts[index], meta=part?.metadata;
+      if(proof!==expectedProof||!part?.saveAvailable||!meta||meta.name!==expected.name||meta.mediaType!==expected.mediaType||
+        meta.encodedBytes!==expected.encodedBytes||!/^\d+(?:\.\d+)*$/.test(part.section))
+        throw Error("附件清单已变化，请重新查看。");
+      verify();
+      await wire.write("A0004 UID FETCH "+uid+" (UID BODY.PEEK["+part.section+"]<0."+meta.encodedBytes+">)\r\n");
+      let raw:Buffer|null=null;
+      let needsClose=false;
+      for(let step=0;step<24;step++){
+        const line=await wire.readLine();
+        if(needsClose){
+          if(line!==")")throw Error("附件响应边界无效。");
+          needsClose=false;continue;
+        }
+        if(line.startsWith("A0004 ")){
+          if(!/^A0004 OK(?:\s|$)/i.test(line)||!raw)throw Error("附件读取未完成。");
+          verify();
+          return decodeIncomingMailFile(raw,meta.mediaType);
+        }
+        const match=/^\* \d+ FETCH \(UID (\d+) BODY\[(\d+(?:\.\d+)*)\](?:<0>)? \{(\d+)\}$/i.exec(line);
+        if(!match){
+          if(/\{\d+\+?\}$|\bBODY\[/i.test(line))throw Error("未请求的附件响应。");
+          continue;
+        }
+        const size=Number(match[3]);
+        if(raw||Number(match[1])!==uid||match[2]!==part.section||!Number.isSafeInteger(size)||
+          size!==meta.encodedBytes||size<1||size>MAIL_INCOMING_ENCODED_MAX)
+          throw Error("附件响应范围或大小与预览不一致。");
+        raw=await wire.readBytes(size);
+        needsClose=true;
+      }
+      throw Error("附件响应超过安全限制。");
+    });
+  }
+
+  private async withAttachmentParts<T>(credentials:CampusMailCredentials,uid:number,expectedValidity:number,
+    use:(wire:MailWire,parts:IncomingMailPart[],proof:string)=>Promise<T>):Promise<T> {
     if (!Number.isSafeInteger(uid) || uid < 1 ||
         !Number.isSafeInteger(expectedValidity) || expectedValidity < 1)
       throw Error("Invalid selected IMAP message identity");
@@ -196,7 +242,8 @@ export class ImapInboxReader {
       if (!validities.length || validities.some(value => value !== expectedValidity))
         throw Error("IMAP UIDVALIDITY changed; synchronize the inbox again");
       await wire.write("A0003 UID FETCH " + uid + " (UID BODYSTRUCTURE)\r\n");
-      let metadata: MailIncomingAttachment[] | null = null;
+      let metadata: IncomingMailPart[] | null = null;
+      let proof = "";
       for (let step = 0; step < 24; step++) {
         const line = await wire.readLine();
         if (line.length > MAX_STRUCTURE_LENGTH + 128 || /\{\d+\+?\}$/.test(line))
@@ -204,7 +251,7 @@ export class ImapInboxReader {
         if (line.startsWith("A0003 ")) {
           if (!/^A0003 OK(?:\s|$)/i.test(line) || metadata === null)
             throw Error("无法读取所选邮件的附件清单。");
-          return metadata;
+          return await use(wire,metadata,proof);
         }
         // Accept either order of the requested attributes. No embedded FETCH literals.
         const start = /^\* \d+ FETCH \(UID (\d+) BODYSTRUCTURE (.+)\)$/i.exec(line);
@@ -215,7 +262,9 @@ export class ImapInboxReader {
         }
         if (Number(start?.[1] ?? end?.[2]) !== uid || metadata !== null)
           throw Error("附件清单与所选邮件不匹配。");
-        metadata = parseMailBodyStructure(start?.[2] ?? end![1]);
+        const structure = start?.[2] ?? end![1];
+        metadata = parseMailAttachmentParts(structure);
+        proof = createHash("sha256").update(structure).digest("hex");
       }
       throw Error("附件清单响应超过安全限制。");
     } finally { wire.close(); }

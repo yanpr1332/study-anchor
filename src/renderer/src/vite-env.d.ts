@@ -137,6 +137,7 @@ declare global {
         folders: () => Promise<MailFolderChoice[]>;
         previewFolder: (id: string) => Promise<MailFolderHeader[]>;
         readBody: (record: MailRecord) => Promise<string>;
+        saveIncomingAttachment: (id: string) => Promise<boolean>;
         previewIncomingAttachments: (record: MailRecord) => Promise<MailIncomingAttachment[] | null>;
         deriveDraft: (mode:"reply-all"|"forward",record:MailRecord) => Promise<import("../../shared/mail-model").MailDraft|null>;
         savedDrafts: () => Promise<MailSavedDraft[]>;

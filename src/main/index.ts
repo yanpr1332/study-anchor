@@ -1874,8 +1874,32 @@ function registerIpcHandlers(): void {
           buttons:["取消","查看附件清单"],defaultId:0,cancelId:0,noLink:true,
         });
         return choice.response===1&&!window.isDestroyed()&&!event.sender.isDestroyed();
-      });
+      },event.sender.id);
     return window.isDestroyed()||event.sender.isDestroyed()?null:result;
+  });
+  handle(IPC_CHANNELS.mailSaveIncomingAttachment,async(event,id:unknown)=>{
+    const window=mailComposeWindow(event);
+    let navigated=false;
+    const navigation=()=>{navigated=true;};
+    event.sender.on("did-start-navigation",navigation);
+    const ownerCurrent=()=>!navigated&&!window.isDestroyed()&&!event.sender.isDestroyed()&&
+      isTrustedSender(event.sender.getURL());
+    try{return await campusMail().saveReviewedIncomingAttachment(id,event.sender.id,async(meta,extension,subject)=>{
+      const choice=await dialog.showMessageBox(window,{
+        type:"question",title:"仅保存这一份附件",
+        message:"将选中的来信附件保存为本机新文件？",
+        detail:"主题："+subject+"\n附件："+(meta.name??"未命名")+" · "+meta.mediaType+
+          "\n保存不会自动打开文件、标记已读或上传到 AI。只保存你信任的文件。",
+        buttons:["取消","选择保存位置"],defaultId:0,cancelId:0,noLink:true,
+      });
+      if(choice.response!==1||!ownerCurrent())return null;
+      const result=await dialog.showSaveDialog(window,{
+        title:"保存来信附件为新文件",defaultPath:"mail-attachment."+extension,
+        filters:[{name:extension.toUpperCase(),extensions:[extension]}],
+        properties:["dontAddToRecent"],
+      });
+      return result.canceled||!ownerCurrent()?null:result.filePath??null;
+    },ownerCurrent);}finally{event.sender.removeListener("did-start-navigation",navigation);}
   });
   handle(IPC_CHANNELS.mailDeriveDraft,async(event,mode:unknown,record:unknown)=>{
     const window=mailComposeWindow(event);

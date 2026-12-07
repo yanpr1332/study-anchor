@@ -32,6 +32,8 @@ export interface MailIncomingAttachment {
   mediaType: string;
   /** Octets reported by BODYSTRUCTURE before decoding transfer encoding. */
   encodedBytes: number;
+  /** Short-lived opaque identifier for an eligible file in a native review. */
+  saveId?: string;
 }
 
 export interface MailSyncState {

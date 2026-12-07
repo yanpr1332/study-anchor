@@ -289,6 +289,20 @@ export default function CampusMail({searchHit}:{
     finally{setBusy(false);}
   }
 
+  async function saveIncomingFile(id:string):Promise<void>{
+    if(busy)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const saved=await window.desktop.mail.saveIncomingAttachment(id);
+      if(saved)setNotice("附件已保存为新文件，未自动打开。");
+    }catch(reason){setError(message(reason));}
+    finally{
+      setIncomingPreview(previous=>previous?{...previous,items:previous.items.map(item=>
+        item.saveId===id?{...item,saveId:undefined}:item)}:null);
+      setBusy(false);
+    }
+  }
+
   async function openMessage(record:MailRecord):Promise<void>{
     if (busy) return;
     const key=record.account+":"+record.uidValidity+":"+record.uid;
@@ -495,9 +509,11 @@ export default function CampusMail({searchHit}:{
               {item.account===status.email&&incomingPreview?.key===candidateKey(item)&&
                 <section aria-label="只读附件清单" className="privacy-note">
                   {incomingPreview.items.length ? <>
-                    <p>附件清单（未下载；大小为服务器报告的编码字节数）</p>
+                    <p>大小为服务器报告的编码字节数。支持的附件可在两分钟内单独确认保存。</p>
                     <ul>{incomingPreview.items.map((file,i)=><li key={i}>
                       {file.name||"未命名附件"} · {file.mediaType} · {attachmentSize(file.encodedBytes)}
+                      {file.saveId&&<button type="button" className="secondary-button" disabled={busy}
+                        onClick={()=>void saveIncomingFile(file.saveId!)}>另存为新文件</button>}
                     </li>)}</ul>
                   </> : <p>未识别到可列出的独立附件。</p>}
                 </section>}
@@ -509,7 +525,7 @@ export default function CampusMail({searchHit}:{
                 <small className="mail-candidate">可能包含待办事项 · 尚未自动创建任务</small>}
             </li>;})}</ul>
           ) : <p className="empty-state">{status.connected ? "暂无最近的收件箱邮件头。" : "连接后在这里查看你邮箱中最近的邮件元数据。"}</p>}
-          <p className="privacy-note">仅 INBOX，最多保留 200 条邮件头；会话仅关联当前列表中邮件头明确引用的邮件；不按主题猜测。正文只在逐封确认后临时获取，切换页面或断开连接会清空显示；不下载附件，也不会标记邮件已读。其他文件夹只能在下方临时浏览。</p>
+          <p className="privacy-note">仅 INBOX，最多保留 200 条邮件头；会话仅关联当前列表中邮件头明确引用的邮件；不按主题猜测。正文只在逐封确认后临时获取，切换页面或断开连接会清空显示；不自动下载附件，也不会标记邮件已读。其他文件夹只能在下方临时浏览。</p>
         </section>
       </div>
       {status.connected && status.email && <MailFolderPanel key={status.email} />}

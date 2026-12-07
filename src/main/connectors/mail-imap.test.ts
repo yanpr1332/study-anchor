@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { ImapInboxReader, decodeMailHeader, parseMailHeaderLiteral } from "./mail-imap";
 import type { MailWire } from "./mail-wire";
@@ -196,6 +197,39 @@ describe("single-mail BODYSTRUCTURE preview",()=>{
       const wire=new TranscriptWire([...preauth,row,"A0003 OK complete"]);
       await expect(new ImapInboxReader(async()=>wire).readAttachmentMetadata(credentials,7,42)).rejects.toThrow(reason);
       expect(wire.writes).toHaveLength(2);
+      expect(wire.closed).toBe(true);
+    }
+  });
+});
+
+describe("read the single reviewed attachment",()=>{
+  const binary=Buffer.from("%PDF-1.7\nfixture");
+  const encoded=Buffer.from(binary.toString("base64"),"ascii");
+  const structure='(("TEXT" "PLAIN" NIL NIL NIL "7BIT" 5 1)("APPLICATION" "PDF" NIL NIL NIL "BASE64" '+
+    encoded.length+' NIL ("ATTACHMENT" ("FILENAME" "report.pdf"))) "MIXED")';
+  const proof=createHash("sha256").update(structure).digest("hex");
+  const expected={name:"report.pdf",mediaType:"application/pdf",encodedBytes:encoded.length};
+  const prefix=["* PREAUTH ready","* OK [UIDVALIDITY 42]","A0002 OK examined",
+    "* 1 FETCH (UID 7 BODYSTRUCTURE "+structure+")","A0003 OK complete"];
+  it("revalidates the structure then reads only the exact UID and nested section",async()=>{
+    const wire=new TranscriptWire([...prefix,"* 1 FETCH (UID 7 BODY[2]<0> {"+encoded.length+"}",")","A0004 OK complete"],[encoded]);
+    await expect(new ImapInboxReader(async()=>wire).readSelectedAttachment(credentials,7,42,0,expected,proof,()=>{}))
+      .resolves.toEqual(binary);
+    expect(wire.writes).toEqual(['A0002 EXAMINE "INBOX"\r\n',"A0003 UID FETCH 7 (UID BODYSTRUCTURE)\r\n",
+      "A0004 UID FETCH 7 (UID BODY.PEEK[2]<0."+encoded.length+">)\r\n"]);
+    expect(wire.closed).toBe(true);
+  });
+
+  it("fails closed for changed preview, a different section, or a truncated result",async()=>{
+    const changed=new TranscriptWire([...prefix]);
+    await expect(new ImapInboxReader(async()=>changed).readSelectedAttachment(credentials,7,42,0,expected,"old",()=>{}))
+      .rejects.toThrow("已变化");
+    expect(changed.writes).toHaveLength(2);
+    for(const row of ["UID 7 BODY[1] {"+encoded.length+"}","UID 8 BODY[2] {"+encoded.length+"}",
+      "UID 7 BODY[2] {"+(encoded.length-1)+"}"]){
+      const wire=new TranscriptWire([...prefix,"* 1 FETCH ("+row]);
+      await expect(new ImapInboxReader(async()=>wire).readSelectedAttachment(credentials,7,42,0,expected,proof,()=>{}))
+        .rejects.toThrow("不一致");
       expect(wire.closed).toBe(true);
     }
   });
