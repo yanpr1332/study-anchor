@@ -21,7 +21,7 @@ export interface MailAIProposal extends MailAIRef {
   /** Omitted unless explicitly requested; null means no supported reply. */
   replyDraft?:string|null;
   taskAvailable?:boolean;
-  source?:{account:string;receivedAt:string;basis:"headers"|"excerpt"};
+  source?:{account:string;receivedAt:string;from:string;date:string|null;messageId:string|null;basis:"headers"|"excerpt"};
 }
 export interface MailAIReview {
   reviewId:string;expiresAt:string;model:string;
@@ -81,7 +81,7 @@ export function parseMailAIApply(input:unknown):MailAIApply{
     title:task.title,dueDate:task.dueDate};
 }
 
-function parseMailTriage(raw:unknown):MailTriage{
+export function parseMailTriage(raw:unknown):MailTriage{
   const value=exact(raw,["summary","category","importance"]);
   const importance=MAIL_TRIAGE_IMPORTANCE.find(x=>x===value.importance);
   const category=MAIL_TRIAGE_CATEGORY.find(x=>x===value.category);

@@ -149,7 +149,8 @@ export class MailAIReviewCoordinator {
       return {...item,subject:original.subject,
         ...(pending.includeTriage?{taskAvailable:!this.authority.decisions(original.account).some(choice=>
           choice.uid===original.uid&&choice.uidValidity===original.uidValidity),
-          source:{account:original.account,receivedAt:original.receivedAt,
+          source:{account:original.account,receivedAt:original.receivedAt,from:original.from,
+          date:original.date,messageId:original.messageId,
           basis:pending.includeBodies?"excerpt" as const:"headers" as const}}:{})};
     });
     const reviewId=randomUUID(),expires=this.clock()+REVIEW_TTL;

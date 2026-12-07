@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CampusMailService } from "./mail-service";
@@ -7,6 +7,7 @@ import { CampusMailStore } from "./mail-store";
 import { CampusMailVault } from "./mail-vault";
 import {MailSubmissionLedger} from "./mail-submission-ledger";
 import type { EncryptionProvider } from "./canvas-credentials";
+import {mailTriageSource} from "../../shared/mail-triage-note";
 
 const paths:string[]=[];
 const ledgers:MailSubmissionLedger[]=[];
@@ -33,6 +34,85 @@ function setup(){
 }
 
 const approve = async () => true;
+
+describe("explicitly saved local mail triage",()=>{
+  const triage={summary:"A privately corrected summary",importance:"high",category:"course"} as const;
+  it("persists only encrypted summaries on the selected cached message and prevents stale edits",async()=>{
+    const {dir,store,vault,imap,smtp,credentials,adapter}=setup();
+    const readBody=vi.fn();
+    const reader={...imap,readBody};
+    const service=new CampusMailService(vault,store,reader,smtp,undefined,null,null,adapter);
+    let nextStore:CampusMailStore|undefined;
+    try{
+      await service.connect(credentials);
+      const source=mailTriageSource((await service.list())[0]);
+      expect(await service.readTriage(source)).toBeNull();
+      await expect(service.writeTriage({source,revision:null,triage,body:"Original body"})).rejects.toThrow("无效");
+      await expect(service.writeTriage({source:{...source,from:"changed"},revision:null,triage})).rejects.toThrow("已变化");
+      const saved=(await service.writeTriage({source,revision:null,triage}))!;
+      await expect(service.writeTriage({source,revision:null,triage})).rejects.toThrow("已经修改");
+      service.setInboxAI({account:source.account,enabled:false});
+      expect(await service.readTriage(source)).toEqual(saved);
+      await service.sync();
+      expect(await service.readTriage(source)).toEqual(saved);
+      expect((await service.list())[0]).not.toHaveProperty("triage");
+      store.close();
+      expect(readFileSync(join(dir,"mail.sqlite")).includes(Buffer.from(triage.summary))).toBe(false);
+      nextStore=new CampusMailStore(join(dir,"mail.sqlite"));
+      const reopened=new CampusMailService(vault,nextStore,reader,smtp,undefined,null,null,adapter);
+      await reopened.initialize();
+      expect(await reopened.readTriage(source)).toEqual(saved);
+      await expect(reopened.readTriage({...source,account:"other@sjtu.edu.cn"})).rejects.toThrow("切换");
+      await reopened.writeTriage({source,revision:saved.revision,triage:null});
+      expect(await reopened.readTriage(source)).toBeNull();
+      expect(imap.readRecent).toHaveBeenCalledTimes(2);
+      expect(readBody).not.toHaveBeenCalled();
+      expect(smtp.send).not.toHaveBeenCalled();
+    }finally{if(nextStore)nextStore.close();else try{store.close();}catch{/* already closed */}}
+  });
+
+  it("does not persist without OS encryption or after the selected header changes during encryption",async()=>{
+    const {store,vault,imap,smtp,credentials,adapter}=setup();
+    try{
+      const noCrypto=new CampusMailService(vault,store,imap,smtp);
+      await noCrypto.connect(credentials);
+      const source=mailTriageSource((await noCrypto.list())[0]);
+      await expect(noCrypto.writeTriage({source,revision:null,triage})).rejects.toThrow("系统加密不可用");
+      const inFlight=new CampusMailService(vault,store,imap,smtp,undefined,null,null,{
+        ...adapter,encryptStringAsync:async text=>{
+          store.merge(source.account,source.uidValidity,[{...source,subject:"Different header"}]);
+          return adapter.encryptStringAsync(text);
+        },
+      });
+      await inFlight.initialize();
+      await expect(inFlight.writeTriage({source,revision:null,triage})).rejects.toThrow("已变化");
+      expect(await inFlight.readTriage(mailTriageSource((await inFlight.list())[0]))).toBeNull();
+    }finally{store.close();}
+  });
+
+  it("drops notes after contradictory cache metadata, UIDVALIDITY rotation or disconnect",async()=>{
+    const {store,vault,imap,smtp,credentials,adapter}=setup();
+    const service=new CampusMailService(vault,store,imap,smtp,undefined,null,null,adapter);
+    try{
+      await service.connect(credentials);
+      const source=mailTriageSource((await service.list())[0]);
+      await service.writeTriage({source,revision:null,triage});
+      store.merge(source.account,source.uidValidity,[{...source,messageId:"changed"}]);
+      const changed=mailTriageSource((await service.list())[0]);
+      expect(await service.readTriage(changed)).toBeNull();
+      await service.writeTriage({source:changed,revision:null,triage});
+      store.merge(source.account,source.uidValidity+1,[{...source,uidValidity:source.uidValidity+1}]);
+      const replacement=mailTriageSource((await service.list())[0]);
+      expect(await service.readTriage(replacement)).toBeNull();
+      await expect(service.readTriage(changed)).rejects.toThrow("已变化");
+      await service.writeTriage({source:replacement,revision:null,triage});
+      await service.disconnect();
+      await expect(service.readTriage(replacement)).rejects.toThrow("断开");
+      await service.connect(credentials);
+      expect(await service.readTriage(mailTriageSource((await service.list())[0]))).toBeNull();
+    }finally{store.close();}
+  });
+});
 
 describe("mail read-sync versus explicit SMTP consent",()=>{
   it("connects, stores headers, syncs idempotently, never sends during polling",async()=>{

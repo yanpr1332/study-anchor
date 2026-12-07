@@ -4,9 +4,13 @@ import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import { mailThreadReferences } from "../../shared/mail-threads";
 import type { MailEnvelope, MailRecord } from "../../shared/mail-model";
+import {mailTriageSource,type MailTriageSource} from "../../shared/mail-triage-note";
 
 const inboxPolicyKey = (account: string) =>
   createHash("sha256").update(JSON.stringify(["mail-inbox-ai",account])).digest("hex");
+export const mailTriageBinding=(source:MailTriageSource)=>
+  createHash("sha256").update(JSON.stringify(mailTriageSource(source))).digest("hex");
+type EncryptedTriage={revision:string;ciphertext:Uint8Array};
 
 /**
  * Separate SQLite database for bounded local IMAP metadata. No message body,
@@ -19,6 +23,7 @@ export class CampusMailStore {
     if (path !== ":memory:") mkdirSync(dirname(path), {recursive: true});
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA busy_timeout = 3000");
+    this.db.exec("PRAGMA foreign_keys = ON");
     if (path !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS mail_headers (
@@ -41,6 +46,25 @@ export class CampusMailStore {
       CREATE TABLE IF NOT EXISTS mail_inbox_ai_exclusions (
         account_key TEXT NOT NULL PRIMARY KEY
       );
+      CREATE TABLE IF NOT EXISTS mail_triage_notes (
+        account TEXT NOT NULL,
+        uid_validity INTEGER NOT NULL,
+        uid INTEGER NOT NULL,
+        revision TEXT NOT NULL,
+        ciphertext BLOB NOT NULL,
+        PRIMARY KEY(account,uid_validity,uid),
+        FOREIGN KEY(account,uid_validity,uid)
+          REFERENCES mail_headers(account,uid_validity,uid) ON DELETE CASCADE
+      );
+      CREATE TRIGGER IF NOT EXISTS discard_changed_mail_triage
+        AFTER UPDATE OF sender,subject,sent_at,message_id,received_at ON mail_headers
+        WHEN NEW.sender IS NOT OLD.sender OR NEW.subject IS NOT OLD.subject
+          OR NEW.sent_at IS NOT OLD.sent_at OR NEW.message_id IS NOT OLD.message_id
+          OR NEW.received_at IS NOT OLD.received_at
+        BEGIN
+          DELETE FROM mail_triage_notes
+            WHERE account=OLD.account AND uid_validity=OLD.uid_validity AND uid=OLD.uid;
+        END;
     `);
     const columns = this.db.prepare("PRAGMA table_info(mail_headers)").all();
     if (!columns.some(column => column.name === "thread_refs")) {
@@ -105,6 +129,33 @@ export class CampusMailStore {
   inboxAIAllowed(account: string): boolean {
     return this.db.prepare("SELECT 1 FROM mail_inbox_ai_exclusions WHERE account_key=?")
       .get(inboxPolicyKey(account)) === undefined;
+  }
+
+  readTriage(source:MailTriageSource):EncryptedTriage|null {
+    const current=this.list(source.account).find(x=>x.uidValidity===source.uidValidity&&x.uid===source.uid);
+    if(!current||mailTriageBinding(current)!==mailTriageBinding(source))
+      throw Error("所选邮件已变化或不在本机收件箱，请重新选择。");
+    return (this.db.prepare("SELECT revision,ciphertext FROM mail_triage_notes WHERE account=? AND uid_validity=? AND uid=?")
+      .get(source.account,source.uidValidity,source.uid) as EncryptedTriage|undefined)??null;
+  }
+
+  writeTriage(source:MailTriageSource,expected:string|null,note:EncryptedTriage|null):void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const current=this.readTriage(source);
+      if((current?.revision??null)!==expected)throw Error("本机整理已经修改，请重新打开后再保存。");
+      const {account,uidValidity,uid}=source;
+      if(note){
+        this.db.prepare(`INSERT INTO mail_triage_notes(account,uid_validity,uid,revision,ciphertext)
+          VALUES(?,?,?,?,?) ON CONFLICT(account,uid_validity,uid) DO UPDATE SET
+          revision=excluded.revision,ciphertext=excluded.ciphertext`)
+          .run(account,uidValidity,uid,note.revision,note.ciphertext);
+      }else{
+        this.db.prepare("DELETE FROM mail_triage_notes WHERE account=? AND uid_validity=? AND uid=?")
+          .run(account,uidValidity,uid);
+      }
+      this.db.exec("COMMIT");
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
 
   setInboxAIAllowed(account: string, enabled: boolean): void {

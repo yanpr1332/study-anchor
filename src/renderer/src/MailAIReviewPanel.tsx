@@ -1,4 +1,6 @@
 import {useEffect,useState} from "react";
+import MailTriageNotePanel,{importanceLabel,categoryLabel} from "./MailTriageNotePanel";
+import {mailTriageSource} from "../../shared/mail-triage-note";
 import type {MailRecord} from "../../shared/mail-model";
 import {AI_SYSTEM_INSTRUCTIONS,type AIPreview} from "../../shared/ai-model";
 import {mailAIKey,MAIL_TRIAGE_IMPORTANCE,MAIL_TRIAGE_CATEGORY,MAIL_TRIAGE_SUMMARY_MAX,MAIL_TRIAGE_REPLY_MAX,
@@ -7,8 +9,6 @@ import {mailAIKey,MAIL_TRIAGE_IMPORTANCE,MAIL_TRIAGE_CATEGORY,MAIL_TRIAGE_SUMMAR
 type Props={messages:MailRecord[];onLocate:(record:MailRecord)=>void;
   onUseReply:(record:MailRecord,body:string)=>Promise<boolean>};
 type Draft={title:string;dueDate:string;triage?:MailTriage;replyDraft?:string|null};
-const importanceLabel={high:"优先查看",normal:"常规",unclear:"无法判断"} as const;
-const categoryLabel={course:"课程",administration:"校务",event:"活动／会议",personal:"个人",other:"其他／待核对"} as const;
 function reason(error:unknown):string{
   return error instanceof Error?error.message:"邮件 AI 本次操作未完成";
 }
@@ -27,6 +27,7 @@ export default function MailAIReviewPanel({messages,onLocate,onUseReply}:Props){
   const [expired,setExpired]=useState(false);
   const [preview,setPreview]=useState<AIPreview|null>(null);
   const [review,setReview]=useState<MailAIReview|null>(null);
+  const [noteKey,setNoteKey]=useState<string|null>(null);
   const [edits,setEdits]=useState<Record<string,Draft>>({});
   const [accepted,setAccepted]=useState<string[]>([]);
   const [busy,setBusy]=useState(false);
@@ -77,6 +78,7 @@ export default function MailAIReviewPanel({messages,onLocate,onUseReply}:Props){
     try{
       const result=await window.desktop.mail.aiConfirm(preview.approvalId);
       setReview(result);
+      setNoteKey(null);
       setEdits(Object.fromEntries(result.items.map(item=>[mailAIKey(item),{
         title:item.title,dueDate:item.dueDate??"",triage:item.triage,replyDraft:item.replyDraft,
       }])));
@@ -92,7 +94,7 @@ export default function MailAIReviewPanel({messages,onLocate,onUseReply}:Props){
     catch(e){setError(reason(e));}
     finally{
       setPreview(null);setReview(null);setChosen([]);setIncludeBodies(false);setIncludeReplyDrafts(false);setEdits({});
-      setAccepted([]);setBusy(false);
+      setAccepted([]);setNoteKey(null);setBusy(false);
     }
   }
   async function accept(item:MailAIReview["items"][number]):Promise<void>{
@@ -178,8 +180,8 @@ export default function MailAIReviewPanel({messages,onLocate,onUseReply}:Props){
     </div>}
     {review&&<div role="region" aria-label="人工核对 AI 邮件候选">
       <h3>AI 候选 · {review.items.length} 封</h3>
-      <p className="privacy-note">模型：{review.model}；结果只保留在当前运行内存。
-        可更正摘要、重要性、分类、建议标题和日期。更正只在本轮保留，不向模型发送。
+      <p className="privacy-note">模型：{review.model}；候选默认只保留在内存。
+        可更正摘要、重要性、分类、建议标题和日期。只有明确保存的整理结果才会留在本机，不向模型发送。
         本轮候选有效至 {new Date(review.expiresAt).toLocaleString("zh-CN")}。
         模型建议的截止日期只允许来自主题或已授权摘录中明确存在的 YYYY-MM-DD；
         也可以由你手动补充正确日期。</p>
@@ -188,7 +190,8 @@ export default function MailAIReviewPanel({messages,onLocate,onUseReply}:Props){
           const key=mailAIKey(item),edited=edits[key];
           const done=accepted.includes(key);
           const linked=item.source ? messages.find(mail=>mailAIKey(mail)===key&&
-            mail.account===item.source?.account&&mail.receivedAt===item.source?.receivedAt&&mail.subject===item.subject) : undefined;
+            mail.account===item.source?.account&&mail.receivedAt===item.source?.receivedAt&&mail.subject===item.subject&&
+            mail.from===item.source?.from&&mail.date===item.source?.date&&mail.messageId===item.source?.messageId) : undefined;
           const patchTriage=(patch:Partial<MailTriage>)=>setEdits(values=>{
             const previous=values[key];
             if(!previous?.triage)return values;
@@ -222,6 +225,10 @@ export default function MailAIReviewPanel({messages,onLocate,onUseReply}:Props){
                   {MAIL_TRIAGE_CATEGORY.map(value=><option key={value} value={value}>{categoryLabel[value]}</option>)}
                 </select>
               </label>
+              {linked&&<button type="button" className="secondary-button" disabled={busy||expired}
+                onClick={()=>setNoteKey(noteKey===key?null:key)}>核对并保存更正到本机</button>}
+              {linked&&noteKey===key&&!expired&&<MailTriageNotePanel key={review.reviewId+key}
+                source={mailTriageSource(linked)} initial={edited.triage} onClose={()=>setNoteKey(null)}/>}
             </>}
             {typeof edited?.replyDraft==="string"&&<>
               <label>AI 建议回复（仅草稿，可更正）

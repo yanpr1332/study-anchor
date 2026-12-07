@@ -6,6 +6,8 @@ import type {MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import MailCalendarCandidateForm from "./MailCalendarCandidateForm";
 import MailFolderPanel from "./MailFolderPanel";
 import MailAIReviewPanel from "./MailAIReviewPanel";
+import MailTriageNotePanel from "./MailTriageNotePanel";
+import {mailTriageSource} from "../../shared/mail-triage-note";
 import MailAIReplyPanel from "./MailAIReplyPanel";
 import MailSubmissionHistory,{mailSubmissionLabel} from "./MailSubmissionHistory";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
@@ -65,6 +67,7 @@ export default function CampusMail({searchHit}:{
   const [editingDraftId,setEditingDraftId] = useState<string|null>(null);
   const [replyMessageId,setReplyMessageId] = useState<string|undefined>(undefined);
   const [replyAIKey,setReplyAIKey]=useState<string|null>(null);
+  const [triageKey,setTriageKey]=useState<string|null>(null);
   const [inboxAI,setInboxAI]=useState<MailInboxAIStatus|null>(null);
   const aiReadRevision=useRef(0);
   const aiAllowed=!!status.email&&inboxAI?.account===status.email&&inboxAI.enabled;
@@ -101,6 +104,7 @@ export default function CampusMail({searchHit}:{
 
   useEffect(() => {
     if (composeAccount.current && composeAccount.current !== status.email) {
+      setTriageKey(null);
       setIncomingPreview(null);setReplyAIKey(null);setAttachments([]);setPreview(null);setEditingDraftId(null);
       setRecipientText("");setCcText("");setBccText("");setSubject("");setBody("");setReplyMessageId(undefined);
       void window.desktop.mail.cancelCompose(false).catch(()=>{});
@@ -192,14 +196,14 @@ export default function CampusMail({searchHit}:{
   }
 
   async function disconnect():Promise<void>{
-    if (!window.confirm("断开邮箱并删除本机凭据、邮件头和草稿？加密发送记录会保留以防重复发送。不会删除服务器邮件。")) return;
-    setBusy(true);setError("");setPreview(null);setOpenedBody(null);setIncomingPreview(null);setReplyAIKey(null);
+    if (!window.confirm("断开邮箱并删除本机凭据、邮件头、整理结果和草稿？加密发送记录会保留以防重复发送。不会删除服务器邮件。")) return;
+    setBusy(true);setError("");setPreview(null);setOpenedBody(null);setIncomingPreview(null);setReplyAIKey(null);setTriageKey(null);
     try {
       await window.desktop.mail.disconnect();
       setStatus(initial);setInboxAI(null);setAttachments([]);setMessages([]);setCandidates([]);setCandidateEditor(null);setCalendarEditor(null);setSavedDrafts([]);setEditingDraftId(null);
       setReplyMessageId(undefined);setRecipientText("");setCcText("");setBccText("");setSubject("");setBody("");
       setEmail("");setUsername("");setPassword("");
-      setNotice("已清理本机邮箱凭据、邮件头和加密草稿；为防重保留本机加密发送记录。未改动服务器邮件。");
+      setNotice("已清理本机邮箱凭据、邮件头、整理结果和加密草稿；为防重保留本机加密发送记录。未改动服务器邮件。");
     } catch(reason){setError(message(reason));}
     finally{setBusy(false);}
   }
@@ -468,6 +472,7 @@ export default function CampusMail({searchHit}:{
           </div>}
           {messages.length ? (
             <ul className="mail-list">{messages.map(item=>{
+              const triageSource=mailTriageSource(item), triageId=JSON.stringify(triageSource);
               const related=threads.get(inboxMailIdentity(item));
               const matched=searchHit?.account===status.email&&searchHit?.account===item.account&&
                 searchHit.uidValidity===item.uidValidity&&searchHit.uid===item.uid;
@@ -489,6 +494,8 @@ export default function CampusMail({searchHit}:{
                 </li>)}</ul>
               </details>}
               <div className="button-row">
+                <button type="button" className="secondary-button" disabled={busy||item.account!==status.email}
+                  onClick={()=>setTriageKey(key=>key===triageId?null:triageId)}>本机整理</button>
                 <button className="secondary-button" disabled={busy} onClick={()=>void openMessage(item)}>
                   {openedBody?.key===`${item.account}:${item.uidValidity}:${item.uid}`?"收起正文":"授权读取本封正文"}
                 </button>
@@ -506,6 +513,8 @@ export default function CampusMail({searchHit}:{
                   {replyAIKey===candidateKey(item)?"收起 AI 回复":"起草 AI 回复"}
                 </button>}
               </div>
+              {item.account===status.email&&triageKey===triageId&&
+                <MailTriageNotePanel key={triageId} source={triageSource} onClose={()=>setTriageKey(null)}/>}
               {item.account===status.email&&incomingPreview?.key===candidateKey(item)&&
                 <section aria-label="只读附件清单" className="privacy-note">
                   {incomingPreview.items.length ? <>
