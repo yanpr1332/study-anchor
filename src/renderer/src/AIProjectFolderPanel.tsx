@@ -54,16 +54,20 @@ export default function AIProjectFolderPanel({projectId}:{projectId:string}){
   return <div className="actual-focus-list" aria-label="本机文件夹权限">
     <h3>本机文件夹和 Git 仓库（只读）</h3>
     <p className="privacy-note">仅当前项目、当前窗口有效，30 分钟自动失效。只列出所选目录第一层的 TXT/Markdown；点击文件后才读取正文。默认不会发给模型、同步或修改原件。只有主动选段并逐次确认才可用于模型问答。</p>
+    <p className="privacy-note">如果只想开放部分子目录，先选择父文件夹，再明确选择要开放的子目录。只有选中的目录第一层会列出文件；父文件夹、未选的目录和更深层目录都不在授权范围内。</p>
     <p className="privacy-note">Git 仓库需另选要授权的文件，不读取 Git 元数据，不连接远程。新授权会替换当前授权。</p>
     <div className="button-row">
       <button type="button" className="secondary-button" disabled={busy}
         onClick={()=>void choose("folder")}>选择并授权普通文件夹</button>
+      <button type="button" className="secondary-button" disabled={busy}
+        onClick={()=>void choose("folder-scoped")}>仅授权指定子目录</button>
       <button type="button" className="secondary-button" disabled={busy}
         onClick={()=>void choose("git")}>选择 Git 仓库与文件</button>
       {(grant||busy)&&<button type="button" className="secondary-button" onClick={()=>void revoke()}>撤销本机文件权限</button>}
     </div>
     {grant&&<>
       <p>{grant.source==="git"?"当前 Git 仓库":"当前文件夹"}：{grant.label} · 有效至 {new Date(grant.expiresAt).toLocaleTimeString("zh-CN")}</p>
+      {grant.source==="folder-scoped"&&<p className="privacy-note">只授权：{grant.directories?.join("、")}。未列出的目录均已排除。</p>}
       {grant.files.length>0?<ul className="planned-day-list">{grant.files.map(f=><li key={f.id}>
         <button type="button" className="small-button" disabled={busy} onClick={()=>void read(f.id)}>{f.name}</button>
         <span>{f.bytes} 字节</span>

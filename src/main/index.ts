@@ -949,13 +949,14 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.aiProjectFolderChoose,(event,id:unknown,source:unknown="folder")=>{
     requireTrustedSender(event);
-    if(source!=="folder"&&source!=="git")throw Error("无效的本机授权来源。");
+    if(source!=="folder"&&source!=="folder-scoped"&&source!=="git")throw Error("无效的本机授权来源。");
     const window=BrowserWindow.fromWebContents(event.sender);
     if(!window||window!==mainWindow||window.isDestroyed())throw Error("请在主窗口选择本机文件夹。");
     aiFolderQuestion?.cancel(event.sender.id,parseAIProjectId(id));
     return aiProjectFolders.choose(event.sender.id,id,async()=>{
       const selected=await dialog.showOpenDialog(window,{
         title:source==="git"?"选择普通 Git 仓库根目录（下一步再选文件）"
+          :source==="folder-scoped"?"选择父文件夹（下一步再选要授权的子目录）"
           :"为当前 AI 项目授权一个本机文件夹（30 分钟，仅预览）",properties:["openDirectory"],
       });
       return selected.canceled||window.isDestroyed()?null:selected.filePaths[0]??null;
@@ -966,7 +967,13 @@ function registerIpcHandlers(): void {
         filters:[{name:"可预览的源文件与文本",extensions:PROJECT_GIT_EXTENSIONS}],
       });
       return selected.canceled||window.isDestroyed()?null:selected.filePaths;
-    }:undefined);
+    }:source==="folder-scoped"?{pickDirectories:async root=>{
+      const selected=await dialog.showOpenDialog(window,{
+        title:"仅授权选中的子目录第一层（不包含父目录及其他子目录）",
+        defaultPath:root,properties:["openDirectory","multiSelections"],
+      });
+      return selected.canceled||window.isDestroyed()?null:selected.filePaths;
+    }}:undefined);
   });
   handle(IPC_CHANNELS.aiProjectFolderRead,(event,id:unknown,fileId:unknown)=>{
     requireTrustedSender(event);return aiProjectFolders.read(event.sender.id,id,fileId);

@@ -14,8 +14,11 @@ const noGrant="本机文件夹权限已撤销、过期或不属于此项目。";
 const folderChanged="已授权的文件夹已变化，请重新选择。";
 const unsafeFile="文件已变化或不在有效授权范围内，请重新选择文件夹。";
 const noProject="请选择一个未归档的 AI 项目。";
-type ScopedFile=AIProjectFolderFile&{entry:BigIntStats;parts?:string[]};
-type FolderGrant={owner:number;root:string;stat:BigIntStats;expires:number;files:ScopedFile[];gitMarker?:BigIntStats};
+type Directory={parts:string[];chain:BigIntStats[]};
+type ScopedFile=AIProjectFolderFile&{entry:BigIntStats;parts?:string[];directory?:Directory;leaf?:string};
+type FolderGrant={owner:number;root:string;stat:BigIntStats;expires:number;files:ScopedFile[];gitMarker?:BigIntStats;directories?:Directory[]};
+type Root=Pick<FolderGrant,"root"|"stat">;
+type ScopedPicker={pickDirectories:(canonicalRoot:string)=>Promise<string[]|null>};
 
 function samePath(a:string,b:string):boolean{
   const a1=normalize(a),b1=normalize(b);
@@ -26,6 +29,10 @@ const stableFile=(expected:BigIntStats,current:BigIntStats)=>current.isFile()&&!
   sameObject(expected,current)&&expected.size===current.size&&expected.mtimeNs===current.mtimeNs&&expected.ctimeNs===current.ctimeNs;
 const supported=(name:string)=>name.length<=200&&!name.startsWith(".")&&!/[\\/:\x00-\x1f\x7f]/.test(name)&&
   [".txt",".md",".markdown"].includes(extname(name).toLowerCase());
+const directoryInvalid="只能授权此文件夹下明确选定的普通子目录，不允许链接、隐藏目录或越界路径。";
+const ordinaryPart=(part:string)=>part.length>0&&part.length<=200&&!part.startsWith(".")&&
+  !/[\\/:\x00-\x1f\x7f]/.test(part)&&!/[. ]$/.test(part)&&
+  !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part);
 
 export const PROJECT_GIT_EXTENSIONS=[
   "txt","md","markdown","ts","tsx","js","jsx","mjs","cjs","py","rs","go","java","kt","c","h","cpp","cs","css",
@@ -104,42 +111,111 @@ async function assertRoot(grant:Pick<FolderGrant,"root"|"stat"|"gitMarker">){
   }catch{throw Error(folderChanged);}
 }
 
-async function scanSelectedRoot(path:string):Promise<Pick<FolderGrant,"root"|"stat"|"files">>{
+async function selectedRoot(path:string,requireCanonical=false):Promise<Root>{
   if(!localAbsolute(path)||path.length>4096)throw Error("请选择普通本机文件夹。");
   const absolute=resolve(path),root=await realpath(absolute);
   if(!localAbsolute(root)||samePath(root,parse(root).root))throw Error("请选择具体文件夹，不要选择驱动器或系统根目录。");
   const [picked,stat]=await Promise.all([lstat(absolute,{bigint:true}),lstat(root,{bigint:true})]);
   if(!picked.isDirectory()||picked.isSymbolicLink()||!stat.isDirectory()||stat.isSymbolicLink()||!sameObject(picked,stat))
     throw Error("请选择普通本机文件夹，不能选择链接。");
-  const dir=await opendir(root),files:ScopedFile[]=[];
-  let visits=0;
+  if(requireCanonical&&!samePath(absolute,root))throw Error(directoryInvalid);
+  return {root,stat};
+}
+
+async function directoryIdentity(root:Root,parts:string[],expected?:Directory):Promise<{path:string;identity:Directory}>{
+  let path=root.root;
+  const chain:BigIntStats[]=[];
+  for(const [i,part] of parts.entries()){
+    path=join(path,part);
+    const stat=await lstat(path,{bigint:true});
+    if(!stat.isDirectory()||stat.isSymbolicLink()||stat.ino===0n||stat.dev!==root.stat.dev||
+      !samePath(await realpath(path),path)||(expected&&!sameObject(expected.chain[i],stat)))
+      throw Error(directoryInvalid);
+    chain.push(stat);
+  }
+  return {path,identity:{parts,chain}};
+}
+
+async function listDirectFiles(path:string,files:ScopedFile[],visit:()=>void,requireCurrent:()=>void,directory?:Directory){
+  requireCurrent();
+  const dir=await opendir(path);
   try{
     for(let entry=await dir.read();entry!==null;entry=await dir.read()){
-      if(++visits>maxEntries)throw Error("文件夹项目过多，请选择更小的文件夹。");
-      if(!entry.isFile()||entry.isSymbolicLink()||!supported(entry.name))continue;
-      const full=join(root,entry.name);
+      requireCurrent();
+      visit();
+      if(!entry.isFile()||entry.isSymbolicLink()||!supported(entry.name)||(directory&&!ordinaryPart(entry.name)))continue;
+      const full=join(path,entry.name);
       try{
         const info=await lstat(full,{bigint:true});
         if(!info.isFile()||info.isSymbolicLink()||info.ino===0n||info.nlink!==1n||info.size>BigInt(maxFileBytes)||
-          !samePath(dirname(full),root)||!samePath(await realpath(full),full))continue;
-        files.push({id:randomUUID(),name:entry.name,bytes:Number(info.size),entry:info});
+          !samePath(dirname(full),path)||!samePath(await realpath(full),full))continue;
+        files.push({id:randomUUID(),name:directory?[...directory.parts,entry.name].join("/"):entry.name,
+          bytes:Number(info.size),entry:info,...(directory?{directory,leaf:entry.name}:{})});
       }catch{/* Entries moved or unreadable during listing are not available for use. */}
       if(files.length>maxFiles)throw Error("文件夹中可预览的文件过多，请选择更小的文件夹。");
     }
   }finally{await dir.close();}
-  await assertRoot({root,stat});
-  files.sort((a,b)=>a.name.localeCompare(b.name,"zh-CN"));
-  return {root,stat,files};
 }
 
-async function readScopedFile(grant:FolderGrant,file:ScopedFile):Promise<string>{
+async function scanSelectedRoot(
+  path:string,requireCurrent:()=>void,pickDirectories?:ScopedPicker["pickDirectories"],
+):Promise<(Root&Pick<FolderGrant,"files"|"directories">)|null>{
+  const root=await selectedRoot(path,!!pickDirectories);
+  requireCurrent();
+  const files:ScopedFile[]=[];
+  let visits=0;
+  const visit=()=>{if(++visits>maxEntries)throw Error("文件夹项目过多，请选择更小的范围。");};
+  let directories:Directory[]|undefined;
+  if(pickDirectories){
+    const selected=await pickDirectories(root.root);
+    requireCurrent();
+    if(selected===null)return null;
+    if(selected.length<1||selected.length>8)throw Error("请选择 1 至 8 个要授权的子目录。");
+    directories=[];
+    await assertRoot(root);
+    for(const name of selected){
+      requireCurrent();
+      if(!localAbsolute(name)||name.length>4096)throw Error(directoryInvalid);
+      const full=resolve(name),parts=relative(root.root,full).split(sep);
+      if(parts.length>12||!parts.every(ordinaryPart)||!samePath(join(root.root,...parts),full))
+        throw Error(directoryInvalid);
+      const next=await directoryIdentity(root,parts).catch(()=>{throw Error(directoryInvalid);});
+      if(directories.some(d=>sameObject(d.chain.at(-1)!,next.identity.chain.at(-1)!)))throw Error(directoryInvalid);
+      directories.push(next.identity);
+    }
+    // Do not enumerate the root, ancestors' children, or any unselected subtree.
+    for(const directory of directories){
+      await assertRoot(root);
+      const target=await directoryIdentity(root,directory.parts,directory);
+      await listDirectFiles(target.path,files,visit,requireCurrent,directory);
+      await directoryIdentity(root,directory.parts,directory);
+    }
+  }else{
+    await listDirectFiles(root.root,files,visit,requireCurrent);
+  }
+  await assertRoot(root);
+  if(directories)for(const directory of directories)await directoryIdentity(root,directory.parts,directory);
+  files.sort((a,b)=>a.name.localeCompare(b.name,"zh-CN"));
+  return {...root,files,...(directories?{directories}:{})};
+}
+
+async function readScopedFile(grant:FolderGrant,file:ScopedFile,requireCurrent:()=>void):Promise<string>{
   await assertRoot(grant);
-  const filePath=()=>grant.gitMarker&&file.parts?gitPath(grant.root,file.parts):Promise.resolve(join(grant.root,file.name));
+  const filePath=async()=>{
+    if(grant.gitMarker&&file.parts)return gitPath(grant.root,file.parts);
+    const leaf=file.leaf??file.name;
+    if(!supported(leaf))throw Error(unsafeFile);
+    if(file.directory){
+      const parent=await directoryIdentity(grant,file.directory.parts,file.directory);
+      return join(parent.path,leaf);
+    }
+    return join(grant.root,leaf);
+  };
   let handle:Awaited<ReturnType<typeof open>>|undefined;
   try{
     const full=await filePath();
-    if(!grant.gitMarker&&(!supported(file.name)||!samePath(dirname(full),grant.root)))throw Error(unsafeFile);
     if(!samePath(await realpath(full),full)||!stableFile(file.entry,await lstat(full,{bigint:true})))throw Error(unsafeFile);
+    requireCurrent();
     handle=await open(full,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
     // Verify the opened object, not just the pathname. A renamed directory
     // or replaced entry cannot substitute a different file for approved bytes.
@@ -147,6 +223,7 @@ async function readScopedFile(grant:FolderGrant,file:ScopedFile):Promise<string>
     const bytes=Buffer.alloc(file.bytes+1);
     let offset=0;
     while(offset<bytes.length){
+      requireCurrent();
       const result=await handle.read(bytes,offset,bytes.length-offset,offset);
       if(!result.bytesRead)break;
       offset+=result.bytesRead;
@@ -158,7 +235,7 @@ async function readScopedFile(grant:FolderGrant,file:ScopedFile):Promise<string>
     const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,offset));
     if(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text))throw Error(unsafeFile);
     return text;
-  }catch{throw Error(unsafeFile);}
+  }catch{requireCurrent();throw Error(unsafeFile);}
   finally{await handle?.close();}
 }
 
@@ -177,7 +254,9 @@ export class AIProjectFolders {
     for(const [id,g] of this.grants)if(g.expires<=this.now()||!this.active(id))this.invalidate(id);
   }
   private info(grant:FolderGrant):AIProjectFolderView{
-    return {...(grant.gitMarker?{source:"git" as const}:{}),label:basename(grant.root).replace(/[\x00-\x1f\x7f]/g," "),expiresAt:new Date(grant.expires).toISOString(),
+    return {...(grant.gitMarker?{source:"git" as const}:grant.directories?
+      {source:"folder-scoped" as const,directories:grant.directories.map(d=>d.parts.join("/"))}:{}),
+      label:basename(grant.root).replace(/[\x00-\x1f\x7f]/g," "),expiresAt:new Date(grant.expires).toISOString(),
       files:grant.files.map(({id,name,bytes})=>({id,name,bytes}))};
   }
   status(owner:number,raw:unknown):AIProjectFolderView|null{
@@ -186,29 +265,33 @@ export class AIProjectFolders {
     return grant?.owner===owner?this.info(grant):null;
   }
   async choose(owner:number,raw:unknown,pick:()=>Promise<string|null>,
-    pickGitFiles?:(root:string)=>Promise<string[]|null>):Promise<AIProjectFolderView|null>{
+    pickScope?:((root:string)=>Promise<string[]|null>)|ScopedPicker):Promise<AIProjectFolderView|null>{
     const id=this.validate(raw);this.cleanup();
     if(this.choosing.has(id))throw Error("已打开文件夹选择器。");
     if(this.choosing.size>=maxActiveGrants||(!this.grants.has(id)&&this.grants.size>=maxActiveGrants))
       throw Error("本机文件夹授权已达上限，请先撤销不用的授权。");
     const pickState={owner};
     this.choosing.set(id,pickState);
+    const requireCurrent=()=>{
+      if(this.choosing.get(id)!==pickState||!this.active(id))throw Error(noGrant);
+    };
     try{
       const dir=await pick();
       if(!dir)return this.status(owner,id);
-      if(this.choosing.get(id)!==pickState||!this.active(id))throw Error(noGrant);
+      requireCurrent();
       let scanned;
       try{
-        scanned=pickGitFiles?await selectGitFiles(dir,root=>{
-          if(this.choosing.get(id)!==pickState||!this.active(id))throw Error(noGrant);
-          return pickGitFiles(root);
-        }):await scanSelectedRoot(dir);
+        scanned=typeof pickScope==="function"?await selectGitFiles(dir,root=>{
+          requireCurrent();
+          return pickScope(root);
+        }):await scanSelectedRoot(dir,requireCurrent,pickScope?.pickDirectories);
       }catch(error){
-        if(pickGitFiles&&(error as NodeJS.ErrnoException).code)throw Error(gitSelectionInvalid);
+        if(pickScope&&(error as NodeJS.ErrnoException).code)
+          throw Error(typeof pickScope==="function"?gitSelectionInvalid:directoryInvalid);
         throw error;
       }
       if(!scanned)return this.status(owner,id);
-      if(this.choosing.get(id)!==pickState||!this.active(id))throw Error(noGrant);
+      requireCurrent();
       if(!this.grants.has(id)&&this.grants.size>=maxActiveGrants)
         throw Error("本机文件夹授权已达上限，请先撤销不用的授权。");
       const grant={owner,...scanned,expires:this.now()+PROJECT_FOLDER_TTL};
@@ -225,8 +308,11 @@ export class AIProjectFolders {
     if(this.reads.has(grant))throw Error("此项目已有文件预览正在读取。");
     this.reads.add(grant);
     try{
-      const text=await readScopedFile(grant,file);
-      if(!this.active(id)||this.grants.get(id)!==grant||grant.expires<=this.now())throw Error(noGrant);
+      const requireCurrent=()=>{
+        if(!this.active(id)||this.grants.get(id)!==grant||grant.expires<=this.now())throw Error(noGrant);
+      };
+      const text=await readScopedFile(grant,file,requireCurrent);
+      requireCurrent();
       return {name:file.name,text:text.slice(0,maxExcerptChars),truncated:text.length>maxExcerptChars};
     }finally{this.reads.delete(grant);}
   }
