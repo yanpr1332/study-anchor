@@ -1,3 +1,4 @@
+import AIProjectFolderPanel from "./AIProjectFolderPanel";
 import { useEffect,useState,type FormEvent } from "react";
 import {
   AI_DEFAULT_MODEL, AI_MODEL_DEFAULTS, AI_MAX_PROMPT_CHARS,
@@ -725,7 +726,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
       <div className="eyebrow">LOCAL AI PROJECTS · EXPLICIT PERMISSIONS</div>
       <h2>AI 项目空间与权限</h2>
       <p className="privacy-note">
-        项目及授权记录仅保存在此设备，不会自动同步到团队空间。当前支持个人任务、已同步 Canvas 作业、本机知识库文档、逐封邮件头和单独授权的按需 IMAP 正文；正文不缓存、不读取附件；正文自身可能包含个人信息，必须检查完整 Prompt 后再确认。其他本地文件尚未接入此项目授权层。项目权限不会自动赋予 AI 写入、发信或使用外部工具的能力。
+        项目及授权记录仅保存在此设备，不会自动同步到团队空间。当前支持个人任务、已同步 Canvas 作业、本机知识库文档、逐封邮件头和单独授权的按需 IMAP 正文；正文不缓存、不读取附件；正文自身可能包含个人信息，必须检查完整 Prompt 后再确认。也可单独选择本机文件夹进行预览；文件夹授权与模型外发权限完全分开。项目权限不会自动赋予 AI 写入、发信或使用外部工具的能力。
       </p>
       {projects.some(item=>!item.archivedAt)&&<div className="ai-config-form">
         <label>当前 AI 项目
@@ -750,6 +751,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
             <button className="secondary-button" disabled={busy||sending}
               onClick={()=>void archiveProject()}>归档并撤销全部授权</button>
           </div>
+          <AIProjectFolderPanel key={activeProject.id} projectId={activeProject.id}/>
           <label>新授权默认有效期
             <select value={grantDuration} disabled={busy||sending}
               onChange={event=>setGrantDuration(event.target.value as "1d"|"7d"|"30d"|"never")}>

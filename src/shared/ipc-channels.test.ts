@@ -18,6 +18,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "ai:project-audit",
       "ai:project-create",
       "ai:project-context-catalog","ai:project-context-prepare","ai:project-context-confirm","ai:project-context-create-task","ai:project-context-cancel",
+      "ai:project-folder-choose","ai:project-folder-read","ai:project-folder-revoke","ai:project-folder-status",
       "ai:project-knowledge-cancel",
       "ai:project-knowledge-confirm",
       "ai:project-knowledge-prepare",
@@ -288,7 +289,9 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "ai:goal-prepare","ai:goal-confirm","ai:goal-apply","ai:goal-cancel",
       "ai:project-knowledge-prepare","ai:project-knowledge-confirm","ai:project-knowledge-cancel",
       "ai:project-context-catalog","ai:project-context-prepare","ai:project-context-confirm","ai:project-context-create-task","ai:project-context-cancel",
-      "ai:projects-list","ai:project-create","ai:project-rename","ai:project-archive",
+      "ai:projects-list","ai:project-create","ai:project-rename",
+      "ai:project-folder-status","ai:project-folder-choose","ai:project-folder-read","ai:project-folder-revoke",
+      "ai:project-archive",
       "ai:project-source-grants","ai:project-set-source-grant","ai:project-revoke-source-grant",
       "ai:project-action-grants","ai:project-set-action-grant","ai:project-audit",
     ]);

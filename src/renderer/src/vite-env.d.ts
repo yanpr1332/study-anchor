@@ -1,3 +1,4 @@
+import type {AIProjectFolderBridge} from "../../shared/ai-project-folder-model";
 import type {NotionBridge} from "../../shared/notion-import-model";
 import type {GoogleCalendarBridge} from "../../shared/google-calendar-model";
 import type {ChatFileMessageDraft,ChatFilesResult,ChatFileSendResult} from "../../shared/team-chat-files";
@@ -281,6 +282,7 @@ declare global {
           createTask:(input:ContextTaskCreateInput)=>Promise<LocalTask|null>;
           cancel:()=>Promise<{cancelled:true}>;
         };
+        folders:AIProjectFolderBridge;
         projects:{
           list:()=>Promise<AIProject[]>;
           create:(input:AIProjectCreateInput)=>Promise<AIProject>;

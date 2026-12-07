@@ -1,3 +1,4 @@
+import {AIProjectFolders} from "./ai/ai-project-folder";
 import {NotionImportService,NotionVault,notionLocalId} from "./connectors/notion-import";
 import {outlookCalendarService,outlookDesktopClient} from "./connectors/outlook-calendar";
 import {GoogleCalendarService,GoogleCalendarVault} from "./connectors/google-calendar";
@@ -262,6 +263,10 @@ function aiProjects():AIProjectStore{
   if(!aiProjectStore)throw Error("AI project permission storage is unavailable");
   return aiProjectStore;
 }
+const aiProjectFolders=new AIProjectFolders(id=>{
+  const project=aiProjectStore?.getProject(id);
+  return !!project&&!project.archivedAt;
+});
 let aiLedger: AIUsageLedger | null = null;
 function assistant():AIService {
   if(!aiService)throw new Error("AI provider is not initialized");
@@ -836,9 +841,31 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return aiProjects().renameProject(input);
   });
+  handle(IPC_CHANNELS.aiProjectFolderStatus,(event,id:unknown)=>{
+    requireTrustedSender(event);return aiProjectFolders.status(event.sender.id,id);
+  });
+  handle(IPC_CHANNELS.aiProjectFolderChoose,(event,id:unknown)=>{
+    requireTrustedSender(event);
+    const window=BrowserWindow.fromWebContents(event.sender);
+    if(!window||window!==mainWindow||window.isDestroyed())throw Error("请在主窗口选择本机文件夹。");
+    return aiProjectFolders.choose(event.sender.id,id,async()=>{
+      const selected=await dialog.showOpenDialog(window,{
+        title:"为当前 AI 项目授权一个本机文件夹（30 分钟，仅预览）",properties:["openDirectory"],
+      });
+      return selected.canceled||window.isDestroyed()?null:selected.filePaths[0]??null;
+    });
+  });
+  handle(IPC_CHANNELS.aiProjectFolderRead,(event,id:unknown,fileId:unknown)=>{
+    requireTrustedSender(event);return aiProjectFolders.read(event.sender.id,id,fileId);
+  });
+  handle(IPC_CHANNELS.aiProjectFolderRevoke,(event,id:unknown)=>{
+    requireTrustedSender(event);aiProjectFolders.revoke(event.sender.id,id);
+  });
   handle(IPC_CHANNELS.aiProjectArchive,(event,id:unknown)=>{
     requireTrustedSender(event);
-    return aiProjects().archiveProject(id);
+    const project=aiProjects().archiveProject(id);
+    aiProjectFolders.invalidate(project.id);
+    return project;
   });
   handle(IPC_CHANNELS.aiProjectSourceGrants,(event,id:unknown)=>{
     requireTrustedSender(event);
@@ -2375,6 +2402,8 @@ function createWindow(): void {
     },
   });
 
+  const windowOwner=mainWindow.webContents.id;
+  mainWindow.webContents.once("destroyed",()=>aiProjectFolders.clearOwner(windowOwner));
   mainWindow.once("ready-to-show", () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.webContents.on("will-navigate", (event, targetUrl) => {

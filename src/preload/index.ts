@@ -1,3 +1,4 @@
+import type {AIProjectFolderBridge} from "../shared/ai-project-folder-model";
 import type {NotionBridge} from "../shared/notion-import-model";
 import type {GoogleCalendarBridge} from "../shared/google-calendar-model";
 import type {ChatFileMessageDraft,ChatFilesResult,ChatFileSendResult} from "../shared/team-chat-files";
@@ -413,6 +414,12 @@ const desktopApi = Object.freeze({
       confirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextConfirm,id) as Promise<ContextAccepted>,
       createTask:(input:ContextTaskCreateInput)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextCreateTask,input) as Promise<LocalTask|null>,
       cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextCancel) as Promise<{cancelled:true}>,
+    }),
+    folders:Object.freeze<AIProjectFolderBridge>({
+      status:id=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectFolderStatus,id),
+      choose:id=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectFolderChoose,id),
+      read:(id,file)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectFolderRead,id,file),
+      revoke:id=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectFolderRevoke,id),
     }),
     projects:Object.freeze({
       list:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectsList) as Promise<AIProject[]>,
