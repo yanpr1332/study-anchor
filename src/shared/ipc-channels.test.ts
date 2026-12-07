@@ -71,6 +71,8 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "canvas:disconnect",
       "canvas:import-assignment",
       "canvas:imported",
+      "canvas:managed-open",
+      "canvas:managed-verify",
       "canvas:set-course-enabled",
       "canvas:status",
       "canvas:sync-course",

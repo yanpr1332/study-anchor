@@ -372,6 +372,8 @@ const desktopApi = Object.freeze({
   }),
   canvas: Object.freeze({
     status: () => ipcRenderer.invoke(IPC_CHANNELS.canvasStatus) as Promise<CanvasConnectionStatus>,
+    openManaged: () => ipcRenderer.invoke(IPC_CHANNELS.canvasManagedOpen) as Promise<{ opened: true }>,
+    verifyManaged: () => ipcRenderer.invoke(IPC_CHANNELS.canvasManagedVerify) as Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>,
     connect: (input: CanvasPersonalTokenInput) => ipcRenderer.invoke(IPC_CHANNELS.canvasConnect, input) as Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>,
     courses: () => ipcRenderer.invoke(IPC_CHANNELS.canvasCourses) as Promise<CanvasCourse[]>,
     assignments: (courseId: number) => ipcRenderer.invoke(IPC_CHANNELS.canvasAssignments, courseId) as Promise<CanvasAssignment[]>,

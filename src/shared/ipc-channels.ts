@@ -187,6 +187,8 @@ export const IPC_CHANNELS = {
   focusRewardEdit: "focus:reward-edit",
   focusRewardRedeem: "focus:reward-redeem",
   canvasStatus: "canvas:status",
+  canvasManagedOpen: "canvas:managed-open",
+  canvasManagedVerify: "canvas:managed-verify",
   canvasConnect: "canvas:connect",
   canvasCourses: "canvas:courses",
   canvasAssignments: "canvas:assignments",

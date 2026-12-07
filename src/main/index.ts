@@ -49,7 +49,8 @@ import { isTrustedRendererUrl } from "../shared/renderer-trust";
 import { LocalStore } from "./local-store";
 import { CanvasApi } from "./connectors/canvas-api";
 import { CanvasCredentialVault } from "./connectors/canvas-credentials";
-import { CanvasSyncService } from "./connectors/canvas-sync";
+import { CanvasSyncService, type CanvasReadSource } from "./connectors/canvas-sync";
+import { ManagedCanvasGateway, SJTU_CANVAS } from "./connectors/canvas-gateway";
 import { SharedCloudClient } from "./cloud/supabase-client";
 import { WorkspaceRealtimeBridge } from "./cloud/workspace-realtime";
 import {WorkspaceHistoryStore} from "./cloud/workspace-history-store";
@@ -61,7 +62,7 @@ import {
   parsePersonalSyncResolutionRequest,parsePersonalSyncLegacyAdoptionRequest,
 } from "../shared/personal-sync-contract";
 import {listLegacySyncReview,adoptReviewedLegacySync} from "./personal-sync-legacy";
-import { parseCanvasCourseId, parseCanvasPersonalTokenInput } from "../shared/canvas-model";
+import { parseCanvasCourseId, parseCanvasPersonalTokenInput, type CanvasConnectionStatus } from "../shared/canvas-model";
 import { CampusMailStore } from "./connectors/mail-store";
 import { CampusMailVault } from "./connectors/mail-vault";
 import { CampusMailDraftVault } from "./connectors/mail-drafts";
@@ -308,6 +309,18 @@ const jAccountTimetable=new JAccountTimetable();
 let googleCalendarService:GoogleCalendarService|null=null;
 let canvasVault: CanvasCredentialVault | null = null;
 let canvasSync: CanvasSyncService | null = null;
+// Consume this narrowly scoped, operator-injected credential before spawning children.
+const managedCanvas = (() => {
+  const origin = process.env.STUDY_ANCHOR_CANVAS_GATEWAY_ORIGIN;
+  const bearer = process.env.STUDY_ANCHOR_CANVAS_GATEWAY_BEARER;
+  delete process.env.STUDY_ANCHOR_CANVAS_GATEWAY_BEARER;
+  if (!origin || !bearer) return null;
+  try { return new ManagedCanvasGateway(origin, bearer); }
+  catch { return null; }
+})();
+let managedCanvasSource: CanvasReadSource | null = null;
+let canvasChanging = false;
+let canvasSourceRevision = 0;
 let mailStore: CampusMailStore | null = null;
 let mailService: CampusMailService | null = null;
 const MAIL_SYNC_UPDATED = "mail:sync-updated";
@@ -420,10 +433,37 @@ function credentials(): CanvasCredentialVault {
   return canvasVault;
 }
 
-async function canvasApi(): Promise<CanvasApi> {
+async function selectedCanvasApi(): Promise<CanvasReadSource | null> {
+  if (canvasChanging) return null;
+  if (managedCanvasSource) return managedCanvasSource;
+  const version = canvasSourceRevision;
   const stored = await credentials().load();
-  if (!stored) throw new Error("Connect your personal Canvas account first");
-  return new CanvasApi(stored.baseUrl, stored.token);
+  if (version !== canvasSourceRevision) return null;
+  return stored ? new CanvasApi(stored.baseUrl, stored.token) : null;
+}
+
+async function canvasApi(): Promise<CanvasReadSource> {
+  const api = await selectedCanvasApi();
+  if (!api) throw new Error("请先连接 Canvas，或等待切换完成。");
+  return api;
+}
+
+async function changeCanvasSource<T>(work: () => Promise<T>): Promise<T> {
+  if (canvasChanging) throw new Error("正在切换 Canvas 连接，请稍后重试。");
+  canvasChanging = true;
+  canvasSourceRevision++;
+  coordinator().cancel();
+  try { return await withContextConnectorTransition(work); }
+  finally { canvasChanging = false; }
+}
+
+function managedCanvasStatus(connected: boolean): CanvasConnectionStatus {
+  return { connected, baseUrl: SJTU_CANVAS, mode: connected ? "sjtu-managed-oauth" : null,
+    managedAvailable: managedCanvas !== null };
+}
+
+function assertCanvasSource(revision: number): void {
+  if (canvasChanging || revision !== canvasSourceRevision) throw new Error("Canvas 连接已变化，请重试。");
 }
 
 function isTrustedSender(candidate: string): boolean {
@@ -1964,29 +2004,54 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return outlookCalendar().disconnect();
   });
-  handle(IPC_CHANNELS.canvasStatus, async (event) => {
+  handle(IPC_CHANNELS.canvasStatus, async (event): Promise<CanvasConnectionStatus> => {
     requireTrustedSender(event);
+    if (canvasChanging) throw new Error("正在切换 Canvas 连接，请稍后重试。");
+    if (managedCanvasSource) return managedCanvasStatus(true);
     const stored = await credentials().load();
-    if (!stored) return { connected: false, baseUrl: null, mode: null };
-    return { connected: true, baseUrl: stored.baseUrl, mode: "developer-local-token" };
+    if (!stored) return { connected: false, baseUrl: null, mode: null, managedAvailable: managedCanvas !== null };
+    return { connected: true, baseUrl: stored.baseUrl, mode: "developer-local-token", managedAvailable: managedCanvas !== null };
+  });
+  handle(IPC_CHANNELS.canvasManagedOpen, async event => {
+    requireTrustedSender(event);
+    if (!managedCanvas) throw new Error("尚未配置学校批准的 Canvas 授权服务。");
+    if (canvasChanging) throw new Error("正在切换 Canvas 连接，请稍后重试。");
+    try { await shell.openExternal(managedCanvas.browserEntry()); }
+    catch { throw new Error("无法打开 Canvas 授权浏览器窗口。"); }
+    return { opened: true as const };
+  });
+  handle(IPC_CHANNELS.canvasManagedVerify, async event => {
+    requireTrustedSender(event);
+    const gateway = managedCanvas;
+    if (!gateway) throw new Error("尚未配置学校批准的 Canvas 授权服务。");
+    const result = await changeCanvasSource(async () => {
+      if (await credentials().load()) throw new Error("请先断开开发者个人 Token，再启用学校授权。");
+      const userId = await gateway.connectedAccount();
+      if (userId === null) throw new Error("尚未完成 Canvas 授权，请确认浏览器和桌面使用同一个 Study Anchor 账号。");
+      const source = gateway.reader(userId);
+      const courses = await source.listCourses();
+      managedCanvasSource = source;
+      return { status: managedCanvasStatus(true), courses };
+    });
+    void coordinator().sync();
+    return result;
   });
   handle(IPC_CHANNELS.canvasConnect, async (event, input: unknown) => {
     requireTrustedSender(event);
-    return withContextConnectorTransition(async()=>{
-    const config = parseCanvasPersonalTokenInput(input);
-    const api = new CanvasApi(config.baseUrl, config.token);
-    // Prove real Canvas API access before persisting encrypted credentials.
-    const [courses] = await Promise.all([api.listCourses(),api.getCurrentUserId()]);
-    // A replacement Token may belong to a different Canvas account. Fence old syncs.
-    coordinator().cancel();
-    await credentials().save({ baseUrl: api.origin, token: config.token });
-    // Initial connection starts automatic collection of current-course assignments.
-    void coordinator().sync();
-    return {
-      status: { connected: true, baseUrl: api.origin, mode: "developer-local-token" },
-      courses,
-    };
+    if (managedCanvasSource) throw new Error("请先撤销当前学校授权连接。");
+    const result = await changeCanvasSource(async () => {
+      const config = parseCanvasPersonalTokenInput(input);
+      const api = new CanvasApi(config.baseUrl, config.token);
+      const [courses] = await Promise.all([api.listCourses(),api.getCurrentUserId()]);
+      await credentials().save({ baseUrl: api.origin, token: config.token });
+      return {
+        status: { connected: true, baseUrl: api.origin, mode: "developer-local-token" as const,
+          managedAvailable: managedCanvas !== null },
+        courses,
+      };
     });
+    void coordinator().sync();
+    return result;
   });
   handle(IPC_CHANNELS.canvasCourses, async (event) => {
     requireTrustedSender(event);
@@ -2009,20 +2074,24 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     const courseId = parseCanvasCourseId(courseInput);
     const assignmentId = parseCanvasCourseId(assignmentInput);
+    const revision = canvasSourceRevision;
     const api = await canvasApi();
     const accountId = await api.getCurrentUserId();
     // Renderer controls only IDs. Fetch the authoritative assignment from Canvas.
     const assignments = await api.listAssignments(courseId);
     const assignment = assignments.find((item) => item.id === assignmentId);
     if (!assignment) throw new Error("Assignment not present in the currently authorized Canvas course");
+    assertCanvasSource(revision);
     return localStore().importCanvasAssignment(api.origin, accountId, assignment);
   });
   handle(IPC_CHANNELS.canvasSyncCourse, async (event, courseInput: unknown) => {
     requireTrustedSender(event);
     const courseId = parseCanvasCourseId(courseInput);
+    const revision = canvasSourceRevision;
     const api = await canvasApi();
     const accountId = await api.getCurrentUserId();
     const assignments = await api.listAssignments(courseId);
+    assertCanvasSource(revision);
     return localStore().syncImportedCanvasAssignments(api.origin, accountId, courseId, assignments);
   });
   handle(IPC_CHANNELS.canvasSyncNow, async (event) => {
@@ -2052,9 +2121,13 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.canvasDisconnect, async (event) => {
     requireTrustedSender(event);
-    return withContextConnectorTransition(async()=>{
-      coordinator().cancel();
-      await credentials().clear();
+    return changeCanvasSource(async () => {
+      if (managedCanvasSource && managedCanvas) {
+        await managedCanvas.disconnect(await managedCanvasSource.getCurrentUserId());
+        managedCanvasSource = null;
+      } else {
+        await credentials().clear();
+      }
       return { disconnected: true };
     });
   });
@@ -2768,10 +2841,7 @@ app.whenReady().then(async () => {
       }
     }, mailDraftVault, mailSubmissions);
     store.purgeExpiredHiddenCanvasTasks();
-    canvasSync = new CanvasSyncService(store, async () => {
-      const saved = await credentials().load();
-      return saved ? new CanvasApi(saved.baseUrl, saved.token) : null;
-    }, () => {
+    canvasSync = new CanvasSyncService(store, selectedCanvasApi, () => {
       const state=canvasSync?.snapshot();
       if(state?.lastError)report("CANVAS_SYNC_FAILED","canvas");
       for (const window of BrowserWindow.getAllWindows()) {

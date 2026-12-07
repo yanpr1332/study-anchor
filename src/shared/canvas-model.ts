@@ -17,7 +17,8 @@ export interface CanvasAssignment {
 export interface CanvasConnectionStatus {
   connected: boolean;
   baseUrl: string | null;
-  mode: "developer-local-token" | null;
+  mode: "developer-local-token" | "sjtu-managed-oauth" | null;
+  managedAvailable?: boolean;
 }
 
 export interface CanvasPersonalTokenInput {

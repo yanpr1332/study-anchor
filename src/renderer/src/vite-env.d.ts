@@ -238,6 +238,8 @@ declare global {
       notionImport:NotionBridge;
       canvas: {
         status: () => Promise<CanvasConnectionStatus>;
+        openManaged: () => Promise<{ opened: true }>;
+        verifyManaged: () => Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>;
         connect: (input: CanvasPersonalTokenInput) => Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>;
         courses: () => Promise<CanvasCourse[]>;
         assignments: (courseId: number) => Promise<CanvasAssignment[]>;
