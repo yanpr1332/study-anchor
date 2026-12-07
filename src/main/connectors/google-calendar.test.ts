@@ -143,3 +143,128 @@ describe("Google desktop calendar read-only connector",()=>{
     await expect(readFile(file)).rejects.toMatchObject({code:"ENOENT"});
   });
 });
+
+describe("Google Calendar atomic incremental refresh",()=>{
+  const later=(id:string,start:string,end:string,summary=id)=>({id,summary,start:{dateTime:start},end:{dateTime:end}});
+  const stable=later("stable","2026-12-08T11:00:00Z","2026-12-08T12:00:00Z");
+  const original=later("move","2026-12-05T08:00:00Z","2026-12-05T09:00:00Z","Original");
+  const removed=later("removed","2026-12-06T08:00:00Z","2026-12-06T09:00:00Z");
+  const authorize=async()=>({code:"mock",verifier:"mock",redirectUri:"http://127.0.0.1:54321/oauth2/callback"});
+  const reply=(items:unknown[],cursor:string)=>Response.json({items,nextSyncToken:cursor});
+
+  it("continues a persisted cursor on every delta page, applies deletes/moves and ignores events outside the window",async()=>{
+    const {vault,file}=await vaultFixture();
+    let round=0;
+    const transport:typeof fetch=vi.fn(async(input)=>{
+      const url=new URL(String(input));
+      if(url.hostname==="oauth2.googleapis.com")return Response.json(token);
+      const q=url.searchParams;
+      expect(q.get("singleEvents")).toBe("true");
+      expect(q.get("showDeleted")).toBe("true");
+      expect(q.has("orderBy")).toBe(false);
+      expect(q.get("fields")).toContain("nextSyncToken");
+      if(round===0){
+        expect(q.has("syncToken")).toBe(false);
+        expect(q.has("timeMin")&&q.has("timeMax")).toBe(true);
+        return reply([stable,original,removed,future],"cursor-for-first");
+      }
+      expect(q.has("timeMin")||q.has("timeMax")).toBe(false);
+      expect(q.get("syncToken")).toBe(round===3?"cursor-after-success":"cursor-for-first");
+      if(round===3)return reply([],"cursor-after-empty");
+      if(!q.has("pageToken"))return Response.json({nextPageToken:"more",
+        items:[{id:removed.id,status:"cancelled"},later(original.id,"2026-12-07T08:00:00Z","2026-12-07T09:00:00Z","Moved")]});
+      expect(q.get("pageToken")).toBe("more");
+      if(round===1)return Response.json({}, {status:429});
+      return reply([later(future.id,"2027-04-02T08:00:00Z","2027-04-02T09:00:00Z"),
+        later("new","2026-12-07T10:00:00Z","2026-12-07T11:00:00Z"),
+        later("outside","2026-08-08T11:00:00Z","2026-08-08T12:00:00Z")],"cursor-after-success");
+    });
+    const initial=new GoogleCalendarService(client,vault,async()=>undefined,transport,authorize,()=>now);
+    const before=await initial.connect();
+    expect(before.syncMode).toBe("full");
+    const bytes=await readFile(file);
+    expect(bytes.toString()).not.toContain("cursor-for-first");
+    expect(Object.keys(before)).not.toContain("cursor");
+    const restarted=new GoogleCalendarService(client,vault,async()=>undefined,transport,authorize,()=>now);
+    round=1;
+    await expect(restarted.sync()).rejects.toThrow("限流");
+    expect(await restarted.status()).toEqual(before);
+    expect(await readFile(file)).toEqual(bytes);
+    round=2;
+    expect(await restarted.sync()).toMatchObject({syncMode:"incremental",events:[
+      {id:"move",title:"Moved"},{id:"new"},{id:"stable"},
+    ]});
+    round=3;
+    expect((await restarted.sync()).events.map(e=>e.id)).toEqual(["move","new","stable"]);
+  });
+
+  it("invalidates a 410 snapshot before a bounded rebuild and does not display it if the rebuild fails",async()=>{
+    const {vault}=await vaultFixture();
+    let round=0;
+    const transport:typeof fetch=vi.fn(async(input)=>{
+      const url=new URL(String(input));
+      if(url.hostname==="oauth2.googleapis.com")return Response.json(token);
+      if(round===0)return reply([original],"old-cursor");
+      if(url.searchParams.has("syncToken")){
+        expect(round).toBe(1);
+        return Response.json({}, {status:410});
+      }
+      expect(url.searchParams.has("timeMin")&&url.searchParams.has("timeMax")).toBe(true);
+      if(round===1)return Response.json({}, {status:503});
+      return reply([stable],"recovered-cursor");
+    });
+    const make=()=>new GoogleCalendarService(client,vault,async()=>undefined,transport,authorize,()=>now);
+    const service=make();
+    await service.connect();
+    round=1;
+    await expect(service.sync()).rejects.toThrow("暂不可用");
+    expect(await make().status()).toMatchObject({connected:true,issue:"snapshot-expired",events:[],syncMode:null,syncedAt:null});
+    round=2;
+    expect(await make().sync()).toMatchObject({connected:true,issue:null,syncMode:"full",events:[{id:"stable"}]});
+  });
+
+  it("rebuilds for recurring and all-day changes, and reanchors the window after a day",async()=>{
+    const {vault}=await vaultFixture();
+    let at=now,round=0,deltas=0,fulls=0;
+    const transport:typeof fetch=vi.fn(async(input)=>{
+      const url=new URL(String(input));
+      if(url.hostname==="oauth2.googleapis.com")return Response.json(token);
+      if(url.searchParams.has("syncToken")){
+        deltas++;
+        if(round===1)return reply([{...original,recurringEventId:"series"}],"not-committed");
+        if(round===2)return reply([holiday],"not-committed");
+        throw Error("next-day refresh must not use previous window");
+      }
+      fulls++;
+      if(round===3)expect(url.searchParams.get("timeMin")).toBe("2026-11-02T12:00:00.000Z");
+      return reply(round===2?[stable,holiday]:[stable],"new-cursor-"+round);
+    });
+    const s=new GoogleCalendarService(client,vault,async()=>undefined,transport,authorize,()=>at);
+    await s.connect();
+    round=1;
+    expect(await s.sync()).toMatchObject({syncMode:"full",events:[{id:"stable"}]});
+    round=2;
+    expect(await s.sync()).toMatchObject({syncMode:"full",events:[{id:holiday.id},{id:"stable"}]});
+    round=3;at=new Date(now.getTime()+86_400_000);
+    expect(await s.sync()).toMatchObject({syncMode:"full",events:[{id:"stable"}]});
+    expect(deltas).toBe(2);
+    expect(fulls).toBe(4);
+  });
+
+  it("upgrades a previous full-only cache without inventing a cursor",async()=>{
+    const {vault}=await vaultFixture();
+    const queries:URL[]=[];
+    let version=0;
+    const transport:typeof fetch=vi.fn(async(input)=>{
+      const url=new URL(String(input));
+      if(url.hostname==="oauth2.googleapis.com")return Response.json(token);
+      queries.push(url);
+      return version?reply([stable],"real-cursor"):Response.json({items:[original]});
+    });
+    const s=new GoogleCalendarService(client,vault,async()=>undefined,transport,authorize,()=>now);
+    expect((await s.connect()).events.map(e=>e.id)).toEqual(["move"]);
+    version=1;
+    expect((await s.sync()).events.map(e=>e.id)).toEqual(["stable"]);
+    expect(queries.every(query=>!query.searchParams.has("syncToken"))).toBe(true);
+  });
+});

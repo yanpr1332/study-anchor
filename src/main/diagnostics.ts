@@ -143,6 +143,7 @@ export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
     "Google 日历没有返回所需的只读权限。","未获得 Google 日历的持续读取授权，请重新连接。",
     "无法读取 Google 日历，请检查网络后手动重试。","Google 日历分页超过本机同步上限，已保留旧快照。",
     "Google 日历超过本机同步上限，已保留旧快照。",
+    "Google 日历未返回新的增量游标，已保留旧快照。",
     "无法解密 Google 日历快照，可以断开本机连接后重试。","无法读取加密的 Google 日历快照。",
   ]).has(message))return message;
   if(message==="Untrusted IPC sender")return "请求已被拒绝：调用来源未通过安全验证。";

@@ -9,7 +9,8 @@ export interface GoogleCalendarEvent {
 export interface GoogleCalendarSnapshot {
   configured: boolean;
   connected: boolean;
-  issue: "authorization-expired" | "configuration-changed" | null;
+  issue: "authorization-expired" | "configuration-changed" | "snapshot-expired" | null;
+  syncMode: "incremental" | "full" | null;
   syncedAt: string | null;
   events: GoogleCalendarEvent[];
 }
