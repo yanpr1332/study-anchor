@@ -340,3 +340,33 @@ describe("MAIL-08 restart-safe SMTP recovery",()=>{
     }finally{f.store.close();}
   });
 });
+
+describe("on-demand folder privacy", () => {
+  it("issues opaque choices and never merges non-inbox headers into the inbox or sends mail", async () => {
+    const { store, vault, smtp, credentials, imap } = setup();
+    try {
+      const remote = vi.fn(async (_credentials: typeof credentials, folder?: string) => {
+        if (!folder) return imap.readRecent();
+        return { uidValidity: 3, messages: [{ uid: 7, uidValidity: 3, from: "Peer",
+          subject: "Private folder metadata", date: null, messageId: "<not-exported@example.edu>" }] };
+      });
+      const service = new CampusMailService(vault, store, {
+        readRecent: remote, listFolders: async () => [{ wireName: "Archive/Exact spelling", label: "Archive" }],
+      }, smtp);
+      await service.connect(credentials);
+      await expect(service.previewFolder("Archive/Exact spelling")).rejects.toThrow("无效");
+      const choices = await service.discoverFolders();
+      expect(choices).toEqual([{ id: expect.any(String), label: "Archive" }]);
+      expect(choices[0].id).not.toContain("Archive");
+      await expect(service.previewFolder(choices[0].id)).resolves.toEqual([
+        { from: "Peer", subject: "Private folder metadata", date: null },
+      ]);
+      expect(remote).toHaveBeenLastCalledWith(credentials, "Archive/Exact spelling");
+      expect((await service.list()).map(row => row.subject)).toEqual(["Homework"]);
+      expect(smtp.send).not.toHaveBeenCalled();
+      service.cancel();
+      await expect(service.previewFolder(choices[0].id)).rejects.toThrow("无法读取");
+      expect(remote).toHaveBeenCalledTimes(2);
+    } finally { store.close(); }
+  });
+});

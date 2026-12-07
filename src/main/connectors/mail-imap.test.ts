@@ -120,3 +120,53 @@ describe("IMAP read-only inbox",()=>{
     expect(parseMailHeaderLiteral(Buffer.from("Subject: Subject\r\n\r\n"),1,2).subject).toBe("Subject");
   });
 });
+
+describe("IMAP folder previews", () => {
+  it("discovers quoted, literal and modified UTF-7 names without selecting folders", async () => {
+    const literal = Buffer.from("团队归档");
+    const wire = new TranscriptWire([
+      "* OK ready", "A0001 OK authenticated",
+      '* LIST () "/" "Inbox"',
+      '* LIST (\\Noselect) "/" "Parent"',
+      '* LIST () "/" "Sent Items"',
+      '* LIST () "/" "&U9FO9g-"',
+      '* LIST () "/" "Course/\\"special\\""',
+      '* LIST () "/" {' + literal.length + '}',
+      "",
+      "A0002 OK listed",
+    ], [literal]);
+    const reader = new ImapInboxReader(async () => wire);
+    expect(await reader.listFolders(credentials)).toEqual(expect.arrayContaining([
+      { wireName: "Sent Items", label: "Sent Items" },
+      { wireName: "&U9FO9g-", label: "发件" },
+      { wireName: "Course/\"special\"", label: "Course/\"special\"" },
+      { wireName: "团队归档", label: "团队归档" },
+    ]));
+    expect(wire.writes.map(line => line.split(" ")[1])).toEqual(["LOGIN", "LIST"]);
+    expect(wire.closed).toBe(true);
+  });
+
+  it("selects exactly the discovery spelling with a read-only command", async () => {
+    const literal = Buffer.from("From: Fixture author\r\nSubject: Archive entry\r\n\r\n");
+    const wire = new TranscriptWire([
+      "* OK ready", "A0001 OK auth", "* OK [UIDVALIDITY 4] stable", "A0002 OK selected",
+      "* SEARCH 7", "A0003 OK search done",
+      "* 1 FETCH (UID 7 BODY[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)] {" + literal.length + "}",
+      ")", "A0004 OK complete",
+    ], [literal]);
+    const reader = new ImapInboxReader(async () => wire);
+    await expect(reader.readRecent(credentials, "Archive/\"Course\"")).resolves
+      .toMatchObject({ messages: [{ subject: "Archive entry" }] });
+    expect(wire.writes[1]).toBe('A0002 EXAMINE "Archive/\\"Course\\""\r\n');
+    expect(wire.writes[3]).toContain("BODY.PEEK[HEADER.FIELDS");
+    expect(wire.writes.join("")).not.toContain("STORE");
+    await expect(reader.readRecent(credentials, "bad\r\nfolder")).rejects.toThrow("Invalid selected");
+  });
+
+  it("rejects oversized or unrecognized literal framing", async () => {
+    const wire = new TranscriptWire(["* OK ready", "A0001 OK auth", '* LIST () "/" {513}']);
+    await expect(new ImapInboxReader(async () => wire).listFolders(credentials))
+      .rejects.toThrow("safe read cap");
+    expect(wire.closed).toBe(true);
+  });
+});

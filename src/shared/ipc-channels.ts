@@ -215,6 +215,8 @@ export const IPC_CHANNELS = {
   mailStatus: "mail:status",
   mailConnect: "mail:connect",
   mailList: "mail:list",
+  mailFolders: "mail:folders",
+  mailFolderPreview: "mail:folder-preview",
   mailSyncNow: "mail:sync-now",
   mailDisconnect: "mail:disconnect",
   mailPickAttachment: "mail:pick-attachment",

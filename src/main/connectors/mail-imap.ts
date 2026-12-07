@@ -1,6 +1,7 @@
 import { SJTU_IMAP_PORT, SJTU_MAIL_HOST, type CampusMailCredentials, type MailEnvelope } from "../../shared/mail-model";
 import { connectMailTls, type MailWire, type MailWireFactory } from "./mail-wire";
 import type {VisibleMailAddresses} from "./mail-derived-draft";
+import { parseImapFolder, validMailFolderName, type ImapSelectableFolder } from "./mail-folders";
 import {extractApprovedMailText} from "./mail-body-text";
 
 const MAX_MESSAGES_PER_SYNC = 50;
@@ -167,7 +168,34 @@ export class ImapInboxReader {
     }finally{wire.close();}
   }
 
-  async readRecent(credentials: CampusMailCredentials): Promise<{uidValidity:number;messages:MailEnvelope[]}> {
+  /** List selectable folders without fetching headers or changing flags. */
+  async listFolders(credentials: CampusMailCredentials): Promise<ImapSelectableFolder[]> {
+    const wire = await this.wireFactory(this.host, this.port);
+    try {
+      const greeting = await wire.readLine();
+      if (!/^\* (OK|PREAUTH)\b/i.test(greeting)) throw Error("IMAP greeting was not accepted");
+      if (!/^\* PREAUTH\b/i.test(greeting)) {
+        await this.tagged(wire, "A0001", "LOGIN " + quoted(credentials.username) + " " + quoted(credentials.password));
+      }
+      await wire.write('A0002 LIST "" "*"\r\n');
+      const found = new Map<string, ImapSelectableFolder>();
+      for (let i = 0; i < 500; i++) {
+        const line = await wire.readLine();
+        if (line.startsWith("A0002 ")) {
+          if (!/^A0002 OK(?:\s|$)/i.test(line)) throw Error("IMAP rejected mailbox listing");
+          return [...found.values()].sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
+        }
+        if (line.length > 4096) throw Error("IMAP mailbox listing exceeded the safe read cap");
+        const folder = await parseImapFolder(line, wire);
+        if (folder) found.set(folder.wireName, folder);
+        if (found.size > 100) throw Error("IMAP returned too many selectable mail folders");
+      }
+      throw Error("IMAP mailbox listing exceeded the safe read cap");
+    } finally { wire.close(); }
+  }
+
+  async readRecent(credentials: CampusMailCredentials, folder = "INBOX"): Promise<{uidValidity:number;messages:MailEnvelope[]}> {
+    if (!validMailFolderName(folder)) throw Error("Invalid selected mail folder");
     const wire = await this.wireFactory(this.host, this.port);
     let tag = 0;
     const nextTag = () => `A${String(++tag).padStart(4, "0")}`;
@@ -182,7 +210,7 @@ export class ImapInboxReader {
       }
 
       // EXAMINE is read-only; fetching header fields uses BODY.PEEK.
-      const examine = await this.tagged(wire, nextTag(), 'EXAMINE "INBOX"');
+      const examine = await this.tagged(wire, nextTag(), "EXAMINE " + quoted(folder));
       const validity = examine.map(line => /\[UIDVALIDITY\s+(\d+)\]/i.exec(line))
         .find(Boolean)?.[1];
       const uidValidity = Number(validity);
@@ -216,10 +244,16 @@ export class ImapInboxReader {
           }
           return {uidValidity,messages:[...found.values()].sort((a, b) => b.uid - a.uid)};
         }
-        const match = /^\* \d+ FETCH \(.*?\bUID (\d+)\b.+?\{(\d+)\}$/i.exec(line);
-        if (!match) continue;
+        const match = /^\* \d+ FETCH \(.*?\bUID (\d+)\b.+?BODY\[HEADER\.FIELDS \(([A-Z -]+)\)\](?:<0>)? \{(\d+)\}$/i.exec(line);
+        if (!match) {
+          if (/\{\d+\+?\}$/.test(line)) throw Error("Unexpected IMAP header literal");
+          continue;
+        }
         const uid = Number(match[1]);
-        const size = Number(match[2]);
+        const fields = match[2].toUpperCase().split(/ +/).sort().join(" ");
+        const size = Number(match[3]);
+        if (fields !== "DATE FROM MESSAGE-ID SUBJECT" || size < 0 || size > 32_768 || found.has(uid))
+          throw Error("Unexpected IMAP header fetch response");
         if (!recent.includes(uid)) throw new Error("Unexpected IMAP UID in fetch result");
         const bytes = await wire.readBytes(size);
         found.set(uid, parseMailHeaderLiteral(bytes, uid, uidValidity));

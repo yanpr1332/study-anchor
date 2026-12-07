@@ -3,7 +3,7 @@ import {
   parseCampusMailCredentials, parseMailAttachmentId, parseMailSendRequest,
   MAIL_ATTACHMENT_MAX_COUNT, MAIL_ATTACHMENT_TOTAL_BYTES, type MailAttachment,
   type CampusMailCredentials, type MailDraft,
-  type MailRecord, type MailSendPreview, type MailSyncState,
+  type MailRecord, type MailSendPreview, type MailSyncState, type MailFolderChoice, type MailFolderHeader,
   type MailDraftSaveInput, type MailSavedDraft, type MailConfirmResult,
   type MailSubmission, type MailReconcileChoice, type MailTransportOutcome,
 } from "../../shared/mail-model";
@@ -34,6 +34,8 @@ export class CampusMailService {
   private sending = false;
   private interval: ReturnType<typeof setInterval>|null = null;
   private generation = 0;
+  private folderChoices = new Map<string, string>();
+  private folderReadRunning = false;
   private state: MailSyncState = {
     connected:false,email:null,running:false,lastAttempt:null,
     lastSuccess:null,lastError:null,messageCount:0,
@@ -42,7 +44,7 @@ export class CampusMailService {
   constructor(
     private readonly vault: CampusMailVault,
     private readonly store: CampusMailStore,
-    private readonly reader: Pick<ImapInboxReader,"readRecent"> & Partial<Pick<ImapInboxReader,"readBody"|"readReplyHeaders">> = new ImapInboxReader(),
+    private readonly reader: Pick<ImapInboxReader,"readRecent"> & Partial<Pick<ImapInboxReader,"readBody"|"readReplyHeaders"|"listFolders">> = new ImapInboxReader(),
     private readonly sender: Pick<SmtpSender,"send"> = new SmtpSender(),
     private readonly notify: () => void = () => {},
     private readonly drafts: CampusMailDraftVault | null = null,
@@ -75,6 +77,7 @@ export class CampusMailService {
   /** Cancel outstanding read-only sync writes and clear pending send approval. */
   cancel(): void {
     this.generation++;
+    this.folderChoices.clear();
     this.pending=null;
     this.invalidateCompose();
   }
@@ -88,6 +91,7 @@ export class CampusMailService {
     await this.vault.save(credentials);
     this.store.merge(credentials.email,remote.uidValidity,remote.messages);
     this.generation++;
+    this.folderChoices.clear();
     this.invalidateCompose();
     this.state={connected:true,email:credentials.email,running:false,
       lastAttempt:new Date().toISOString(),lastSuccess:new Date().toISOString(),
@@ -134,6 +138,50 @@ export class CampusMailService {
       }
       return this.snapshot();
     }
+  }
+
+  /** Folder metadata is only fetched after an explicit request and never merged into storage. */
+  private async readFolderScope<T>(work: (credentials: CampusMailCredentials) => Promise<T>): Promise<T> {
+    if (this.folderReadRunning) throw Error("正在读取邮件文件夹，请稍后重试。");
+    const generation = this.generation;
+    this.folderReadRunning = true;
+    try {
+      const credentials = await this.vault.load();
+      if (!credentials || !this.state.connected || credentials.email !== this.state.email ||
+          generation !== this.generation) throw Error();
+      const result = await work(credentials);
+      if (generation !== this.generation) throw Error();
+      return result;
+    } catch {
+      throw Error("无法读取邮件文件夹。请检查授权和网络，或重新加载文件夹列表。");
+    } finally { this.folderReadRunning = false; }
+  }
+
+  async discoverFolders(): Promise<MailFolderChoice[]> {
+    return this.readFolderScope(async credentials => {
+      if (!this.reader.listFolders) throw Error();
+      const generation = this.generation;
+      const discovered = await this.reader.listFolders(credentials);
+      if (generation !== this.generation) throw Error();
+      const next = new Map<string, string>();
+      const result = discovered.map(folder => {
+        const id = randomUUID();
+        next.set(id, folder.wireName);
+        return { id, label: folder.label };
+      });
+      this.folderChoices = next;
+      return result;
+    });
+  }
+
+  async previewFolder(id: unknown): Promise<MailFolderHeader[]> {
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) throw Error("无效的邮件文件夹。");
+    return this.readFolderScope(async credentials => {
+      const name = this.folderChoices.get(id);
+      if (!name) throw Error();
+      const remote = await this.reader.readRecent(credentials, name);
+      return remote.messages.map(({ from, subject, date }) => ({ from, subject, date }));
+    });
   }
 
   /** Bind every on-demand read to the cached original and current mailbox generation. */
@@ -194,6 +242,7 @@ export class CampusMailService {
   async disconnect():Promise<void> {
     const saved=await this.vault.load();
     this.generation++;
+    this.folderChoices.clear();
     this.pending=null;
     this.invalidateCompose();
     await this.vault.clear();
