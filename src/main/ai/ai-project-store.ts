@@ -15,10 +15,10 @@ interface ProjectRow{id:string;name:string;purpose:string;created_at:string;upda
 interface SourceRow{
   project_id:string;source_type:AIProjectSourceType;source_id:string;
   can_read_local:number;can_send_remote:number;expires_at:string|null;
-  created_at:string;updated_at:string;revoked_at:string|null;
+  created_at:string;updated_at:string;revoked_at:string|null;session_only?:number;
 }
 interface ActionRow{
-  project_id:string;action:AIProjectAction;enabled:number;expires_at:string|null;updated_at:string;
+  project_id:string;action:AIProjectAction;enabled:number;expires_at:string|null;updated_at:string;session_only?:number;
 }
 const IMPLEMENTED=new Set<AIProjectAction>(AI_PROJECT_IMPLEMENTED_ACTIONS);
 export const AI_PROJECT_DB_SCHEMA_VERSION=6;
@@ -32,7 +32,7 @@ function sourceGrant(row:SourceRow):AIProjectSourceGrant{
   return {projectId:row.project_id,sourceType:row.source_type,sourceId:row.source_id,
     canReadLocal:row.can_read_local===1,canSendRemote:row.can_send_remote===1,
     expiresAt:row.expires_at,createdAt:row.created_at,updatedAt:row.updated_at,
-    revokedAt:row.revoked_at};
+    revokedAt:row.revoked_at,...(row.session_only===1?{lifetime:"session" as const}:{})};
 }
 function utc(now:Date):string{
   if(!Number.isFinite(now.getTime()))throw Error("Invalid permission clock");
@@ -117,6 +117,12 @@ export class AIProjectStore{
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");this.db.close();throw error;}
     }
+    // TEMP tables belong to this Main connection and are excluded from profile backups.
+    this.db.exec("PRAGMA temp_store=MEMORY;"+
+      "CREATE TEMP TABLE ai_session_source_grants AS SELECT * FROM ai_project_source_grants WHERE 0;"+
+      "CREATE UNIQUE INDEX temp.ai_session_source_key ON ai_session_source_grants(project_id,source_type,source_id);"+
+      "CREATE TEMP TABLE ai_session_action_grants AS SELECT * FROM ai_project_action_grants WHERE 0;"+
+      "CREATE UNIQUE INDEX temp.ai_session_action_key ON ai_session_action_grants(project_id,action);");
   }
   close():void{this.db.close();}
   private transaction<T>(work:()=>T):T{
@@ -185,41 +191,43 @@ export class AIProjectStore{
         .run(stamp,stamp,id);
       this.db.prepare("UPDATE ai_project_action_grants SET enabled=0,updated_at=? WHERE project_id=?")
         .run(stamp,id);
+      this.db.prepare("DELETE FROM ai_session_source_grants WHERE project_id=?").run(id);
+      this.db.prepare("DELETE FROM ai_session_action_grants WHERE project_id=?").run(id);
       this.audit(id,"project.archived",stamp);
       return this.getProject(id)!;
     });
   }
   listSourceGrants(rawProjectId:unknown):AIProjectSourceGrant[]{
     const id=parseAIProjectId(rawProjectId);this.requireProject(id,true);
-    return (this.db.prepare("SELECT * FROM ai_project_source_grants "+
-      "WHERE project_id=? ORDER BY source_type,source_id").all(id) as unknown as SourceRow[]).map(sourceGrant);
+    return (this.db.prepare("SELECT *,0 AS session_only FROM ai_project_source_grants WHERE project_id=? "+
+      "UNION ALL SELECT *,1 AS session_only FROM ai_session_source_grants WHERE project_id=? "+
+      "ORDER BY source_type,source_id").all(id,id) as unknown as SourceRow[]).map(sourceGrant);
   }
   setSourceGrant(input:unknown,now=new Date()):AIProjectSourceGrant{
     const value=parseAIProjectSourceGrant(input),stamp=utc(now);validateExpiry(value.expiresAt,now);
     return this.transaction(()=>{
       this.requireProject(value.projectId);
-      const prior=this.db.prepare("SELECT * FROM ai_project_source_grants "+
-        "WHERE project_id=? AND source_type=? AND source_id=?")
-        .get(value.projectId,value.sourceType,value.sourceId) as unknown as SourceRow|undefined;
-      if(!prior){
-        const count=Number((this.db.prepare("SELECT COUNT(*) AS n "+
-          "FROM ai_project_source_grants WHERE project_id=?").get(value.projectId) as {n:number}).n);
-        if(count>=MAX_GRANTS)throw Error("A project can contain at most 100 source grants");
-      }
-      this.db.prepare("INSERT INTO ai_project_source_grants("+
+      const grants=this.listSourceGrants(value.projectId);
+      const prior=grants.find(row=>row.sourceType===value.sourceType&&row.sourceId===value.sourceId);
+      if(!prior&&grants.length>=MAX_GRANTS)throw Error("A project can contain at most 100 source grants");
+      const session=value.lifetime==="session";
+      const target=session?"ai_session_source_grants":"ai_project_source_grants";
+      const other=session?"ai_project_source_grants":"ai_session_source_grants";
+      this.db.prepare("DELETE FROM "+other+" WHERE project_id=? AND source_type=? AND source_id=?")
+        .run(value.projectId,value.sourceType,value.sourceId);
+      this.db.prepare("INSERT INTO "+target+"("+
         "project_id,source_type,source_id,can_read_local,can_send_remote,expires_at,"+
         "created_at,updated_at,revoked_at) VALUES(?,?,?,?,?,?,?,?,NULL) "+
         "ON CONFLICT(project_id,source_type,source_id) DO UPDATE SET "+
         "can_read_local=excluded.can_read_local,can_send_remote=excluded.can_send_remote,"+
         "expires_at=excluded.expires_at,updated_at=excluded.updated_at,revoked_at=NULL")
         .run(value.projectId,value.sourceType,value.sourceId,Number(value.canReadLocal),
-          Number(value.canSendRemote),value.expiresAt,prior?.created_at??stamp,stamp);
+          Number(value.canSendRemote),value.expiresAt,prior?.createdAt??stamp,stamp);
       this.db.prepare("UPDATE ai_projects SET updated_at=? WHERE id=?").run(stamp,value.projectId);
       this.audit(value.projectId,"source.grant.updated",stamp,
         {sourceType:value.sourceType,sourceId:value.sourceId});
-      return sourceGrant(this.db.prepare("SELECT * FROM ai_project_source_grants "+
-        "WHERE project_id=? AND source_type=? AND source_id=?")
-        .get(value.projectId,value.sourceType,value.sourceId) as unknown as SourceRow);
+      return this.listSourceGrants(value.projectId).find(
+        row=>row.sourceType===value.sourceType&&row.sourceId===value.sourceId)!;
     });
   }
   revokeSourceGrant(input:unknown,now=new Date()):{revoked:boolean}{
@@ -230,25 +238,30 @@ export class AIProjectStore{
         "can_read_local=0,can_send_remote=0,revoked_at=?,updated_at=? "+
         "WHERE project_id=? AND source_type=? AND source_id=? AND revoked_at IS NULL")
         .run(stamp,stamp,value.projectId,value.sourceType,value.sourceId);
-      if(Number(result.changes)>0){
+      const session=this.db.prepare("DELETE FROM ai_session_source_grants WHERE project_id=? AND source_type=? AND source_id=?")
+        .run(value.projectId,value.sourceType,value.sourceId);
+      const revoked=Number(result.changes)>0||Number(session.changes)>0;
+      if(revoked){
         this.db.prepare("UPDATE ai_projects SET updated_at=? WHERE id=?").run(stamp,value.projectId);
         this.audit(value.projectId,"source.grant.revoked",stamp,
           {sourceType:value.sourceType,sourceId:value.sourceId});
       }
-      return {revoked:Number(result.changes)>0};
+      return {revoked};
     });
   }
   listActionGrants(rawProjectId:unknown,now=new Date()):AIProjectActionGrant[]{
     const id=parseAIProjectId(rawProjectId),owner=this.requireProject(id,true);
-    const rows=this.db.prepare("SELECT * FROM ai_project_action_grants WHERE project_id=?")
-      .all(id) as unknown as ActionRow[];
+    const rows=this.db.prepare("SELECT *,0 AS session_only FROM ai_project_action_grants WHERE project_id=? "+
+      "UNION ALL SELECT *,1 AS session_only FROM ai_session_action_grants WHERE project_id=?")
+      .all(id,id) as unknown as ActionRow[];
     const byAction=new Map(rows.map(row=>[row.action,row]));
     return AI_PROJECT_ACTIONS.map(action=>{
       const row=byAction.get(action);
       const active=owner.archived_at===null&&row?.enabled===1&&
         (!row.expires_at||Date.parse(row.expires_at)>now.getTime());
       return {projectId:id,action,enabled:!!active,expiresAt:row?.expires_at??null,
-        updatedAt:row?.updated_at??owner.updated_at,available:IMPLEMENTED.has(action)};
+        updatedAt:row?.updated_at??owner.updated_at,available:IMPLEMENTED.has(action),
+        ...(row?.session_only===1?{lifetime:"session" as const}:{})};
     });
   }
   setActionGrant(input:unknown,now=new Date()):AIProjectActionGrant{
@@ -257,7 +270,11 @@ export class AIProjectStore{
       throw Error("This AI action is not implemented and cannot be granted");
     return this.transaction(()=>{
       this.requireProject(value.projectId);
-      this.db.prepare("INSERT INTO ai_project_action_grants "+
+      const session=value.lifetime==="session";
+      const target=session?"ai_session_action_grants":"ai_project_action_grants";
+      const other=session?"ai_project_action_grants":"ai_session_action_grants";
+      this.db.prepare("DELETE FROM "+other+" WHERE project_id=? AND action=?").run(value.projectId,value.action);
+      this.db.prepare("INSERT INTO "+target+" "+
         "(project_id,action,enabled,expires_at,updated_at) VALUES(?,?,?,?,?) "+
         "ON CONFLICT(project_id,action) DO UPDATE SET enabled=excluded.enabled,"+
         "expires_at=excluded.expires_at,updated_at=excluded.updated_at")
@@ -282,9 +299,9 @@ export class AIProjectStore{
       this.requireProject(id);
       let result=true;
       for(const sourceId of normalizedIds){
-        const row=this.db.prepare("SELECT * FROM ai_project_source_grants "+
-          "WHERE project_id=? AND source_type=? AND source_id=?")
-          .get(id,sourceType,sourceId.toLowerCase()) as SourceRow|undefined;
+        const row=this.db.prepare("SELECT * FROM ai_session_source_grants WHERE project_id=? AND source_type=? AND source_id=? "+
+          "UNION ALL SELECT * FROM ai_project_source_grants WHERE project_id=? AND source_type=? AND source_id=?")
+          .get(id,sourceType,sourceId,id,sourceType,sourceId) as SourceRow|undefined;
         const valid=!!row&&row.revoked_at===null&&
           (!row.expires_at||Date.parse(row.expires_at)>now.getTime())&&
           row.can_read_local===1&&(destination==="local"||row.can_send_remote===1);
@@ -303,8 +320,9 @@ export class AIProjectStore{
     if(!AI_PROJECT_ACTIONS.includes(action))throw Error("Unsupported AI project action");
     const allowed=this.transaction(()=>{
       const owner=this.requireProject(id);
-      const row=this.db.prepare("SELECT * FROM ai_project_action_grants "+
-        "WHERE project_id=? AND action=?").get(id,action) as ActionRow|undefined;
+      const row=this.db.prepare("SELECT * FROM ai_session_action_grants WHERE project_id=? AND action=? "+
+        "UNION ALL SELECT * FROM ai_project_action_grants WHERE project_id=? AND action=?")
+        .get(id,action,id,action) as ActionRow|undefined;
       const valid=owner.archived_at===null&&IMPLEMENTED.has(action)&&row?.enabled===1&&
         (!row.expires_at||Date.parse(row.expires_at)>now.getTime());
       this.audit(id,"action.access",stamp,{action,result:valid?"allowed":"denied"});

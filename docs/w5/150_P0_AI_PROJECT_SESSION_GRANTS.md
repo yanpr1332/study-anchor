@@ -1,0 +1,7 @@
+# P0 AI-06/07: session-only project permissions
+
+In AI Workspace, set the default lifetime for new project permissions to “仅本次应用运行” (only while this app runs), or choose a timed option including 30 minutes. The lifetime applies to both source grants and action grants for the project. A source still needs separate local-read and model-send permissions. Switching an existing permission's local/remote flags does not extend its lifetime or make it persistent. Revoke and grant again to choose a different lifetime.
+
+Session grants live in SQLite TEMP tables forced into memory, outside the application database and its backups. They end when Main exits (including crash/restart), not simply when switching projects or hiding a window. Replacing a durable grant with a session grant removes the durable grant rather than restoring it on restart. Revoking a source or archiving a project clears the corresponding session permission; changes invalidate outstanding project analysis/plan approvals. A request already transmitted cannot be undone. The retained local audit includes permission decisions and opaque identifiers, not source texts.
+
+Existing durable timed/permanent grants remain supported. Model transmission still requires the existing per-request preview and confirmation. Folder access has its separate controls. Synthetic tests verify non-persistence, no durable fallback, revoke/archive and invalid lifetime combinations. No production account/model was used.

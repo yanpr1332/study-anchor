@@ -75,7 +75,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
   const [newProjectPurpose,setNewProjectPurpose]=useState("");
   const [editProjectName,setEditProjectName]=useState("");
   const [editProjectPurpose,setEditProjectPurpose]=useState("");
-  const [grantDuration,setGrantDuration]=useState<"1d"|"7d"|"30d"|"never">("7d");
+  const [grantDuration,setGrantDuration]=useState<"session"|"30m"|"1d"|"7d"|"30d"|"never">("7d");
   const [chosen,setChosen]=useState<string[]>([]);
   const [planMinutes,setPlanMinutes]=useState(45);
   const [planRest,setPlanRest]=useState<DailyRest|undefined>(undefined);
@@ -101,11 +101,21 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
   const planningAction=projectActions.find(item=>item.action==="planning.propose");
   const knowledgeAction=projectActions.find(item=>item.action==="knowledge.answer");
   const contextAction=projectActions.find(item=>item.action==="context.analyze");
-  function expiryFromDuration():string|null{
-    const duration=grantDuration==="1d"?86_400_000:
+  function newGrantTime():{expiresAt:string|null;lifetime?:"session"}{
+    if(grantDuration==="session")return {expiresAt:null,lifetime:"session"};
+    const duration=grantDuration==="30m"?30*60_000:grantDuration==="1d"?86_400_000:
       grantDuration==="7d"?7*86_400_000:
       grantDuration==="30d"?30*86_400_000:0;
-    return duration?new Date(Date.now()+duration).toISOString():null;
+    return {expiresAt:duration?new Date(Date.now()+duration).toISOString():null};
+  }
+  function grantTime(current?:{expiresAt:string|null;lifetime?:"session"}):{expiresAt:string|null;lifetime?:"session"}{
+    if(!current)return newGrantTime();
+    return {expiresAt:current.expiresAt,...(current.lifetime==="session"?{lifetime:"session" as const}:{})};
+  }
+  function grantTimeLabel(grant?:{expiresAt:string|null;lifetime?:"session"}):string{
+    if(grant?.lifetime==="session")return "仅本次应用运行";
+    if(grant?.expiresAt)return "授权到期："+new Date(grant.expiresAt).toLocaleString("zh-CN");
+    return grant?"持续有效，直至撤销":"";
   }
   async function reloadProjectDetails(id:string):Promise<void>{
     const [grants,actions,audit]=await Promise.all([
@@ -240,7 +250,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
           projectId:activeProject.id,sourceType:"task",sourceId:taskId,
           canReadLocal,canSendRemote,
           // Editing one permission must not silently extend another active grant.
-          expiresAt:currentStillActive?current!.expiresAt:expiryFromDuration(),
+          ...grantTime(currentStillActive?current:undefined),
         });
         if(!canSendRemote)setChosen(items=>items.filter(id=>id!==taskId));
       }
@@ -286,7 +296,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
         await window.desktop.ai.projects.setSourceGrant({
           projectId:activeProject.id,sourceType:"knowledge-document",sourceId:documentId,
           canReadLocal,canSendRemote,
-          expiresAt:currentStillActive?current!.expiresAt:expiryFromDuration(),
+          ...grantTime(currentStillActive?current:undefined),
         });
         if(!canSendRemote)setSelectedKnowledgeIds(items=>items.filter(id=>id!==documentId));
       }
@@ -304,7 +314,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
     try{
       await window.desktop.ai.projects.setActionGrant({
         projectId:activeProject.id,action:"knowledge.answer",
-        enabled,expiresAt:enabled?expiryFromDuration():null,
+        enabled,...(enabled?newGrantTime():{expiresAt:null}),
       });
       if(preview&&previewMode==="knowledge")await cancelActivePreview();
       await reloadProjectDetails(activeProject.id);
@@ -360,7 +370,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
       const key={projectId:activeProject.id,sourceType:source.sourceType,sourceId:source.sourceId};
       if(!local)await window.desktop.ai.projects.revokeSourceGrant(key);
       else await window.desktop.ai.projects.setSourceGrant({...key,canReadLocal:local,
-        canSendRemote:remote,expiresAt:current?current.expiresAt:expiryFromDuration()});
+        canSendRemote:remote,...grantTime(current)});
       if(!remote)setContextSelected(old=>old.filter(id=>id!==contextKey(source)));
       await reloadProjectDetails(activeProject.id);
     }catch(e){setError(describeError(e));}finally{setBusy(false);}
@@ -371,7 +381,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
     try{
       await window.desktop.ai.context.cancel();
       await window.desktop.ai.projects.setActionGrant({projectId:activeProject.id,action:"context.analyze",
-        enabled,expiresAt:enabled?expiryFromDuration():null});
+        enabled,...(enabled?newGrantTime():{expiresAt:null})});
       await reloadProjectDetails(activeProject.id);
     }catch(e){setError(describeError(e));}finally{setBusy(false);}
   }
@@ -407,7 +417,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
     try{
       await window.desktop.ai.projects.setActionGrant({
         projectId:activeProject.id,action:"planning.propose",
-        enabled,expiresAt:enabled?expiryFromDuration():null,
+        enabled,...(enabled?newGrantTime():{expiresAt:null}),
       });
       if(preview&&(previewMode==="plan"||previewMode==="goal"))await cancelActivePreview();
       await reloadProjectDetails(activeProject.id);
@@ -761,13 +771,16 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
           <AIProjectFolderPanel key={activeProject.id} projectId={activeProject.id}/>
           <label>新授权默认有效期
             <select value={grantDuration} disabled={busy||sending}
-              onChange={event=>setGrantDuration(event.target.value as "1d"|"7d"|"30d"|"never")}>
+              onChange={event=>setGrantDuration(event.target.value as typeof grantDuration)}>
+              <option value="session">仅本次应用运行（退出后失效）</option>
+              <option value="30m">30 分钟</option>
               <option value="1d">1 天</option>
               <option value="7d">7 天</option>
               <option value="30d">30 天</option>
               <option value="never">持续有效，直到手动撤销</option>
             </select>
           </label>
+          <p className="privacy-note">有效期只用于新授权，不会延长已有授权。应用运行期间的授权仅存在于内存；退出或重启即失效。每次发送给模型仍需预览并确认。</p>
           <div className="planner-select">
             <label>
               <input type="checkbox" checked={!!planningAction?.enabled}
@@ -776,8 +789,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
               <span>允许 AI 在此项目生成学习计划草稿（只生成待审查建议，不写入正式日历）</span>
             </label>
           </div>
-          {planningAction?.enabled&&planningAction.expiresAt&&
-            <p className="privacy-note">规划草稿动作授权到期：{new Date(planningAction.expiresAt).toLocaleString("zh-CN")}</p>}
+          {planningAction?.enabled&&<p className="privacy-note">规划草稿权限：{grantTimeLabel(planningAction)}</p>}
           <div className="planner-select">
             <label>
               <input type="checkbox" checked={!!knowledgeAction?.enabled}
@@ -786,8 +798,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
               <span>允许 AI 在此项目基于已授权知识库片段回答问题，并返回可核对的来源引用</span>
             </label>
           </div>
-          {knowledgeAction?.enabled&&knowledgeAction.expiresAt&&
-            <p className="privacy-note">知识问答动作授权到期：{new Date(knowledgeAction.expiresAt).toLocaleString("zh-CN")}</p>}
+          {knowledgeAction?.enabled&&<p className="privacy-note">知识问答权限：{grantTimeLabel(knowledgeAction)}</p>}
           <h3>项目资料访问权限</h3>
           <p className="privacy-note">
             本地读取与模型服务端点发送必须分别授权。发送前仍会完整预览实际提示词并要求你再次确认；
@@ -820,7 +831,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
                       :items.filter(id=>id!==task.id))}/>
                   选入本次学习计划请求
                 </label>
-                {grant?.expiresAt&&<small>授权到期：{new Date(grant.expiresAt).toLocaleString("zh-CN")}</small>}
+                {grant?.canReadLocal&&<small>{grantTimeLabel(grant)}</small>}
               </div>;
             })}
             {!tasks.some(task=>isActionableTask(task)&&task.source===null)&&<p>当前没有可授权的个人任务。</p>}
@@ -866,7 +877,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
                       :items.filter(id=>id!==doc.id))}/>
                   选入本次知识问答
                 </label>
-                {grant?.expiresAt&&<small>授权到期：{new Date(grant.expiresAt).toLocaleString("zh-CN")}</small>}
+                {grant?.canReadLocal&&<small>{grantTimeLabel(grant)}</small>}
               </div>;
             })}
             {knowledgeDocuments.length===0&&<p>本机知识库尚无文档。请先在知识库模块导入资料。</p>}
@@ -911,6 +922,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
           <label className="planner-select"><input type="checkbox" checked={!!contextAction?.enabled}
             disabled={busy||sending||!!preview} onChange={e=>void changeContextAction(e.target.checked)}/>
             单独允许项目联合分析（只读建议）</label>
+          {contextAction?.enabled&&<p className="privacy-note">联合分析权限：{grantTimeLabel(contextAction)}</p>}
           {contextSources.length===0&&<p className="privacy-note">尚无可选来源，或未刷新；请先连接并完成现有模块同步。</p>}
           <div className="planner-candidates">
             {contextSources.map(source=>{
@@ -926,7 +938,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
                  (source.sourceType==="knowledge-document"&&selectedDocumentCount>=3));
               const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":source.sourceType==="mail-header"?"邮件头":source.sourceType==="mail-body"?"邮件正文（按需读取）":source.sourceType==="manual-calendar-event"?"本机手动日历事项":"知识库文档（本机检索）";
               return <div key={key} className="planner-select">
-                <div><strong>{kind} · {source.title}</strong><small>{projectSourceDate(source)}</small></div>
+                <div><strong>{kind} · {source.title}</strong><small>{projectSourceDate(source)}</small>{grant?.canReadLocal&&<small>{grantTimeLabel(grant)}</small>}</div>
                 <label><input type="checkbox" checked={!!grant?.canReadLocal} disabled={busy||sending||!!preview}
                   onChange={e=>void changeContextGrant(source,"local",e.target.checked)}/>{source.sourceType==="mail-body"?"允许应用读取正文（IMAP）":"允许本机读取"}</label>
                 <label><input type="checkbox" checked={!!grant?.canSendRemote} disabled={busy||sending||!!preview||!grant?.canReadLocal}
