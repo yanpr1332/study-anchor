@@ -281,6 +281,10 @@ function projectKnowledge():AIProjectKnowledgeCoordinator{
   if(!aiProjectKnowledge)throw Error("AI project knowledge is unavailable");
   return aiProjectKnowledge;
 }
+function cancelProjectPermissionRequests():void{
+  aiPlanning?.cancel();aiGoals?.cancel();aiProjectKnowledge?.cancel();aiContext?.cancel();
+  for(const scope of ["project-plan","project-knowledge","project-context"] as const)aiService?.cancelScope(scope);
+}
 function aiProjects():AIProjectStore{
   if(!aiProjectStore)throw Error("AI project permission storage is unavailable");
   return aiProjectStore;
@@ -997,6 +1001,7 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.aiProjectArchive,(event,id:unknown)=>{
     requireTrustedSender(event);
     const project=aiProjects().archiveProject(id);
+    cancelProjectPermissionRequests();
     aiProjectFolders.invalidate(project.id);
     aiFolderQuestion?.cancel(undefined,project.id);
     return project;
@@ -1018,11 +1023,15 @@ function registerIpcHandlers(): void {
     }else if(!contextSources().some(source=>source.sourceType===grant.sourceType&&source.sourceId===grant.sourceId)){
       throw Error("Only current account cached sources can be granted to an AI project");
     }
-    return aiProjects().setSourceGrant(grant);
+    const result=aiProjects().setSourceGrant(grant);
+    cancelProjectPermissionRequests();
+    return result;
   });
   handle(IPC_CHANNELS.aiProjectRevokeSourceGrant,(event,input:unknown)=>{
     requireTrustedSender(event);
-    return aiProjects().revokeSourceGrant(input);
+    const result=aiProjects().revokeSourceGrant(input);
+    if(result.revoked)cancelProjectPermissionRequests();
+    return result;
   });
   handle(IPC_CHANNELS.aiProjectActionGrants,(event,id:unknown)=>{
     requireTrustedSender(event);
@@ -1030,7 +1039,9 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.aiProjectSetActionGrant,(event,input:unknown)=>{
     requireTrustedSender(event);
-    return aiProjects().setActionGrant(input);
+    const result=aiProjects().setActionGrant(input);
+    cancelProjectPermissionRequests();
+    return result;
   });
   handle(IPC_CHANNELS.aiProjectAudit,(event,id:unknown)=>{
     requireTrustedSender(event);

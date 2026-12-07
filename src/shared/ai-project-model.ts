@@ -5,6 +5,7 @@ export function isAIProjectSourceType(value:unknown):value is AIProjectSourceTyp
 }
 export type AIProjectAction=
   "planning.propose"|"knowledge.answer"|"context.analyze"|"task.write"|"calendar.write"|"mail.send"|"file.write"|"external.tool";
+export type AIProjectGrantLifetime="session";
 export type AIProjectDestination="local"|"configured-model";
 export type AIProjectAuditKind=
   "project.created"|"project.renamed"|"project.archived"|
@@ -15,11 +16,13 @@ export interface AIProject{
   archivedAt:string|null;
 }
 export interface AIProjectSourceGrant{
+  lifetime?:AIProjectGrantLifetime;
   projectId:string;sourceType:AIProjectSourceType;sourceId:string;
   canReadLocal:boolean;canSendRemote:boolean;expiresAt:string|null;
   createdAt:string;updatedAt:string;revokedAt:string|null;
 }
 export interface AIProjectActionGrant{
+  lifetime?:AIProjectGrantLifetime;
   projectId:string;action:AIProjectAction;enabled:boolean;
   expiresAt:string|null;updatedAt:string;available:boolean;
 }
@@ -32,6 +35,7 @@ export interface AIProjectAuditEvent{
 export interface AIProjectCreateInput{name:string;purpose:string;}
 export interface AIProjectRenameInput{id:string;name:string;purpose:string;}
 export interface AIProjectSourceGrantInput{
+  lifetime?:AIProjectGrantLifetime;
   projectId:string;sourceType:AIProjectSourceType;sourceId:string;
   canReadLocal:boolean;canSendRemote:boolean;expiresAt:string|null;
 }
@@ -39,6 +43,7 @@ export interface AIProjectSourceRevokeInput{
   projectId:string;sourceType:AIProjectSourceType;sourceId:string;
 }
 export interface AIProjectActionGrantInput{
+  lifetime?:AIProjectGrantLifetime;
   projectId:string;action:AIProjectAction;enabled:boolean;expiresAt:string|null;
 }
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -72,6 +77,12 @@ function expiry(value:unknown):string|null{
     throw Error("Permission expiry must be a canonical UTC ISO timestamp");
   return value;
 }
+function grantLifetime(x:Record<string,unknown>):{lifetime?:AIProjectGrantLifetime}{
+  if(!Object.hasOwn(x,"lifetime"))return {};
+  if(x.lifetime!=="session"||x.expiresAt!==null||x.enabled===false)
+    throw Error("Session permission must be enabled with no persistent expiration");
+  return {lifetime:"session"};
+}
 export function parseAIProjectId(raw:unknown):string{return uuid(raw,"project ID");}
 export function parseAIProjectCreate(raw:unknown):AIProjectCreateInput{
   const x=record(raw);exact(x,["name","purpose"]);
@@ -83,7 +94,7 @@ export function parseAIProjectRename(raw:unknown):AIProjectRenameInput{
     purpose:text(x.purpose,"project purpose",300,false)};
 }
 export function parseAIProjectSourceGrant(raw:unknown):AIProjectSourceGrantInput{
-  const x=record(raw);exact(x,["projectId","sourceType","sourceId","canReadLocal","canSendRemote","expiresAt"]);
+  const x=record(raw);exact(x,["projectId","sourceType","sourceId","canReadLocal","canSendRemote","expiresAt",...(Object.hasOwn(x,"lifetime")?["lifetime"]:[])]);
   if(!isAIProjectSourceType(x.sourceType)||
     typeof x.canReadLocal!=="boolean"||typeof x.canSendRemote!=="boolean"||
     (!x.canReadLocal&&x.canSendRemote))
@@ -92,7 +103,7 @@ export function parseAIProjectSourceGrant(raw:unknown):AIProjectSourceGrantInput
   const sourceType=x.sourceType;
   return {projectId:uuid(x.projectId,"project ID"),sourceType,
     sourceId:uuid(x.sourceId,"source ID"),
-    canReadLocal:x.canReadLocal,canSendRemote:x.canSendRemote,expiresAt:expiry(x.expiresAt)};
+    canReadLocal:x.canReadLocal,canSendRemote:x.canSendRemote,expiresAt:expiry(x.expiresAt),...grantLifetime(x)};
 }
 export function parseAIProjectSourceRevoke(raw:unknown):AIProjectSourceRevokeInput{
   const x=record(raw);exact(x,["projectId","sourceType","sourceId"]);
@@ -103,11 +114,11 @@ export function parseAIProjectSourceRevoke(raw:unknown):AIProjectSourceRevokeInp
     sourceId:uuid(x.sourceId,"source ID")};
 }
 export function parseAIProjectActionGrant(raw:unknown):AIProjectActionGrantInput{
-  const x=record(raw);exact(x,["projectId","action","enabled","expiresAt"]);
+  const x=record(raw);exact(x,["projectId","action","enabled","expiresAt",...(Object.hasOwn(x,"lifetime")?["lifetime"]:[])]);
   if(typeof x.action!=="string"||!ACTIONS.includes(x.action as AIProjectAction)||
     typeof x.enabled!=="boolean")throw Error("Invalid AI project action permission");
   return {projectId:uuid(x.projectId,"project ID"),action:x.action as AIProjectAction,
-    enabled:x.enabled,expiresAt:expiry(x.expiresAt)};
+    enabled:x.enabled,expiresAt:expiry(x.expiresAt),...grantLifetime(x)};
 }
 export const AI_PROJECT_ACTIONS=ACTIONS;
 export const AI_PROJECT_IMPLEMENTED_ACTIONS:readonly AIProjectAction[]=["planning.propose","knowledge.answer","context.analyze"];

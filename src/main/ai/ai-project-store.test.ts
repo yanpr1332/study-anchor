@@ -300,3 +300,54 @@ describe("local AI project authorization registry",()=>{
       canReadLocal:true,canSendRemote:false,expiresAt:null},now)).toThrow("100 source grants");
   });
 });
+
+describe("application-session permissions",()=>{
+  it("allows the current session only, never silently restores replaced durable grants",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"study-anchor-permission-session-"));
+    const path=join(dir,"projects.sqlite");
+    try{
+      const first=new AIProjectStore(path), project=first.createProject({name:"Study",purpose:""},now);
+      const source={projectId:project.id,sourceType:"task",sourceId:taskId,
+        canReadLocal:true,canSendRemote:true,expiresAt:null};
+      const action={projectId:project.id,action:"context.analyze",enabled:true,expiresAt:null};
+      const different="c6fb5242-3077-4848-9838-393d29b25766";
+      try{
+        first.setSourceGrant(source,now);first.setActionGrant(action,now);
+        first.setSourceGrant({...source,sourceId:different},now);
+        expect(first.setSourceGrant({...source,lifetime:"session"},now)).toMatchObject({lifetime:"session"});
+        expect(first.setActionGrant({...action,lifetime:"session"},now)).toMatchObject({lifetime:"session"});
+        expect(()=>first.authorizeSources(project.id,"task",[taskId],"configured-model",now)).not.toThrow();
+        expect(()=>first.authorizeAction(project.id,"context.analyze",now)).not.toThrow();
+        expect(first.listSourceGrants(project.id)).toHaveLength(2);
+        const separate=new AIProjectStore(path);
+        try{
+          expect(()=>separate.authorizeSources(project.id,"task",[taskId],"local",now)).toThrow();
+          expect(()=>separate.authorizeAction(project.id,"context.analyze",now)).toThrow();
+          expect(()=>separate.authorizeSources(project.id,"task",[different],"configured-model",now)).not.toThrow();
+        }finally{separate.close();}
+      }finally{first.close();}
+      const restarted=new AIProjectStore(path);
+      try {
+        expect(restarted.listSourceGrants(project.id).map(x=>x.sourceId)).toEqual([different]);
+        expect(restarted.listActionGrants(project.id).find(x=>x.action==="context.analyze")?.enabled).toBe(false);
+      }finally{restarted.close();}
+    }finally{rmSync(dir,{recursive:true,force:true});}
+  });
+
+  it("rejects ambiguous lifetimes and shuts off session grants on revoke or archive",()=>{
+    const db=store(),p=create(db);
+    const source={projectId:p.id,sourceType:"task",sourceId:taskId,canReadLocal:true,canSendRemote:false,
+      expiresAt:null,lifetime:"session"};
+    const action={projectId:p.id,action:"knowledge.answer",enabled:true,expiresAt:null,lifetime:"session"};
+    expect(()=>db.setSourceGrant({...source,expiresAt:"2026-11-27T00:00:00.000Z"},now)).toThrow("Session permission");
+    expect(()=>db.setActionGrant({...action,enabled:false},now)).toThrow("Session permission");
+    db.setActionGrant(action,now);db.setSourceGrant(source,now);
+    expect(()=>db.authorizeSources(p.id,"task",[taskId],"configured-model",now)).toThrow();
+    expect(db.revokeSourceGrant({projectId:p.id,sourceType:"task",sourceId:taskId},now)).toEqual({revoked:true});
+    expect(()=>db.authorizeSources(p.id,"task",[taskId],"local",now)).toThrow();
+    db.setSourceGrant(source,now);
+    db.archiveProject(p.id,now);
+    expect(db.listSourceGrants(p.id)).toEqual([]);
+    expect(db.listActionGrants(p.id).every(x=>!x.enabled)).toBe(true);
+  });
+});
