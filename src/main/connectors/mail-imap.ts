@@ -2,6 +2,7 @@ import { SJTU_IMAP_PORT, SJTU_MAIL_HOST, type CampusMailCredentials, type MailEn
 import { connectMailTls, type MailWire, type MailWireFactory } from "./mail-wire";
 import type {VisibleMailAddresses} from "./mail-derived-draft";
 import { parseImapFolder, validMailFolderName, type ImapSelectableFolder } from "./mail-folders";
+import { mailThreadReferences } from "../../shared/mail-threads";
 import {extractApprovedMailText} from "./mail-body-text";
 
 const MAX_MESSAGES_PER_SYNC = 50;
@@ -44,19 +45,28 @@ export function parseMailHeaderLiteral(raw: Buffer, uid: number, uidValidity: nu
   const headerSection=raw.toString("latin1").split(/\r?\n\r?\n/,1)[0];
   const unfolded = headerSection.replace(/\r?\n[ \t]+/g, " ");
   const fields = new Map<string, string>();
+  const duplicate = new Set<string>();
   for (const line of unfolded.split(/\r?\n/)) {
     const match = /^([a-z0-9-]+):\s*(.*)$/i.exec(line);
-    if (match) fields.set(match[1].toLowerCase(), match[2]);
+    if (match) {
+      const key = match[1].toLowerCase();
+      if (fields.has(key)) duplicate.add(key);
+      fields.set(key, match[2]);
+    }
   }
   const from = decodeMailHeader(fields.get("from") || "(unknown sender)");
   const subject = decodeMailHeader(fields.get("subject") || "(no subject)");
   const rawDate = fields.get("date") ?? "";
   const timestamp = Date.parse(rawDate);
-  const id = fields.get("message-id") ?? "";
+  const id = duplicate.has("message-id") ? "" : fields.get("message-id") ?? "";
+  const related = mailThreadReferences(["in-reply-to", "references"].map(
+    field => duplicate.has(field) ? "" : fields.get(field) ?? "",
+  ));
   return {
     uid, uidValidity, from, subject,
     date: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null,
     messageId: /^[^\r\n]{1,255}$/.test(id) ? id.trim() : null,
+    ...(related.length ? {threadReferences: related} : {}),
   };
 }
 
@@ -234,7 +244,9 @@ export class ImapInboxReader {
       if (!recent.length) return {uidValidity,messages:[]};
 
       const fetchTag = nextTag();
-      await wire.write(`${fetchTag} UID FETCH ${recent.join(",")} (UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)])\r\n`);
+      const fieldsToFetch = "FROM SUBJECT DATE MESSAGE-ID" + (folder === "INBOX" ? " IN-REPLY-TO REFERENCES" : "");
+      const expectedFields = fieldsToFetch.split(" ").sort().join(" ");
+      await wire.write(`${fetchTag} UID FETCH ${recent.join(",")} (UID BODY.PEEK[HEADER.FIELDS (${fieldsToFetch})])\r\n`);
       const found = new Map<number, MailEnvelope>();
       for (let step = 0; step < MAX_MESSAGES_PER_SYNC * 5 + 100; step++) {
         const line = await wire.readLine();
@@ -252,7 +264,7 @@ export class ImapInboxReader {
         const uid = Number(match[1]);
         const fields = match[2].toUpperCase().split(/ +/).sort().join(" ");
         const size = Number(match[3]);
-        if (fields !== "DATE FROM MESSAGE-ID SUBJECT" || size < 0 || size > 32_768 || found.has(uid))
+        if (fields !== expectedFields || size < 0 || size > 32_768 || found.has(uid))
           throw Error("Unexpected IMAP header fetch response");
         if (!recent.includes(uid)) throw new Error("Unexpected IMAP UID in fetch result");
         const bytes = await wire.readBytes(size);

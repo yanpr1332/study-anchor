@@ -1,5 +1,5 @@
 import MailAIEditPanel from "./MailAIEditPanel";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { replyAddress, MAIL_ATTACHMENT_MAX_COUNT, MAIL_RECIPIENT_MAX_COUNT, type MailAttachment, type MailRecord, type MailSendPreview, type MailSyncState, type MailInboxAIStatus, type MailSavedDraft } from "../../shared/mail-model";
 import {suggestedTaskTitle,type MailCandidate,type MailCandidateAction,type ReviewedMailTask} from "../../shared/mail-candidates";
 import type {MailCalendarRequest} from "../../shared/mail-calendar-candidate";
@@ -9,6 +9,7 @@ import MailAIReviewPanel from "./MailAIReviewPanel";
 import MailAIReplyPanel from "./MailAIReplyPanel";
 import MailSubmissionHistory,{mailSubmissionLabel} from "./MailSubmissionHistory";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
+import { inboxMailIdentity, organizeInboxThreads } from "../../shared/mail-threads";
 import {focusSearchTarget} from "./GlobalSearch";
 
 function candidateKey(item:MailRecord):string{
@@ -39,6 +40,7 @@ export default function CampusMail({searchHit}:{
 }={}) {
   const [status,setStatus] = useState<MailSyncState>(initial);
   const [messages,setMessages] = useState<MailRecord[]>([]);
+  const threads = useMemo(() => organizeInboxThreads(status.email, messages), [status.email, messages]);
   const [candidates,setCandidates] = useState<MailCandidate[]>([]);
   const [showIgnored,setShowIgnored] = useState(false);
   const [calendarEditor,setCalendarEditor]=useState<string|null>(null);
@@ -438,6 +440,7 @@ export default function CampusMail({searchHit}:{
           </div>}
           {messages.length ? (
             <ul className="mail-list">{messages.map(item=>{
+              const related=threads.get(inboxMailIdentity(item));
               const matched=searchHit?.account===status.email&&searchHit?.account===item.account&&
                 searchHit.uidValidity===item.uidValidity&&searchHit.uid===item.uid;
               return <li key={`${item.account}:${item.uidValidity}:${item.uid}`} id={inboxAnchor(item)}
@@ -446,6 +449,17 @@ export default function CampusMail({searchHit}:{
               <strong>{item.subject}</strong>
               <div className="mail-meta"><span>发件人：{item.from}</span>
                 <span>{date(item.date)}</span></div>
+              {related && <details key={candidateKey(item)}>
+                <summary>此会话 · 已缓存 {related.length} 封</summary>
+                <ul>{related.map(member => <li key={inboxMailIdentity(member)}>
+                  {inboxMailIdentity(member)===inboxMailIdentity(item) ? <span>当前邮件：{member.subject}</span> :
+                    <button type="button" className="secondary-button" onClick={() => {
+                      const target = document.getElementById(inboxAnchor(member));
+                      target?.scrollIntoView({block:"nearest"});
+                      target?.focus({preventScroll:true});
+                    }}>{member.subject} · {member.from}</button>}
+                </li>)}</ul>
+              </details>}
               <div className="button-row">
                 <button className="secondary-button" disabled={busy} onClick={()=>void openMessage(item)}>
                   {openedBody?.key===`${item.account}:${item.uidValidity}:${item.uid}`?"收起正文":"授权读取本封正文"}
@@ -468,7 +482,7 @@ export default function CampusMail({searchHit}:{
                 <small className="mail-candidate">可能包含待办事项 · 尚未自动创建任务</small>}
             </li>;})}</ul>
           ) : <p className="empty-state">{status.connected ? "暂无最近的收件箱邮件头。" : "连接后在这里查看你邮箱中最近的邮件元数据。"}</p>}
-          <p className="privacy-note">仅 INBOX，最多保留 200 条邮件头；正文只在逐封确认后临时获取，切换页面或断开连接会清空显示；不下载附件，也不会标记邮件已读。其他文件夹只能在下方临时浏览。</p>
+          <p className="privacy-note">仅 INBOX，最多保留 200 条邮件头；会话仅关联当前列表中邮件头明确引用的邮件；不按主题猜测。正文只在逐封确认后临时获取，切换页面或断开连接会清空显示；不下载附件，也不会标记邮件已读。其他文件夹只能在下方临时浏览。</p>
         </section>
       </div>
       {status.connected && status.email && <MailFolderPanel key={status.email} />}

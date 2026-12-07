@@ -18,6 +18,8 @@ export interface MailEnvelope {
   subject: string;
   date: string | null;
   messageId: string | null;
+  /** Local INBOX relationship hints from server headers; not proof of authorship. */
+  threadReferences?: string[];
 }
 
 export interface MailRecord extends MailEnvelope {

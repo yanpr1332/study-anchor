@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { CampusMailStore } from "./mail-store";
 
 const account="student@sjtu.edu.cn";
@@ -24,6 +25,36 @@ describe("local mail metadata SQLite",()=>{
     reopened.clear(account);
     expect(reopened.list(account)).toHaveLength(0);
     reopened.close();
+  });
+
+  it("migrates older caches and keeps bounded relationship metadata scoped and erasable",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"ate-mail-migrate-"));
+    directories.push(dir);
+    const path=join(dir,"mail.sqlite");
+    const legacy=new DatabaseSync(path);
+    legacy.exec(`CREATE TABLE mail_headers (
+      account TEXT NOT NULL, uid_validity INTEGER NOT NULL, uid INTEGER NOT NULL,
+      sender TEXT NOT NULL, subject TEXT NOT NULL, sent_at TEXT, message_id TEXT,
+      received_at TEXT NOT NULL, PRIMARY KEY(account, uid_validity, uid)
+    );
+    INSERT INTO mail_headers VALUES ('student@sjtu.edu.cn',42,7,'Teacher','Exam',NULL,'<a@local>','fixture');`);
+    legacy.close();
+
+    const db=new CampusMailStore(path);
+    expect(db.list(account)[0]).toMatchObject({subject:"Exam"});
+    expect(db.list(account)[0]).not.toHaveProperty("threadReferences");
+    const hdr={uid:8,uidValidity:42,from:"Teacher",subject:"Re: Exam",date:null,messageId:"<b@local>",
+      threadReferences:["<a@local>","invalid"]};
+    db.merge(account,42,[hdr]);
+    expect(db.list("other@sjtu.edu.cn")).toEqual([]);
+    db.close();
+
+    const reopened=new CampusMailStore(path);
+    try {
+      expect(reopened.list(account)[0].threadReferences).toEqual(["<a@local>"]);
+      reopened.merge(account,43,[]);
+      expect(reopened.list(account)).toEqual([]);
+    } finally { reopened.close(); }
   });
 
   it("drops stale UID references if IMAP UIDVALIDITY changes (including empty inbox)",()=>{
