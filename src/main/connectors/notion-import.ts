@@ -3,7 +3,7 @@ import {mkdir,rename,rm,writeFile} from "node:fs/promises";
 import {dirname} from "node:path";
 import {readBounded} from "../local-media-io";
 import type {EncryptionProvider} from "./canvas-credentials";
-import type {NotionColumn,NotionMapping,NotionPreview,NotionTaskDraft,NotionCommitResult} from "../../shared/notion-import-model";
+import type {NotionColumn,NotionMapping,NotionPreview,NotionTaskDraft,NotionCommitResult,NotionTaskPlan} from "../../shared/notion-import-model";
 import {parseCreateTask} from "../../shared/local-model";
 import {parseQuickCapture,QUICK_NOTE_MAX_BODY} from "../../shared/quick-capture-model";
 
@@ -162,7 +162,7 @@ async function readPreview(api:NotionApi,req:ReturnType<typeof mapRequest>,signa
     (selected.dueDate!==undefined&&!schema.some(c=>c.id===selected.dueDate&&c.type==="date")))
     throw Error("Notion 数据源字段缺失或类型已变化，请重新映射。");
   const pages=await api.list("rows",req.sourceId,signal,Object.values(selected));
-  const drafts=new Map<string,NotionTaskDraft>();
+  const drafts=new Map<string,NotionTaskDraft>(),seenIds=new Set<string>();
   let skippedRows=0;
   for(const page of pages){
     const p=record(page),parent=record(p?.parent);
@@ -170,6 +170,8 @@ async function readPreview(api:NotionApi,req:ReturnType<typeof mapRequest>,signa
     if(parent?.type!=="data_source_id"||notionResourceId(parent.data_source_id)!==req.sourceId)
       throw Error("Notion 返回数据源之外的记录，未导入。");
     const id=notionResourceId(p.id);
+    if(seenIds.has(id))throw Error("Notion 返回了重复任务，未导入。");
+    seenIds.add(id);
     const fields=Object.values(record(p.properties)??{}).map(record);
     const find=(key:string|undefined,type:string)=>fields.find(f=>key!==undefined&&f?.id===key&&f.type===type);
     const title=straight(plain(find(selected.title,"title")?.title),120);
@@ -213,6 +215,12 @@ export class NotionVault{
   }
   clear(){return rm(this.file,{force:true});}
 }
+export function notionTaskScope(sourceId:string,m:NotionMapping){
+  return createHash("sha256").update(JSON.stringify([sourceId,m.title,m.description??null,m.dueDate??null])).digest("hex");
+}
+type TaskRead=Extract<Candidate,{kind:"tasks"}>;
+type TaskRequest=Extract<ReturnType<typeof mapRequest>,{kind:"tasks"}>;
+type PlanTasks=(read:TaskRead,request:TaskRequest)=>ReadonlyMap<string,NotionTaskPlan>;
 type Stage={key:string;preview:NotionPreview;request:ReturnType<typeof mapRequest>;expires:number;digest:string};
 export class NotionImportService{
   private stage:Stage|null=null;
@@ -256,17 +264,21 @@ export class NotionImportService{
       return columns(await (await this.api()).object("data_sources",notionResourceId(sourceId),signal));
     },key);
   }
-  preview(key:string,raw:unknown){
+  preview(key:string,raw:unknown,planTasks?:PlanTasks){
     return this.run(async signal=>{
       this.stage=null;
       const request=mapRequest(raw),read=await readPreview(await this.api(),request,signal);
       signal.throwIfAborted();
       const preview:NotionPreview={...read,id:randomUUID()};
+      if(preview.kind==="tasks"&&read.kind==="tasks"&&request.kind==="tasks"&&planTasks){
+        const plans=planTasks(read,request);
+        preview.rows=read.rows.map(row=>({...row,plan:plans.get(row.id)??{action:"protected"}}));
+      }
       this.stage={key,preview,request,expires:this.now()+5*60_000,digest:digest(read)};
       return preview;
     },key);
   }
-  commit(key:string,id:unknown,rows:unknown,write:(read:Candidate,request:ReturnType<typeof mapRequest>,selected:string[])=>NotionCommitResult){
+  commit(key:string,id:unknown,rows:unknown,write:(read:Candidate,request:ReturnType<typeof mapRequest>,selected:string[],reviewed:NotionPreview)=>NotionCommitResult){
     return this.run(async signal=>{
       const stage=this.stage;
       if(!stage||stage.key!==key||stage.preview.id!==id||stage.expires<=this.now())
@@ -281,7 +293,7 @@ export class NotionImportService{
         throw Error("Notion 内容或访问范围已变化，未写入本机。请重新预览。");
       signal.throwIfAborted();
       this.stage=null;
-      return write(read,stage.request,selected);
+      return write(read,stage.request,selected,stage.preview);
     },key);
   }
 }

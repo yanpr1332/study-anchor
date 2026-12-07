@@ -3,7 +3,7 @@ import {JAccountTimetable} from "./connectors/jaccount-timetable";
 import {AIProjectFolderQuestion} from "./ai/ai-project-folder-question";
 import {parseAIProjectId} from "../shared/ai-project-model";
 import {AIProjectFolders,PROJECT_GIT_EXTENSIONS} from "./ai/ai-project-folder";
-import {NotionImportService,NotionVault,notionLocalId} from "./connectors/notion-import";
+import {NotionImportService,NotionVault,notionLocalId,notionTaskScope} from "./connectors/notion-import";
 import {outlookCalendarService,outlookDesktopClient} from "./connectors/outlook-calendar";
 import {GoogleCalendarService,GoogleCalendarVault} from "./connectors/google-calendar";
 import {googleDesktopClient} from "./connectors/google-calendar-oauth";
@@ -2137,16 +2137,24 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);return notion().listColumns(String(event.sender.id),id);
   });
   handle(IPC_CHANNELS.notionImportPreview,(event,raw:unknown)=>{
-    requireTrustedSender(event);return notion().preview(String(event.sender.id),raw);
+    requireTrustedSender(event);
+    return notion().preview(String(event.sender.id),raw,(read,request)=>{
+      const scope=notionTaskScope(request.sourceId,request.mapping),db=localStore();
+      return new Map(read.rows.map(row=>[row.id,db.planNotionTask(notionLocalId("task",row.id),scope,row)]));
+    });
   });
   handle(IPC_CHANNELS.notionImportCommit,(event,id:unknown,rows:unknown)=>{
     requireTrustedSender(event);
-    return notion().commit(String(event.sender.id),id,rows,(preview,request,selected)=>{
+    return notion().commit(String(event.sender.id),id,rows,(preview,request,selected,reviewed)=>{
       if(preview.kind==="note")return knowledge().importNotionNote(notionLocalId("note",request.sourceId),preview.title,preview.text);
-      const set=new Set(selected);
-      return localStore().importNotionTasks(preview.rows.filter(row=>set.has(row.id)).map(row=>({
-        id:notionLocalId("task",row.id),draft:{title:row.title,description:row.description,dueDate:row.dueDate},
-      })));
+      if(request.kind!=="tasks"||reviewed.kind!=="tasks")throw Error("无效的 Notion 任务预览。");
+      const chosen=new Set(selected);
+      const plans=new Map(reviewed.rows.map(row=>[row.id,row.plan]));
+      return localStore().applyNotionTaskRefresh(notionTaskScope(request.sourceId,request.mapping),
+        preview.rows.filter(row=>chosen.has(row.id)).map(row=>({
+          id:notionLocalId("task",row.id),fields:{title:row.title,description:row.description,dueDate:row.dueDate},
+          plan:plans.get(row.id)??{action:"protected"},
+        })));
     });
   });
   handle(IPC_CHANNELS.notionImportCancel,event=>{

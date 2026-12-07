@@ -1,5 +1,10 @@
 import {useEffect,useRef,useState} from "react";
-import type {NotionColumn,NotionMapping,NotionPreview} from "../../shared/notion-import-model";
+import type {NotionColumn,NotionMapping,NotionPreview,NotionTaskPlan} from "../../shared/notion-import-model";
+
+const planLabel:Record<NotionTaskPlan["action"],string>={
+  create:"新任务",update:"可更新",unchanged:"无变化",
+  protected:"保留本机版本（已有编辑、云同步、字段映射不同或缺少导入记录）",removed:"本机已删除，不会重新创建",
+};
 
 export default function NotionImportPanel({onImported}:{onImported:()=>void}){
   const [connected,setConnected]=useState(false);
@@ -38,8 +43,8 @@ export default function NotionImportPanel({onImported}:{onImported:()=>void}){
     setMapping(x=>({...x,[key]:value||undefined,title:key==="title"?value:x.title}));
   }
 
-  return <section className="panel" aria-label="Notion 只读导入">
-    <div className="panel-heading"><div><div className="eyebrow">NOTION</div><h2>Notion 只读导入</h2></div></div>
+  return <section className="panel" aria-label="Notion 只读导入与更新">
+    <div className="panel-heading"><div><div className="eyebrow">NOTION</div><h2>Notion 只读导入与更新</h2></div></div>
     <p className="privacy-note">使用仅获读取权限的内部集成，手动指定页面或数据源。预览不会创建任务或笔记，也不会修改 Notion。</p>
     {!connected&&<form onSubmit={e=>{
       e.preventDefault();
@@ -96,12 +101,16 @@ export default function NotionImportPanel({onImported}:{onImported:()=>void}){
           {preview.skippedBlocks>0&&<p className="privacy-note">另有 {preview.skippedBlocks} 处嵌套或非文本内容未复制。</p>}
           <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"22rem",overflow:"auto"}}>{preview.text}</pre>
         </>:<>
-          <p className="privacy-note">请选择最多 20 条。未能映射：{preview.skippedRows} 条。截止日期按 Notion 的开始日期导入，不自动创建提醒。</p>
+          <p className="privacy-note">请选择最多 20 条新建或可更新的任务。未能映射：{preview.skippedRows} 条。仅更新选中的本机任务，不回写 Notion，不自动创建提醒。</p>
           <ul className="planned-day-list">{preview.rows.map(row=><li key={row.id}><label>
             <input type="checkbox" checked={selected.includes(row.id)}
-              disabled={busy||(selected.length>=20&&!selected.includes(row.id))}
+              disabled={busy||(row.plan?.action!=="create"&&row.plan?.action!=="update")||(selected.length>=20&&!selected.includes(row.id))}
               onChange={e=>setSelected(current=>e.target.checked?[...current,row.id]:current.filter(id=>id!==row.id))}/>
             <strong>{row.title}</strong>
+            <small> {planLabel[row.plan?.action??"protected"]}</small>
+            {row.plan?.action==="update"&&<small>原值：{row.plan.before.title}
+              {" · "+(row.plan.before.dueDate??"无截止日期")}
+              {row.plan.before.description&&" · "+row.plan.before.description}</small>}
             <span> {row.dueDate??"无截止日期"}</span>{row.description&&<small> {row.description}</small>}
           </label></li>)}</ul>
         </>}
@@ -109,8 +118,10 @@ export default function NotionImportPanel({onImported}:{onImported:()=>void}){
           onClick={()=>void run(async()=>{
             const result=await notion.commit(preview.id,preview.kind==="tasks"?selected:undefined);
             clearDraft(false);
-            setMessage("本机新增 "+result.created+" 项；已有 "+result.skipped+" 项保持原样。");onImported();
-          })}>确认复制到本机</button>
+            setMessage(preview.kind==="tasks"
+              ? "本机新增 "+result.created+" 项、更新 "+(result.updated??0)+" 项。未选任务保持原样。"
+              : "本机新增 "+result.created+" 篇笔记；已有 "+result.skipped+" 篇保持原样。");onImported();
+          })}>{preview.kind==="tasks"?"确认新建或更新选中任务":"确认复制笔记到本机"}</button>
       </div>}
     </>}
     {busy&&<button type="button" className="small-button" onClick={()=>void notion.cancel()}>取消当前操作</button>}

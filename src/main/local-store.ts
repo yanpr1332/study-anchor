@@ -1,8 +1,9 @@
+import type {NotionTaskFields,NotionTaskPlan} from "../shared/notion-import-model";
 import {parseTaskCSV,type TaskCSVImportResult} from "../shared/task-csv";
 import type {DesktopReminderCandidate} from "./desktop-reminder-controller";
 import {personalDeadlineInstant,TASK_REMINDER_MINUTES} from "../shared/task-reminder-model";
 import {acceptedMailFingerprint} from "./mail-candidate-identity";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
@@ -467,6 +468,14 @@ export class LocalStore {
           task_id TEXT NOT NULL REFERENCES task_deadline_times(task_id) ON DELETE CASCADE,
           minutes INTEGER NOT NULL CHECK(typeof(minutes)='integer' AND minutes IN (${TASK_REMINDER_MINUTES.join(",")})),
           PRIMARY KEY(task_id,minutes)
+        )`);
+      }
+      if(version<=22){
+        // Receipts deliberately survive deletion: a future refresh may not
+        // recreate a user-deleted task. They never enter cloud sync.
+        this.db.exec(`CREATE TABLE IF NOT EXISTS notion_task_receipts (
+          task_id TEXT PRIMARY KEY, scope_hash TEXT NOT NULL,
+          field_hash TEXT NOT NULL, task_revision TEXT NOT NULL
         )`);
       }
       this.db.exec("PRAGMA user_version = "+LOCAL_DB_SCHEMA_VERSION);
@@ -1360,6 +1369,62 @@ export class LocalStore {
       });
       this.db.exec("COMMIT");
       return rows;
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+
+  private notionTaskFingerprint(value:NotionTaskFields){
+    return createHash("sha256").update(JSON.stringify([value.title,value.description,value.dueDate])).digest("hex");
+  }
+
+  planNotionTask(id:string,scope:string,next:NotionTaskFields):NotionTaskPlan{
+    const current=this.findTask(id);
+    const receipt=this.db.prepare("SELECT * FROM notion_task_receipts WHERE task_id=?").get(id) as
+      {scope_hash:string;field_hash:string;task_revision:string}|undefined;
+    if(!current)return {action:receipt?"removed":"create"};
+    const before={title:current.title,description:current.description,dueDate:current.dueDate};
+    if(!receipt||receipt.scope_hash!==scope||receipt.task_revision!==current.updatedAt||
+      current.source||!current.visible||current.dueMinute!=null||
+      this.db.prepare("SELECT 1 FROM personal_task_sync_enrollment WHERE task_id=? LIMIT 1").get(id)||
+      receipt.field_hash!==this.notionTaskFingerprint(before))return {action:"protected"};
+    return receipt.field_hash===this.notionTaskFingerprint(next)?{action:"unchanged"}:{action:"update",before};
+  }
+
+  applyNotionTaskRefresh(scope:string,inputs:readonly {id:string;fields:NotionTaskFields;plan:NotionTaskPlan}[]){
+    if(!/^[0-9a-f]{64}$/.test(scope)||!inputs.length||inputs.length>20)
+      throw Error("请选择 1–20 条已预览且可更新的 Notion 任务。");
+    const rows=inputs.map(row=>{
+      const {title,description,dueDate}=row.fields;
+      const f=parseCreateTask({title,description,dueDate});
+      return {id:requireUuid(row.id),plan:row.plan,fields:{title:f.title,description:f.description,dueDate:f.dueDate}};
+    });
+    if(new Set(rows.map(r=>r.id)).size!==rows.length)throw Error("Notion 任务选择重复。");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for(const {id,fields,plan} of rows){
+        const fresh=this.planNotionTask(id,scope,fields);
+        if((plan.action!=="create"&&plan.action!=="update")||JSON.stringify(fresh)!==JSON.stringify(plan))
+          throw Error("任务在本机已有变动或无法安全更新；未写入任何选项，请重新预览。");
+      }
+      const insert=this.db.prepare(`INSERT INTO tasks(id,title,description,due_date,priority,completed,created_at,updated_at)
+        VALUES(?,?,?,?, 'normal',0,?,?)`);
+      const update=this.db.prepare("UPDATE tasks SET title=?,description=?,due_date=?,updated_at=? WHERE id=?");
+      const save=this.db.prepare(`INSERT INTO notion_task_receipts(task_id,scope_hash,field_hash,task_revision)
+        VALUES(?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET field_hash=excluded.field_hash,task_revision=excluded.task_revision`);
+      let created=0,updated=0;
+      for(const {id,fields,plan} of rows){
+        const now=new Date(Math.max(Date.now(),(Date.parse(this.findTask(id)?.updatedAt??"")||0)+1));
+        const stamp=now.toISOString();
+        if(plan.action==="create"){
+          insert.run(id,fields.title,fields.description,fields.dueDate,stamp,stamp);
+          created++;
+        }else{
+          update.run(fields.title,fields.description,fields.dueDate,stamp,id);
+          updated++;
+        }
+        save.run(id,scope,this.notionTaskFingerprint(fields),stamp);
+      }
+      this.db.exec("COMMIT");
+      return {created,updated,skipped:0};
     }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
 

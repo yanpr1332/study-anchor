@@ -4,7 +4,7 @@ import {join} from "node:path";
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {KnowledgeStore} from "../knowledge-store";
 import {LocalStore} from "../local-store";
-import {NotionImportService,NotionVault,notionLocalId,notionResourceId} from "./notion-import";
+import {NotionImportService,NotionVault,notionLocalId,notionResourceId,notionTaskScope} from "./notion-import";
 
 const note="11111111-1111-4111-8111-111111111111";
 const source="22222222-2222-4222-8222-222222222222";
@@ -146,5 +146,87 @@ describe("Notion explicit read-only import",()=>{
     await store.cancel("window");
     await expect(store.commit("window",p.id,undefined,write)).rejects.toThrow("失效");
     expect(write).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("Notion explicit local task refresh",()=>{
+  const id=notionLocalId("task",row),id2=notionLocalId("task",row2);
+  const mapping={title:"title",description:"desc%",dueDate:"date"};
+  const scope=notionTaskScope(source,mapping);
+  const fields={title:"Initial",description:"Preview body",dueDate:"2026-12-21"};
+  const request={kind:"tasks",sourceId:source,mapping};
+
+  it("previews exact changes, rereads only the chosen Notion source and updates only the reviewed existing task",async()=>{
+    let title="Initial",second="Other",denied=false,duplicate=false;
+    const transport:typeof fetch=vi.fn(async (input,init)=>{
+      const {pathname}=new URL(String(input));
+      if(pathname==="/v1/users/me")return bot();
+      if(pathname==="/v1/data_sources/"+source)return denied?new Response(null,{status:403}):Response.json(schema);
+      expect(pathname).toBe("/v1/data_sources/"+source+"/query");
+      expect(init?.method).toBe("POST"); // Notion's read-only query endpoint.
+      return okList([makeRow(row,title),makeRow(duplicate?row:row2,second)]);
+    });
+    const {store}=await fixture(transport),dir=await mkdtemp(join(tmpdir(),"sa-notion-refresh-"));
+    dirs.push(dir);
+    const file=join(dir,"local.sqlite");
+    let db=new LocalStore(file);
+    const preview=()=>store.preview("window",request,(read,req)=>{
+      const actual=notionTaskScope(req.sourceId,req.mapping);
+      return new Map(read.rows.map(r=>[r.id,db.planNotionTask(notionLocalId("task",r.id),actual,r)]));
+    });
+    const write:Parameters<NotionImportService["commit"]>[3]=(r,q,ids,reviewed)=>{
+      if(r.kind!=="tasks"||q.kind!=="tasks"||reviewed.kind!=="tasks")throw Error("fixture");
+      return db.applyNotionTaskRefresh(notionTaskScope(q.sourceId,q.mapping),r.rows.filter(x=>ids.includes(x.id)).map(x=>({
+        id:notionLocalId("task",x.id),fields:x,plan:reviewed.rows.find(p=>p.id===x.id)!.plan!,
+      })));
+    };
+    try{
+      const first=await preview();
+      expect(first).toMatchObject({kind:"tasks",rows:[{id:row,plan:{action:"create"}},{id:row2,plan:{action:"create"}}]});
+      expect(db.listTasks()).toEqual([]);
+      expect(await store.commit("window",first.id,[row,row2],write)).toEqual({created:2,updated:0,skipped:0});
+      db.close();db=new LocalStore(file); // Refresh survives restart.
+      title="New Notion title";second="New second title";
+      let p=await preview();
+      expect(p).toMatchObject({kind:"tasks",rows:[{id:row,title,plan:{action:"update",before:fields}},{id:row2,plan:{action:"update"}}]});
+      denied=true;
+      await expect(store.commit("window",p.id,[row],write)).rejects.toThrow("读取权限");
+      denied=false;p=await preview();
+      title="Changed since approval";
+      await expect(store.commit("window",p.id,[row],write)).rejects.toThrow("已变化");
+      expect(db.listTasks().find(r=>r.id===id)?.title).toBe("Initial");
+      p=await preview();
+      expect(await store.commit("window",p.id,[row],write)).toEqual({created:0,updated:1,skipped:0});
+      expect(db.listTasks().find(r=>r.id===id)).toMatchObject({id,title,priority:"normal",completed:false});
+      expect(db.listTasks().find(r=>r.id===id2)?.title).toBe("Other");
+      expect(await preview()).toMatchObject({kind:"tasks",rows:[{id:row,plan:{action:"unchanged"}},{id:row2,plan:{action:"update"}}]});
+      duplicate=true;
+      await expect(preview()).rejects.toThrow("重复任务");
+    }finally{db.close();}
+  });
+
+  it("protects edited, legacy, re-mapped, enrolled and deleted tasks and rejects a stale batch atomically",()=>{
+    const db=new LocalStore(":memory:");
+    try{
+      db.applyNotionTaskRefresh(scope,[{id,fields,plan:{action:"create"}},{id:id2,fields,plan:{action:"create"}}]);
+      const changed={...fields,title:"New",dueDate:null};
+      const plan=db.planNotionTask(id,scope,changed);
+      expect(plan).toEqual({action:"update",before:fields});
+      expect(db.planNotionTask(id,notionTaskScope(source,{title:"title"}),changed)).toEqual({action:"protected"});
+      db.updateTask({id:id2,description:"User edits"});
+      db.updateTask({id:id2,description:fields.description}); // Even edits back to original are protected.
+      expect(db.planNotionTask(id2,scope,changed)).toEqual({action:"protected"});
+      expect(()=>db.applyNotionTaskRefresh(scope,[{id,fields:changed,plan},{id:id2,fields:changed,plan}])).toThrow("未写入");
+      expect(db.listTasks().find(r=>r.id===id)?.title).toBe("Initial");
+      db.setTaskSyncEnabled(id,true,"55555555-5555-4555-8555-555555555555");
+      expect(db.planNotionTask(id,scope,changed)).toEqual({action:"protected"});
+      expect(db.removeTask(id2)).toBe(true);
+      expect(db.planNotionTask(id2,scope,changed)).toEqual({action:"removed"});
+      const legacy=notionLocalId("task",note);
+      db.importNotionTasks([{id:legacy,draft:fields}]);
+      expect(db.planNotionTask(legacy,scope,changed)).toEqual({action:"protected"});
+      expect(db.listTasks()).toHaveLength(2);
+    }finally{db.close();}
   });
 });
