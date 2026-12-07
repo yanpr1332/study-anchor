@@ -777,3 +777,17 @@ describe("fixed classes and selective planning are jointly collision-safe",()=>{
   });
 
 });
+
+describe("manual calendar project catalog",()=>{
+  it("selects only bounded occurrences and omits notes, location and currently identified mail-derived events",()=>{
+    const db=calendar();
+    const detail={location:"private location",notes:"private memo"};
+    const [event]=db.create({title:"Exam revision",day:"2026-11-12",startMinute:700,durationMinutes:60,weeks:1,details:detail},now);
+    db.create({title:"Outside the calendar window",day:"2027-12-02",startMinute:700,durationMinutes:60,weeks:1},now);
+    db.acceptMailCalendarCandidate({accountKey:"a".repeat(64),uidKey:"b".repeat(64),stableKey:"c".repeat(64)},
+      {title:"From mail",day:"2026-11-13",startMinute:700,durationMinutes:60},now);
+    expect(db.listManualProjectCalendarSources("2026-11-12")).toEqual([{
+      id:event.id,title:event.title,day:event.day,startMinute:700,durationMinutes:60,createdAt:now.toISOString(),
+    }]);
+  });
+});

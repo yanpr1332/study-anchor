@@ -12,7 +12,7 @@ import type {
   PersonalSyncConflictRecord, PersonalSyncResolutionRequest,
 } from "../shared/personal-sync-contract";
 import {FIXED_REMINDER_MINUTES,parseFixedReminderSettings,type FixedReminderCandidate} from "../shared/fixed-reminder-model";
-import { dayOffset } from "../shared/planning-model";
+import { dayOffset,validCivilDay } from "../shared/planning-model";
 import { canvasCalendarSegments,toLocalCanvasSlot,type CanvasCalendarEvent,type CanvasCalendarFixedEvent,
   type CanvasCalendarSyncResult } from "../shared/canvas-calendar-model";
 import type { CalendarDisplayEvent } from "../shared/canvas-calendar-model";
@@ -688,6 +688,22 @@ export class FixedCalendarStore {
     return (this.db.prepare("SELECT * FROM fixed_events ORDER BY day,start_minute,id")
       .all() as unknown as EventRow[]).map(fromRow);
   }
+  /** First-party manual occurrences only; do not select locations, notes or connector data. */
+  listManualProjectCalendarSources(today:string):Array<Pick<FixedEvent,
+    "id"|"title"|"day"|"startMinute"|"durationMinutes"|"createdAt">>{
+    if(!validCivilDay(today))throw Error("Invalid project calendar date");
+    const rows=this.db.prepare(`SELECT e.id,e.title,e.day,e.start_minute,e.duration_minutes,e.created_at
+      FROM fixed_events e
+      WHERE e.source='manual' AND e.source_uid IS NULL
+        AND NOT EXISTS(SELECT 1 FROM mail_calendar_receipts r WHERE r.event_id=e.id)
+        AND e.day BETWEEN ? AND ?
+      ORDER BY ABS(julianday(e.day)-julianday(?)),e.day,e.start_minute,e.id
+      LIMIT 80`).all(dayOffset(today,-30),dayOffset(today,90),today) as unknown as Array<Pick<EventRow,
+        "id"|"title"|"day"|"start_minute"|"duration_minutes"|"created_at">>;
+    return rows.map(r=>({id:r.id,title:r.title,day:r.day,startMinute:r.start_minute,
+      durationMinutes:r.duration_minutes,createdAt:r.created_at}));
+  }
+
   /** An explicit per-occurrence preference; no personal-sync mutation. */
   setManualReminders(input:unknown):void{
     const {id,minutes}=parseFixedReminderSettings(input);

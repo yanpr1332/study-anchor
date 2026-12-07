@@ -3,7 +3,7 @@ import {mkdirSync} from "node:fs";
 import {dirname} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {
-  AI_PROJECT_ACTIONS,AI_PROJECT_IMPLEMENTED_ACTIONS,
+  AI_PROJECT_ACTIONS,AI_PROJECT_IMPLEMENTED_ACTIONS,AI_PROJECT_SOURCE_TYPES,isAIProjectSourceType,
   parseAIProjectCreate,parseAIProjectRename,parseAIProjectId,
   parseAIProjectSourceGrant,parseAIProjectSourceRevoke,parseAIProjectActionGrant,
   type AIProject,type AIProjectAction,type AIProjectActionGrant,
@@ -21,6 +21,8 @@ interface ActionRow{
   project_id:string;action:AIProjectAction;enabled:number;expires_at:string|null;updated_at:string;
 }
 const IMPLEMENTED=new Set<AIProjectAction>(AI_PROJECT_IMPLEMENTED_ACTIONS);
+export const AI_PROJECT_DB_SCHEMA_VERSION=6;
+const SOURCE_TYPES_SQL=AI_PROJECT_SOURCE_TYPES.map(type=>"'"+type+"'").join(",");
 const MAX_PROJECTS=50,MAX_GRANTS=100,MAX_EXPIRY_DAYS=366;
 function project(row:ProjectRow):AIProject{
   return {id:row.id,name:row.name,purpose:row.purpose,createdAt:row.created_at,
@@ -52,14 +54,14 @@ export class AIProjectStore{
     this.db.exec("PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON;");
     if(path!==":memory:")this.db.exec("PRAGMA journal_mode=WAL");
     const version=Number((this.db.prepare("PRAGMA user_version").get() as {user_version:number}).user_version);
-    if(version>5){this.db.close();throw Error("AI project database is newer than this application");}
+    if(version>AI_PROJECT_DB_SCHEMA_VERSION){this.db.close();throw Error("AI project database is newer than this application");}
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS ai_projects("+
       "id TEXT PRIMARY KEY,name TEXT NOT NULL,purpose TEXT NOT NULL,"+
       "created_at TEXT NOT NULL,updated_at TEXT NOT NULL,archived_at TEXT);"+
       "CREATE TABLE IF NOT EXISTS ai_project_source_grants("+
       "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
-      "source_type TEXT NOT NULL CHECK(source_type IN ('task','knowledge-document','canvas-assignment','mail-header','mail-body')),source_id TEXT NOT NULL,"+
+      "source_type TEXT NOT NULL CHECK(source_type IN ("+SOURCE_TYPES_SQL+")),source_id TEXT NOT NULL,"+
       "can_read_local INTEGER NOT NULL CHECK(can_read_local IN (0,1)),"+
       "can_send_remote INTEGER NOT NULL CHECK(can_send_remote IN (0,1)),"+
       "expires_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,revoked_at TEXT,"+
@@ -81,36 +83,36 @@ export class AIProjectStore{
       "CREATE INDEX IF NOT EXISTS ai_project_audit_recent "+
       "ON ai_project_audit(project_id,occurred_at DESC);"
     );
-    if(version===0)this.db.exec("PRAGMA user_version=5");
-    else if(version>=1&&version<=4){
+    if(version===0)this.db.exec("PRAGMA user_version="+AI_PROJECT_DB_SCHEMA_VERSION);
+    else if(version>=1&&version<AI_PROJECT_DB_SCHEMA_VERSION){
       // Rebuild constrained tables transactionally; existing grants and audit
       // records survive, while the new knowledge action remains disabled by default.
       this.db.exec("BEGIN IMMEDIATE");
       try{
         this.db.exec(
-          "CREATE TABLE ai_project_source_grants_v5("+
+          "CREATE TABLE ai_project_source_grants_v6("+
           "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
-          "source_type TEXT NOT NULL CHECK(source_type IN ('task','knowledge-document','canvas-assignment','mail-header','mail-body')),"+
+          "source_type TEXT NOT NULL CHECK(source_type IN ("+SOURCE_TYPES_SQL+")),"+
           "source_id TEXT NOT NULL,"+
           "can_read_local INTEGER NOT NULL CHECK(can_read_local IN (0,1)),"+
           "can_send_remote INTEGER NOT NULL CHECK(can_send_remote IN (0,1)),"+
           "expires_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,revoked_at TEXT,"+
           "PRIMARY KEY(project_id,source_type,source_id),"+
           "CHECK(can_send_remote=0 OR can_read_local=1));"+
-          "INSERT INTO ai_project_source_grants_v5 SELECT * FROM ai_project_source_grants;"+
+          "INSERT INTO ai_project_source_grants_v6 SELECT * FROM ai_project_source_grants;"+
           "DROP TABLE ai_project_source_grants;"+
-          "ALTER TABLE ai_project_source_grants_v5 RENAME TO ai_project_source_grants;"+
+          "ALTER TABLE ai_project_source_grants_v6 RENAME TO ai_project_source_grants;"+
           "CREATE INDEX ai_project_grants_by_source ON ai_project_source_grants(source_type,source_id);"+
-          "CREATE TABLE ai_project_action_grants_v5("+
+          "CREATE TABLE ai_project_action_grants_v6("+
           "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
           "action TEXT NOT NULL CHECK(action IN ("+
           "'planning.propose','knowledge.answer','context.analyze','task.write','calendar.write','mail.send','file.write','external.tool')),"+
           "enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),expires_at TEXT,updated_at TEXT NOT NULL,"+
           "PRIMARY KEY(project_id,action));"+
-          "INSERT INTO ai_project_action_grants_v5 SELECT * FROM ai_project_action_grants;"+
+          "INSERT INTO ai_project_action_grants_v6 SELECT * FROM ai_project_action_grants;"+
           "DROP TABLE ai_project_action_grants;"+
-          "ALTER TABLE ai_project_action_grants_v5 RENAME TO ai_project_action_grants;"+
-          "PRAGMA user_version=5;"
+          "ALTER TABLE ai_project_action_grants_v6 RENAME TO ai_project_action_grants;"+
+          "PRAGMA user_version="+AI_PROJECT_DB_SCHEMA_VERSION+";"
         );
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");this.db.close();throw error;}
@@ -268,7 +270,7 @@ export class AIProjectStore{
   authorizeSources(rawProjectId:unknown,sourceType:AIProjectSourceType,
     sourceIds:readonly string[],destination:AIProjectDestination,now=new Date()):void{
     const id=parseAIProjectId(rawProjectId),stamp=utc(now);
-    if((sourceType!=="task"&&sourceType!=="knowledge-document"&&sourceType!=="canvas-assignment"&&sourceType!=="mail-header"&&sourceType!=="mail-body")||!Array.isArray(sourceIds)||sourceIds.length<1||
+    if(!isAIProjectSourceType(sourceType)||!Array.isArray(sourceIds)||sourceIds.length<1||
       sourceIds.length>8||
       sourceIds.some(x=>typeof x!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x)))
       throw Error("Invalid AI project source scope");

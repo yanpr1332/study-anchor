@@ -256,3 +256,43 @@ describe("explicit local task review",()=>{
     expect(f.createLocalTask).not.toHaveBeenCalled();
   });
 });
+
+describe("explicit manual calendar scope",()=>{
+  const event={id:"ec926d48-ac41-46a1-8a4c-e9308b32b399",title:"Exam preparation",
+    day:"2026-12-02",startMinute:735,durationMinutes:45,createdAt:now.toISOString(),
+    details:{location:"PRIVATE_ROOM",notes:"PRIVATE_NOTES"},sourceUid:"PRIVATE_ID"};
+  const make=(e=event)=>contextSnapshots([],null,[],null,[],[e]);
+  it("requires both permissions and previews only selected local civil time and title",async()=>{
+    const f=setup();f.enable();f.replace(make());
+    const {sourceType,sourceId}=make()[0];
+    const request={...f.request,sources:[{sourceType,sourceId}]};
+    const input={projectId:f.project.id,sourceType,sourceId,canReadLocal:true,canSendRemote:false,expiresAt:null};
+    await expect(f.coordinator.prepare(request)).rejects.toThrow();
+    f.projects.setSourceGrant(input,now);
+    await expect(f.coordinator.prepare(request)).rejects.toThrow("transmission");
+    f.projects.setSourceGrant({...input,canSendRemote:true},now);
+    const preview=await f.coordinator.prepare(request);
+    expect(preview.prompt).toContain('"kind":"manual-calendar-event","title":"Exam preparation","localDay":"2026-12-02","startMinute":735,"durationMinutes":45');
+    for(const secret of ["PRIVATE_ROOM","PRIVATE_NOTES","PRIVATE_ID",event.id,"dueDate"])
+      expect(preview.prompt).not.toContain(secret);
+    f.confirm.mockResolvedValueOnce({...f.response,text:JSON.stringify({status:"answered",answer:"Review after the event.",citations:["E1"]})});
+    expect((await f.coordinator.confirm(approvalId)).citations[0]).toMatchObject({
+      sourceType,title:event.title,calendarTime:{startMinute:735,durationMinutes:45},
+    });
+  });
+
+  it("invalidates a changed or revoked occurrence before the model call",async()=>{
+    const f=setup();f.enable();f.replace(make());
+    const {sourceType,sourceId}=make()[0];
+    const request={...f.request,sources:[{sourceType,sourceId}]};
+    f.projects.setSourceGrant({projectId:f.project.id,sourceType,sourceId,
+      canReadLocal:true,canSendRemote:true,expiresAt:null},now);
+    await f.coordinator.prepare(request);
+    f.replace(make({...event,startMinute:800}));
+    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("changed");
+    await f.coordinator.prepare(request);
+    f.projects.revokeSourceGrant({projectId:f.project.id,sourceType,sourceId},now);
+    await expect(f.coordinator.confirm(approvalId)).rejects.toThrow();
+    expect(f.confirm).not.toHaveBeenCalled();
+  });
+});

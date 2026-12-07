@@ -98,7 +98,7 @@ import { AIService } from "./ai/ai-service";
 import {AIGoalPlanner} from "./ai/ai-goal-planner";
 import { AIPlanningCoordinator } from "./ai/ai-planner";
 import {AIProjectKnowledgeCoordinator} from "./ai/ai-project-knowledge";
-import {AIProjectStore} from "./ai/ai-project-store";
+import {AIProjectStore,AI_PROJECT_DB_SCHEMA_VERSION} from "./ai/ai-project-store";
 import {AIProjectContextCoordinator,contextSnapshots} from "./ai/ai-project-context";
 import {globalSearch} from "./global-search";
 import {quickCapture} from "./quick-capture";
@@ -265,8 +265,11 @@ function contextSources(){
     ?canvasSync?.scope()??null:null;
   const account=!contextConnectorTransitions&&mail?.connected&&!mail.running&&!mail.lastError&&mail.lastSuccess
     &&mailService?.inboxAIStatus()?.enabled ?mail.email:null;
+  const now=new Date();
+  const localDay=new Date(now.getTime()-now.getTimezoneOffset()*60_000).toISOString().slice(0,10);
   return contextSnapshots(localStore().listTasks(),scope,
-    account&&mailStore?mailStore.list(account):[],account,knowledge().listDocuments());
+    account&&mailStore?mailStore.list(account):[],account,knowledge().listDocuments(),
+    fixedCalendar().listManualProjectCalendarSources(localDay));
 }
 async function withContextConnectorTransition<T>(work:()=>Promise<T>):Promise<T>{
   contextConnectorTransitions++;
@@ -2889,7 +2892,7 @@ app.whenReady().then(async () => {
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-knowledge.sqlite",KNOWLEDGE_DB_SCHEMA_VERSION);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-calendar.sqlite",CALENDAR_DB_SCHEMA_VERSION);
     await backupBeforeMigration(app.getPath("userData"),"study-anchor-planning.sqlite",2);
-    await backupBeforeMigration(app.getPath("userData"),"study-anchor-ai-projects.sqlite",5);
+    await backupBeforeMigration(app.getPath("userData"),"study-anchor-ai-projects.sqlite",AI_PROJECT_DB_SCHEMA_VERSION);
     store = new LocalStore(join(app.getPath("userData"), "study-anchor-tasks.sqlite"));
     knowledgeStore = new KnowledgeStore(join(app.getPath("userData"), "study-anchor-knowledge.sqlite"));
     // No downloads or cloud lookups. Optional models are restored only from

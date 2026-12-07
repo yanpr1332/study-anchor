@@ -121,7 +121,7 @@ describe("local AI project authorization registry",()=>{
         expect(()=>migrated.authorizeSources(legacyProject,"mail-body",[mailBodyId],"configured-model",now)).not.toThrow();
       }finally{migrated.close();}
       const check=new DatabaseSync(path);
-      try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(5);}
+      try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(6);}
       finally{check.close();}
     }finally{rmSync(dir,{recursive:true,force:true});}
   });
@@ -160,13 +160,13 @@ describe("local AI project authorization registry",()=>{
           canReadLocal:true,canSendRemote:true,expiresAt:null},now);
         expect(()=>migrated.authorizeSources(legacyProject,"mail-body",[mailBodyId],"configured-model",now)).not.toThrow();
         const check=new DatabaseSync(path);
-        try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(5);}
+        try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(6);}
         finally{check.close();}
       }finally{migrated.close();}
     }finally{rmSync(dir,{recursive:true,force:true});}
   });
 
-  it("migrates v4 mail-header grants to v5 with a separately keyed mail-body grant",()=>{
+  it.each([4,5])("migrates v%i to an independently gated manual calendar source",(version)=>{
     const dir=mkdtempSync(join(tmpdir(),"study-anchor-ai-project-v4-"));
     const path=join(dir,"projects.sqlite");
     const mailId="fc926d48-ac41-46a1-8a4c-e9308b32b311";
@@ -180,7 +180,8 @@ describe("local AI project authorization registry",()=>{
       raw.exec("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;"+
         "CREATE TABLE ai_project_source_grants_v4("+
         "project_id TEXT NOT NULL REFERENCES ai_projects(id) ON DELETE CASCADE,"+
-        "source_type TEXT NOT NULL CHECK(source_type IN ('task','knowledge-document','canvas-assignment','mail-header')),"+
+        "source_type TEXT NOT NULL CHECK(source_type IN ('task','knowledge-document','canvas-assignment','mail-header'"+
+          (version===5?",'mail-body'":"")+")),"+
         "source_id TEXT NOT NULL,can_read_local INTEGER NOT NULL CHECK(can_read_local IN (0,1)),"+
         "can_send_remote INTEGER NOT NULL CHECK(can_send_remote IN (0,1)),expires_at TEXT,created_at TEXT NOT NULL,"+
         "updated_at TEXT NOT NULL,revoked_at TEXT,PRIMARY KEY(project_id,source_type,source_id),"+
@@ -189,7 +190,7 @@ describe("local AI project authorization registry",()=>{
         "DROP TABLE ai_project_source_grants;"+
         "ALTER TABLE ai_project_source_grants_v4 RENAME TO ai_project_source_grants;"+
         "CREATE INDEX ai_project_grants_by_source ON ai_project_source_grants(source_type,source_id);"+
-        "PRAGMA user_version=4; COMMIT; PRAGMA foreign_keys=ON;");
+        "PRAGMA user_version="+version+"; COMMIT; PRAGMA foreign_keys=ON;");
       raw.close();
       const migrated=new AIProjectStore(path);
       try{
@@ -198,9 +199,15 @@ describe("local AI project authorization registry",()=>{
           canReadLocal:true,canSendRemote:false,expiresAt:null},now);
         expect(body).toMatchObject({sourceType:"mail-body",canReadLocal:true,canSendRemote:false});
         expect(migrated.listSourceGrants(created.id)).toHaveLength(2);
+        expect(()=>migrated.authorizeSources(created.id,"manual-calendar-event",[mailId],"local",now)).toThrow();
+        migrated.setSourceGrant({projectId:created.id,sourceType:"manual-calendar-event",sourceId:mailId,
+          canReadLocal:true,canSendRemote:false,expiresAt:null},now);
+        expect(()=>migrated.authorizeSources(created.id,"manual-calendar-event",[mailId],"local",now)).not.toThrow();
+        expect(()=>migrated.authorizeSources(created.id,"manual-calendar-event",[mailId],"configured-model",now)).toThrow();
+
       }finally{migrated.close();}
       const check=new DatabaseSync(path);
-      try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(5);}
+      try{expect((check.prepare("PRAGMA user_version").get() as {user_version:number}).user_version).toBe(6);}
       finally{check.close();}
     }finally{rmSync(dir,{recursive:true,force:true});}
   });
