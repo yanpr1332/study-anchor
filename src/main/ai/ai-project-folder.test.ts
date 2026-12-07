@@ -1,4 +1,4 @@
-import {link,mkdir,mkdtemp,rename,rm,symlink,writeFile} from "node:fs/promises";
+import {link,mkdir,mkdtemp,realpath,rename,rm,symlink,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {afterEach,describe,expect,it,vi} from "vitest";
@@ -114,5 +114,61 @@ describe("AI project local folder permissions",()=>{
       projects.archiveProject(p.id);
       await expect(folders.read(9,p.id,g.files[0].id)).rejects.toThrow("未归档");
     }finally{projects.close();}
+  });
+});
+
+describe("AI project explicit subdirectory scopes",()=>{
+  it("lists only first-level files in explicitly selected directories and never scans exclusions",async()=>{
+    const {root:picked}=await fixture(),root=await realpath(picked);
+    const allowed=join(root,"subfolder"),nested=join(allowed,"nested"),denied=join(root,"excluded");
+    await Promise.all([mkdir(nested),mkdir(denied)]);
+    await writeFile(join(nested,"Never.md"),"not selected");
+    // If scanned, these would exceed the shared visit limit before producing a grant.
+    for(let i=0;i<260;i++)await writeFile(join(denied,`synthetic-${i}.md`),"not selected");
+    const s=new AIProjectFolders(active);
+    const result=(await s.choose(1,first,async()=>root,{pickDirectories:async path=>{
+      expect(path).toBe(root);return [allowed];
+    }}))!;
+    expect(result).toMatchObject({source:"folder-scoped",directories:["subfolder"]});
+    expect(result.files.map(f=>f.name)).toEqual(["subfolder/deeper.md"]);
+    expect(JSON.stringify(result)).not.toContain(root);
+    expect(await s.read(1,first,result.files[0].id)).toMatchObject({text:"Not listed"});
+    const replacement=await s.choose(1,first,async()=>root,{pickDirectories:async()=>[nested]});
+    expect(replacement?.files.map(f=>f.name)).toEqual(["subfolder/nested/Never.md"]);
+    await expect(s.read(1,first,result.files[0].id)).rejects.toThrow("有效授权范围");
+  });
+
+  it("rejects an entire invalid selection and a replaced directory, and keeps a grant on cancellation",async()=>{
+    const {root:picked,other}=await fixture(),root=await realpath(picked);
+    const allowed=join(root,"subfolder"),alias=join(root,"alias");
+    await symlink(other,alias,process.platform==="win32"?"junction":"dir");
+    const s=new AIProjectFolders(active);
+    const choose=(paths:string[]|null)=>s.choose(1,first,async()=>root,{pickDirectories:async()=>paths});
+    const original=(await choose([allowed]))!;
+    for(const invalid of [root,other,alias,join(root,".hidden"),join(root,"..","outside")]){
+      await expect(choose([allowed,invalid])).rejects.toThrow("明确选定");
+      expect(s.status(1,first)).toEqual(original);
+    }
+    expect(await choose(null)).toEqual(original);
+    await rename(allowed,join(root,"moved"));
+    await mkdir(allowed);
+    await writeFile(join(allowed,"deeper.md"),"not authorized replacement");
+    await expect(s.read(1,first,original.files[0].id)).rejects.toThrow("已变化");
+  });
+
+  it("rejects a pending native directory selection after revocation",async()=>{
+    const {root:picked}=await fixture(),root=await realpath(picked);
+    const s=new AIProjectFolders(active);
+    let select!:(paths:string[])=>void;
+    let entered!:()=>void;
+    const ready=new Promise<void>(resolve=>{entered=resolve;});
+    const pending=s.choose(1,first,async()=>root,{pickDirectories:()=>new Promise(resolve=>{
+      select=resolve;entered();
+    })});
+    const rejected=expect(pending).rejects.toThrow("撤销");
+    await ready;
+    s.revoke(1,first);select([join(root,"subfolder")]);
+    await rejected;
+    expect(s.status(1,first)).toBeNull();
   });
 });

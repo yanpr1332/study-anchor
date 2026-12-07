@@ -1,0 +1,7 @@
+# P0 AI-05/06: scoped local subdirectories
+
+In AI Workspace → 本机文件夹和 Git 仓库, choose **仅授权指定子目录**. Select the parent in the first native picker, then select 1–8 descendants in the second picker. Only direct TXT/Markdown files in the selected directories are listed. The parent and unselected directories are excluded; to include a deeper level, select that directory explicitly. To narrow an existing grant, make a new selection or revoke it. Canceling the picker does not widen or replace the old grant.
+
+Main validates the whole selection before listing files, rejects aliases, hidden path parts, cross-device children, duplicates, and paths outside the parent, and pins directory identities. Existing file-size and count budgets apply to the combined scope. Selecting a directory does not read file bodies. Clicking a returned opaque file ID previews locally; sending an excerpt still requires separately reviewing and confirming that exact request. Replacing or revoking the grant invalidates old IDs, including during confirmation. Scope and file metadata are kept only in Main memory. Grants are usable for at most 30 minutes, and end sooner on revocation, project archive, or window closure. No file index, automatic sync, or writes to source files.
+
+Synthetic tests cover unselected directories and nested files, replacement, cancellation and revocation. Platform-native dialogs and real provider behavior still need formal acceptance.

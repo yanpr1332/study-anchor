@@ -1,4 +1,4 @@
-import {mkdtemp,mkdir,rm,writeFile} from "node:fs/promises";
+import {mkdtemp,mkdir,realpath,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {afterEach,describe,expect,it,vi} from "vitest";
@@ -20,7 +20,7 @@ afterEach(async()=>{
   for(const ledger of ledgers.splice(0))ledger.close();
   for(const dir of dirs.splice(0))await rm(dir,{recursive:true,force:true});
 });
-async function fixture(){
+async function fixture(scoped=false){
   const dir=await mkdtemp(join(tmpdir(),"sa-folder-question-"));dirs.push(dir);
   const approved=join(dir,"approved");
   await mkdir(approved);
@@ -35,7 +35,9 @@ async function fixture(){
   await ai.connect({apiKey:"sk-"+"a".repeat(40),model:"gpt-4.1-mini"});
   let active=true,now=clock.getTime();
   const folders=new AIProjectFolders(id=>active&&(id===projectId||id===other),()=>now);
-  const grant=await folders.choose(8,projectId,async()=>approved);
+  const root=await realpath(dir);
+  const grant=await folders.choose(8,projectId,async()=>scoped?root:approved,
+    scoped?{pickDirectories:async()=>[join(root,"approved")]}:undefined);
   const input={projectId,fileId:grant!.files[0].id,start:local.indexOf(here),
     end:local.indexOf(here)+here.length,question:"What is present?",allowSendOnce:true};
   const q=new AIProjectFolderQuestion(folders,ai,()=>new Date(now));
@@ -93,6 +95,19 @@ describe("one-time approved, scoped local file excerpt",()=>{
     const fake=await b.q.prepare(8,b.input);
     b.ask.mockResolvedValueOnce({...good,text:'{"status":"answered","answer":"Invented","citations":["E2"]}'});
     await expect(b.q.confirm(8,projectId,fake.approvalId,async()=>true)).rejects.toThrow("格式或引用无效");
+  });
+
+  it("does not send an old selection if that subdirectory was excluded while confirming",async()=>{
+    const {q,input,ask,ledger,folders,dir}=await fixture(true);
+    const root=await realpath(dir),otherDir=join(root,"other");
+    await mkdir(otherDir);
+    const p=await q.prepare(8,input);
+    await expect(q.confirm(8,projectId,p.approvalId,async()=>{
+      await folders.choose(8,projectId,async()=>root,{pickDirectories:async()=>[otherDir]});
+      return true;
+    })).rejects.toThrow("撤销");
+    expect(ask).not.toHaveBeenCalled();
+    expect(ledger.today(clock).used).toBe(0);
   });
 
   it("refuses split Unicode boundaries and expiring approval even during native confirmation",async()=>{
