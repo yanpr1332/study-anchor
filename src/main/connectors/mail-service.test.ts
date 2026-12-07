@@ -469,3 +469,34 @@ describe("per-message attachment metadata authorization",()=>{
     } finally { f.store.close(); }
   });
 });
+
+describe("native one-time save approval for incoming attachments",()=>{
+  it("binds choices to the owning window, consumes a canceled choice and saves without exposing payloads",async()=>{
+    const f=setup();
+    try {
+      const meta={name:"handout.pdf",mediaType:"application/pdf",encodedBytes:12,saveProof:"fixture"};
+      const read=vi.fn(async()=>Buffer.from("%PDF-fixture"));
+      const service=new CampusMailService(f.vault,f.store,{...f.imap,readAttachmentMetadata:async()=>[meta],
+        readSelectedAttachment:read},f.smtp);
+      await service.connect(f.credentials);
+      const [record]=await service.list();
+      const preview=await service.previewIncomingAttachments(record,approve,1);
+      const id=preview?.[0].saveId;
+      expect(id).toBeTruthy();
+      expect(preview?.[0]).not.toHaveProperty("saveProof");
+      const choose=vi.fn(async()=>null);
+      await expect(service.saveReviewedIncomingAttachment(id,2,choose,()=>true)).rejects.toThrow("无效");
+      expect(choose).not.toHaveBeenCalled();
+      await expect(service.saveReviewedIncomingAttachment(id,1,choose,()=>true)).resolves.toBe(false);
+      expect(read).not.toHaveBeenCalled();
+      await expect(service.saveReviewedIncomingAttachment(id,1,choose,()=>true)).rejects.toThrow("无效");
+      const again=await service.previewIncomingAttachments(record,approve,1);
+      await expect(service.saveReviewedIncomingAttachment(again?.[0].saveId,1,async()=>join(f.dir,"handout.pdf"),()=>true))
+        .resolves.toBe(true);
+      expect(read).toHaveBeenCalledExactlyOnceWith(f.credentials,7,3,0,{
+        name:meta.name,mediaType:meta.mediaType,encodedBytes:meta.encodedBytes,
+      },"fixture",expect.any(Function));
+      expect(f.smtp.send).not.toHaveBeenCalled();
+    } finally { f.store.close(); }
+  });
+});

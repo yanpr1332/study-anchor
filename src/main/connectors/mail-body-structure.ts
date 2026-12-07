@@ -1,5 +1,9 @@
 import type { MailIncomingAttachment } from "../../shared/mail-model";
 
+import { MAIL_INCOMING_ENCODED_MAX, MAIL_INCOMING_EXTENSIONS } from "./mail-incoming-save";
+
+export type IncomingMailPart = {metadata:MailIncomingAttachment;section:string;saveAvailable:boolean};
+
 type Value = string | number | null | Value[];
 export const MAX_STRUCTURE_LENGTH = 32_768;
 const fail = (): never => { throw Error("无法安全识别这封邮件的附件清单。"); };
@@ -57,18 +61,18 @@ function parameter(params: Value | undefined, wanted: string): string | null {
   return matches.length === 1 ? matches[0] : null;
 }
 
-export function parseMailBodyStructure(raw: string): MailIncomingAttachment[] {
-  const result: MailIncomingAttachment[] = [];
+export function parseMailAttachmentParts(raw:string):IncomingMailPart[]{
+  const result: IncomingMailPart[] = [];
   let parts = 0;
-  function walk(node: Value[]): void {
+  function walk(node: Value[], path:number[]): void {
     if (++parts > 100) return fail();
     if (Array.isArray(node[0])) {
       let i = 0;
-      for (; Array.isArray(node[i]); i++) walk(node[i] as Value[]);
+      for (; Array.isArray(node[i]); i++) walk(node[i] as Value[],[...path,i+1]);
       if (typeof node[i] !== "string") return fail();
       return;
     }
-    const [type, subtype, params, , , , octets] = node;
+    const [type, subtype, params, , , encoding, octets] = node;
     if (typeof type !== "string" || typeof subtype !== "string" || typeof octets !== "number") return fail();
     if (![type, subtype].every(s => /^[a-z0-9!#$&^_.+-]{1,63}$/i.test(s))) return fail();
     const mediaType = (type + "/" + subtype).toLowerCase();
@@ -85,9 +89,15 @@ export function parseMailBodyStructure(raw: string): MailIncomingAttachment[] {
     if (dispositionType !== "ATTACHMENT" && (dispositionType !== null || !filename)) return;
     const name = filename?.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g," ").trim().slice(0,180) || null;
     if (result.length >= 32) return fail();
-    result.push({ name, mediaType, encodedBytes: octets });
+    result.push({metadata:{name,mediaType,encodedBytes:octets},section:(path.length?path:[1]).join("."),
+      saveAvailable:dispositionType==="ATTACHMENT"&&typeof encoding==="string"&&encoding.toUpperCase()==="BASE64"&&
+        Object.hasOwn(MAIL_INCOMING_EXTENSIONS,mediaType)&&octets>0&&octets<=MAIL_INCOMING_ENCODED_MAX});
     // message/rfc822 and message/global are single attachments, not traversed as independent messages.
   }
-  walk(decodeStructure(raw));
+  walk(decodeStructure(raw),[]);
   return result;
+}
+
+export function parseMailBodyStructure(raw:string):MailIncomingAttachment[]{
+  return parseMailAttachmentParts(raw).map(x=>x.metadata);
 }

@@ -1,0 +1,7 @@
+# P0 MAIL-02/09: save one incoming attachment as a new local file
+
+Open a single INBOX message’s attachment checklist, choose a supported item, then approve the system dialog and pick the destination. The preview grants short-lived, single-use opaque choices owned by the original window. Canceling or switching mailbox invalidates that choice; no attachment payload is read until the destination has been selected. Renderer code receives neither the IMAP section, the chosen destination nor the file bytes.
+
+Main rechecks the mailbox generation, current cached message, UIDVALIDITY and exact BODYSTRUCTURE before requesting only the selected MIME section with BODY.PEEK. The first version can save declared PDF, PNG or JPEG attachments with standard Base64 and at most 1 MiB before decoding. It checks the decoded header against the declared type, not whether the contents are safe to open. Other types remain metadata-only. The app never opens the file or uploads it. Already existing paths are not overwritten; the selected folder must support creating a new hard link from a temporary complete local copy. There is no fallback to saving partial bytes or fetching the whole message.
+
+Synthetic tests cover nested parts, wrong identity/range, malformed encoding, no-overwrite, cancellation and expiry of authority. Real campus IMAP, Windows/macOS system dialogs, disk policy and complete release validation remain to be tested separately.

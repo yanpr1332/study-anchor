@@ -14,6 +14,7 @@ import { CampusMailVault } from "./mail-vault";
 import { CampusMailStore } from "./mail-store";
 import { CampusMailDraftVault } from "./mail-drafts";
 import {MailSubmissionLedger,submissionFingerprint} from "./mail-submission-ledger";
+import { MAIL_INCOMING_EXTENSIONS, saveIncomingMailFile, validIncomingMailDestination } from "./mail-incoming-save";
 import {recoverMailAttachment, stageMailAttachment, type StagedMailAttachment} from "./mail-attachments";
 
 const POLL_MINUTES = 10;
@@ -38,6 +39,10 @@ export class CampusMailService {
   private folderChoices = new Map<string, string>();
   private folderReadRunning = false;
   private attachmentReadRunning = false;
+  private incomingSaveReview: {
+    owner:number; expires:number; generation:number; record:MailRecord;
+    choices:Map<string,{index:number;meta:MailIncomingAttachment;proof:string}>;
+  }|null=null;
   private state: MailSyncState = {
     connected:false,email:null,running:false,lastAttempt:null,
     lastSuccess:null,lastError:null,messageCount:0,
@@ -46,7 +51,7 @@ export class CampusMailService {
   constructor(
     private readonly vault: CampusMailVault,
     private readonly store: CampusMailStore,
-    private readonly reader: Pick<ImapInboxReader,"readRecent"> & Partial<Pick<ImapInboxReader,"readBody"|"readReplyHeaders"|"listFolders"|"readAttachmentMetadata">> = new ImapInboxReader(),
+    private readonly reader: Pick<ImapInboxReader,"readRecent"> & Partial<Pick<ImapInboxReader,"readBody"|"readReplyHeaders"|"listFolders"|"readAttachmentMetadata"|"readSelectedAttachment">> = new ImapInboxReader(),
     private readonly sender: Pick<SmtpSender,"send"> = new SmtpSender(),
     private readonly notify: () => void = () => {},
     private readonly drafts: CampusMailDraftVault | null = null,
@@ -80,6 +85,7 @@ export class CampusMailService {
   cancel(): void {
     this.generation++;
     this.folderChoices.clear();
+    this.incomingSaveReview=null;
     this.pending=null;
     this.invalidateCompose();
   }
@@ -226,33 +232,79 @@ export class CampusMailService {
   }
 
   async previewIncomingAttachments(
-    record: MailRecord, approve: (subject: string) => Promise<boolean>,
+    record: MailRecord, approve: (subject: string) => Promise<boolean>, owner?:number,
   ): Promise<MailIncomingAttachment[] | null> {
     if (this.attachmentReadRunning) throw Error("已有附件清单请求正在处理。");
     if (!this.reader.readAttachmentMetadata) throw Error("当前无法读取附件清单。");
     this.attachmentReadRunning = true;
+    this.incomingSaveReview = null;
     try {
       const generation = this.generation;
       const credentials = await this.vault.load();
       if (!record || !credentials || credentials.email !== record.account ||
           !Number.isSafeInteger(record.uid) || !Number.isSafeInteger(record.uidValidity) ||
           this.generation !== generation) throw Error("邮箱连接已变化，请重新选择邮件。");
-      const check = () => {
-        if (this.generation !== generation) throw Error("邮箱连接已变化，请重新选择邮件。");
-        const source = this.store.list(credentials.email).find(item =>
-          item.uid === record.uid && item.uidValidity === record.uidValidity);
-        if (!source || source.receivedAt !== record.receivedAt || source.messageId !== record.messageId ||
-            source.subject !== record.subject || source.from !== record.from || source.date !== record.date)
-          throw Error("所选邮件已变化，请重新选择。");
-        return source;
-      };
+      const check = () => this.currentAttachmentSource(record,generation);
       const source = check();
       if (!await approve(source.subject)) return null;
       check();
       const metadata = await this.reader.readAttachmentMetadata(credentials,source.uid,source.uidValidity);
       check();
-      return metadata;
+      const choices=new Map<string,{index:number;meta:MailIncomingAttachment;proof:string}>();
+      const visible=metadata.map(({name,mediaType,encodedBytes,saveProof},index)=>{
+        const meta={name,mediaType,encodedBytes};
+        if(owner===undefined||!this.reader.readSelectedAttachment||!saveProof||
+          !Object.hasOwn(MAIL_INCOMING_EXTENSIONS,mediaType))return meta;
+        const saveId=randomUUID();
+        choices.set(saveId,{index,meta,proof:saveProof});
+        return {...meta,saveId};
+      });
+      if(owner!==undefined&&choices.size)this.incomingSaveReview={
+        owner,expires:Date.now()+120_000,generation,record:{...source},choices,
+      };
+      return visible;
     } finally { this.attachmentReadRunning = false; }
+  }
+
+  private currentAttachmentSource(record:MailRecord,generation:number):MailRecord {
+    if(this.generation!==generation)throw Error("邮箱连接已变化，请重新选择邮件。");
+    const source=this.store.list(record.account).find(item=>item.uid===record.uid&&item.uidValidity===record.uidValidity);
+    if(!source||source.receivedAt!==record.receivedAt||source.messageId!==record.messageId||
+      source.subject!==record.subject||source.from!==record.from||source.date!==record.date)
+      throw Error("所选邮件已变化，请重新选择。");
+    return source;
+  }
+
+  async saveReviewedIncomingAttachment(id:unknown,owner:number,
+    choose:(metadata:MailIncomingAttachment,extension:string,subject:string)=>Promise<string|null>,
+    ownerCurrent:()=>boolean):Promise<boolean>{
+    const review=this.incomingSaveReview;
+    const choice=typeof id==="string"?review?.choices.get(id):undefined;
+    if(!review||!choice||review.owner!==owner||this.attachmentReadRunning||!this.reader.readSelectedAttachment)
+      throw Error("附件保存授权无效，请重新查看清单。");
+    this.attachmentReadRunning=true;
+    review.choices.delete(id as string);
+    try{
+      const verify=()=>{
+        if(this.incomingSaveReview!==review||Date.now()>=review.expires||!ownerCurrent())
+          throw Error("附件保存授权已失效，请重新查看清单。");
+        return this.currentAttachmentSource(review.record,review.generation);
+      };
+      const source=verify();
+      const credentials=await this.vault.load();
+      if(!credentials||credentials.email!==source.account)throw Error("连接邮箱已变化。");
+      const extension=MAIL_INCOMING_EXTENSIONS[choice.meta.mediaType];
+      verify();
+      const destination=await choose({...choice.meta},extension,source.subject);
+      if(destination===null)return false;
+      verify();
+      if(!validIncomingMailDestination(destination,extension))throw Error("请选择对应格式的本地新文件。");
+      const bytes=await this.reader.readSelectedAttachment(credentials,source.uid,source.uidValidity,
+        choice.index,choice.meta,choice.proof,verify);
+      verify();
+      await saveIncomingMailFile(destination,extension,bytes,verify);
+      return true;
+    }finally{this.attachmentReadRunning=false;}
   }
 
   /** Called only after the native, per-message consent dialog. Does not send or save. */
@@ -315,6 +367,7 @@ export class CampusMailService {
     const saved=await this.vault.load();
     this.generation++;
     this.folderChoices.clear();
+    this.incomingSaveReview=null;
     this.pending=null;
     this.invalidateCompose();
     await this.vault.clear();
