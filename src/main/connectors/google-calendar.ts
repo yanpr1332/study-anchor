@@ -184,6 +184,11 @@ export interface ReadOnlyCalendarProvider {
   readFull:(token:string,now:Date,signal:AbortSignal,fetch:GoogleTransport)=>Promise<CalendarRead>;
   supportsGoogleDelta:boolean;
 }
+export interface ProjectCalendarBusySnapshot{
+  provider:"Google"|"Outlook";
+  events:Array<Pick<GoogleCalendarEvent,"start"|"end"|"allDay">>;
+  isCurrent:()=>boolean;
+}
 const googleStorageProvider:ReadOnlyCalendarProvider={label:"Google",exchange:exchangeGoogleToken,
   readFull:readGooglePrimaryCalendar,supportsGoogleDelta:true};
 
@@ -192,6 +197,7 @@ export class GoogleCalendarService {
   private pending:Promise<GoogleCalendarSnapshot>|null=null;
   private disconnecting:Promise<GoogleCalendarSnapshot>|null=null;
   private expired=false;
+  private projectScopeRevision=0;
   constructor(private readonly client:GoogleDesktopClient|null,private readonly vault:GoogleCalendarVault,
     private readonly openBrowser:(url:string)=>Promise<void>,private readonly transport:GoogleTransport=fetch,
     private readonly authorize=googleLoopbackCode,private readonly now=()=>new Date(),
@@ -213,10 +219,31 @@ export class GoogleCalendarService {
     if(this.disconnecting)return this.disconnecting;
     return this.snapshot(await this.vault.load());
   }
+  /** Explicit caller only: read existing local encrypted cache without refreshing OAuth or delivering titles. */
+  async projectBusySnapshot():Promise<ProjectCalendarBusySnapshot|null>{
+    const revision=this.projectScopeRevision;
+    const isCurrent=()=>revision===this.projectScopeRevision&&!this.pending&&!this.disconnecting&&!this.expired;
+    if(!isCurrent()||!this.client)return null;
+    const saved=await this.vault.load();
+    if(!isCurrent()||!saved?.refreshToken||saved.requiresFullRefresh||saved.clientKey!==googleClientKey(this.client))return null;
+    const now=this.now().getTime(),syncedAt=Date.parse(saved.syncedAt),age=now-syncedAt;
+    if(!Number.isFinite(age)||age<0||age>=dayMs)return null;
+    const scopeEnd=now+7*dayMs;
+    const at=(value:string,allDay:boolean)=>Date.parse(allDay?value+"T00:00:00.000Z":value);
+    return {provider:this.provider.label,isCurrent:()=>isCurrent()&&
+      this.now().getTime()>=syncedAt&&this.now().getTime()-syncedAt<dayMs,
+      events:saved.events.filter(item=>{
+        // All-day entries are date ranges, not scheduled UTC appointments. Allow one
+        // boundary day here so local civil dates near a timezone offset are not lost.
+        const drift=item.allDay?dayMs:0;
+        return at(item.end,item.allDay)>now-drift&&at(item.start,item.allDay)<scopeEnd+drift;
+      }).slice(0,30).map(({start,end,allDay})=>({start,end,allDay}))};
+  }
   private run(job:(client:GoogleDesktopClient,signal:AbortSignal)=>Promise<GoogleCalendarSnapshot>){
     if(this.pending||this.disconnecting)return Promise.reject(new Error("已有 "+this.provider.label+" 日历操作正在进行。"));
     if(!this.client)return Promise.reject(new Error("尚未配置 "+this.provider.label+" 桌面 OAuth 客户端。"));
     const controller=new AbortController();
+    this.projectScopeRevision++;
     this.active=controller;
     const p=job(this.client,controller.signal).finally(()=>{this.active=null;this.pending=null;});
     this.pending=p;
@@ -279,6 +306,7 @@ export class GoogleCalendarService {
   }
   disconnect(){
     if(this.disconnecting)return this.disconnecting;
+    this.projectScopeRevision++;
     this.active?.abort();
     const running=this.pending;
     this.disconnecting=(async()=>{
@@ -289,7 +317,7 @@ export class GoogleCalendarService {
     })().finally(()=>{this.disconnecting=null;});
     return this.disconnecting;
   }
-  cancel(){this.active?.abort();}
+  cancel(){if(this.active)this.projectScopeRevision++;this.active?.abort();}
   async cancelAndRead(){
     this.cancel();
     await this.pending?.catch(()=>undefined);

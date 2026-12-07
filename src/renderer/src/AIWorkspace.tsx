@@ -16,6 +16,11 @@ import { isActionableTask,type LocalTask } from "../../shared/local-model";
 import type {KnowledgeDocument} from "../../shared/knowledge-model";
 import {contextKey,eligibleForSingleContext,type ContextSource,type ContextAccepted,type ContextTaskCreateInput} from "../../shared/ai-project-context-model";
 function projectSourceDate(source:ContextSource):string{
+  if(source.externalTime){
+    const {start,end,allDay}=source.externalTime;
+    return allDay?`${start} 至 ${end}（全天，不含结束日）`:
+      new Date(start).toLocaleString("zh-CN")+" 至 "+new Date(end).toLocaleString("zh-CN")+"（本机显示时间）";
+  }
   if(!source.calendarTime)return source.date??"无日期";
   const minutes=(value:number)=>String(Math.floor(value/60)).padStart(2,"0")+":"+String(value%60).padStart(2,"0");
   return (source.date??"")+" · "+minutes(source.calendarTime.startMinute)+"–"+
@@ -353,15 +358,20 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
     return projectGrants.find(g=>g.sourceType===source.sourceType&&g.sourceId===source.sourceId&&
       !g.revokedAt&&(!g.expiresAt||Date.parse(g.expiresAt)>Date.now()));
   }
-  async function refreshContext():Promise<void>{
+  async function refreshContext(external=false):Promise<void>{
     if(busy||sending||preview)return;
-    setBusy(true);setError("");setContextAnswer(null);setContextSelected([]);
-    try{setContextSources(await window.desktop.ai.context.catalog());}
+    setBusy(true);setError("");setNotice("");setContextAnswer(null);setContextSelected([]);
+    try{
+      const sources=await window.desktop.ai.context.catalog(external);
+      setContextSources(sources);
+      if(external&&!sources.some(x=>x.sourceType==="external-calendar-block"))
+        setNotice("没有可用的外部日历时段。请先在日历页连接并同步；这里不会自动联网。");
+    }
     catch(e){setContextSources([]);setError(describeError(e));}
     finally{setBusy(false);}
   }
   async function changeContextGrant(source:ContextSource,permission:"local"|"remote",enabled:boolean):Promise<void>{
-    if(!activeProject||busy||sending||preview)return;
+    if(!activeProject||busy||sending||preview||source.sourceType==="external-calendar-block")return;
     setBusy(true);setError("");setContextAnswer(null);
     try{
       await window.desktop.ai.context.cancel();
@@ -926,14 +936,19 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
               setSingleContext(e.target.checked);setContextSelected([]);setContextAnswer(null);setIncludeTaskCandidates(false);
             }}/>
             仅授权本次分析</label>
-          {singleContext&&<p className="privacy-note">本模式仅支持个人任务和手动日历。先通过系统弹窗授权所选资料和只读分析，再核对外发内容。不会更改已有长期授权或提出任务候选。</p>}
+          {singleContext&&<>
+            <p className="privacy-note">可选个人任务、手动日历、或单独加载已同步的 Google/Outlook 日历时段。外部日历只提供日期与时间，不读取原始标题，不联网。先通过系统弹窗授权所选资料，再核对外发内容。不会更改长期授权或提出任务候选。</p>
+            <button type="button" className="secondary-button" disabled={busy||sending||!!preview}
+              onClick={()=>void refreshContext(true)}>加载外部日历本机时段（5 分钟）</button>
+          </>}
           <label className="planner-select"><input type="checkbox" checked={!!contextAction?.enabled}
             disabled={busy||sending||!!preview||singleContext} onChange={e=>void changeContextAction(e.target.checked)}/>
             单独允许项目联合分析（只读建议）</label>
           {contextAction?.enabled&&<p className="privacy-note">联合分析权限：{grantTimeLabel(contextAction)}</p>}
           {contextSources.length===0&&<p className="privacy-note">尚无可选来源，或未刷新；请先连接并完成现有模块同步。</p>}
           <div className="planner-candidates">
-            {contextSources.filter(source=>!singleContext||eligibleForSingleContext(source.sourceType)).map(source=>{
+            {contextSources.filter(source=>singleContext?eligibleForSingleContext(source.sourceType):
+              source.sourceType!=="external-calendar-block").map(source=>{
               const key=contextKey(source),grant=contextGrant(source);
               const counterpart=contextSources.find(candidate=>candidate.sourceId===source.sourceId&&
                 ((source.sourceType==="mail-header"&&candidate.sourceType==="mail-body")||
@@ -944,7 +959,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
               const sourceTypeLimitConflict=!contextSelected.includes(key)&&
                 ((source.sourceType==="mail-body"&&selectedBodyCount>=2)||
                  (source.sourceType==="knowledge-document"&&selectedDocumentCount>=3));
-              const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":source.sourceType==="mail-header"?"邮件头":source.sourceType==="mail-body"?"邮件正文（按需读取）":source.sourceType==="manual-calendar-event"?"本机手动日历事项":"知识库文档（本机检索）";
+              const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":source.sourceType==="mail-header"?"邮件头":source.sourceType==="mail-body"?"邮件正文（按需读取）":source.sourceType==="manual-calendar-event"?"本机手动日历事项":source.sourceType==="external-calendar-block"?"外部日历（仅时段）":"知识库文档（本机检索）";
               return <div key={key} className="planner-select">
                 <div><strong>{kind} · {source.title}</strong><small>{projectSourceDate(source)}</small>{grant?.canReadLocal&&<small>{grantTimeLabel(grant)}</small>}</div>
                 {!singleContext&&<><label><input type="checkbox" checked={!!grant?.canReadLocal} disabled={busy||sending||!!preview}

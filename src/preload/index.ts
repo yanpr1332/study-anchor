@@ -460,7 +460,7 @@ const desktopApi = Object.freeze({
       cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectKnowledgeCancel) as Promise<{cancelled:true}>,
     }),
     context:Object.freeze({
-      catalog:()=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextCatalog) as Promise<ContextSource[]>,
+      catalog:(includeCalendar=false)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextCatalog,includeCalendar) as Promise<ContextSource[]>,
       prepare:(input:ContextPrepareInput)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextPrepare,input) as Promise<AIPreview>,
       confirm:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextConfirm,id) as Promise<ContextAccepted>,
       createTask:(input:ContextTaskCreateInput)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectContextCreateTask,input) as Promise<LocalTask|null>,

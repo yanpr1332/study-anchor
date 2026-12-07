@@ -99,6 +99,7 @@ import {AIGoalPlanner} from "./ai/ai-goal-planner";
 import { AIPlanningCoordinator } from "./ai/ai-planner";
 import {AIProjectKnowledgeCoordinator} from "./ai/ai-project-knowledge";
 import {AIProjectStore,AI_PROJECT_DB_SCHEMA_VERSION} from "./ai/ai-project-store";
+import {ProjectCalendarBlocks} from "./ai/project-calendar-blocks";
 import {AIProjectContextCoordinator,contextSnapshots} from "./ai/ai-project-context";
 import {globalSearch} from "./global-search";
 import {quickCapture} from "./quick-capture";
@@ -255,6 +256,7 @@ function aiPlanner():AIPlanningCoordinator{
 }
 let aiProjectStore:AIProjectStore|null=null;
 let aiContext:AIProjectContextCoordinator|null=null;
+const projectCalendarBlocks=new ProjectCalendarBlocks();
 let contextConnectorTransitions=0;
 function projectContext():AIProjectContextCoordinator{
   if(!aiContext)throw Error("AI project context is unavailable");
@@ -909,8 +911,21 @@ function registerIpcHandlers(): void {
     assistant().cancelScope("project-knowledge");
     return {cancelled:true as const};
   });
-  handle(IPC_CHANNELS.aiProjectContextCatalog,event=>{
-    requireTrustedSender(event);return projectContext().catalog();
+  handle(IPC_CHANNELS.aiProjectContextCatalog,async(event,includeCalendar:unknown=false)=>{
+    requireTrustedSender(event);
+    if(typeof includeCalendar!=="boolean")throw Error("无效的日历范围。");
+    if(!includeCalendar)return projectContext().catalog();
+    if(!mainWindow||mainWindow.isDestroyed()||mainWindow.webContents!==event.sender)
+      throw Error("只能在主窗口加载日历时段。");
+    // Read encrypted snapshots only after this explicit request. Do not call sync or open OAuth.
+    projectContext().cancel();
+    assistant().cancelScope("project-context");
+    await projectCalendarBlocks.load([
+      async()=>await googleCalendarService?.projectBusySnapshot()??null,
+      async()=>await outlookService?.projectBusySnapshot()??null,
+    ]);
+    requireTrustedSender(event);
+    return projectContext().catalog(true);
   });
   handle(IPC_CHANNELS.aiProjectContextPrepare,(event,input:unknown)=>{
     requireTrustedSender(event);
@@ -922,11 +937,14 @@ function registerIpcHandlers(): void {
         const project=aiProjects().getProject(projectId);
         if(!current()||!project||project.archivedAt)return false;
         const safe=(text:string)=>text.replace(/[\p{Cc}\p{Cf}]/gu," ");
-        const sourcesText=sources.map(x=>"• "+(x.sourceType==="task"?"个人任务":"手动日历事项")+"："+safe(x.title)).join("\n");
+        const sourcesText=sources.map(x=>x.externalTime
+          ?"• "+safe(x.title)+"："+x.externalTime.start+" → "+x.externalTime.end+
+            (x.externalTime.allDay?"（全天，结束日期不含）":"（UTC）")
+          :"• "+(x.sourceType==="task"?"个人任务":"手动日历事项")+"："+safe(x.title)).join("\n");
         const dialogResult=await dialog.showMessageBox(owner!,{
           type:"question",title:"仅授权本次 AI 联合分析",message:"只为本次只读分析授权这些资料？",
           detail:"项目："+safe(project.name)+"\n"+sourcesText+
-            "\n\n本次可读取任务标题、截止日和优先级，以及手动日历标题和时间。不会写入长效权限、生成任务候选或读取其他来源；下一步仍需核对外发内容并单独确认。",
+            "\n\n本次只可读取所选任务摘要、手动日历标题和时间、以及外部日历时段（无原始标题）。不会写入长效权限、生成任务候选或读取其他来源；下一步仍需核对外发内容并单独确认。",
           buttons:["取消","仅本次允许并预览"],cancelId:0,defaultId:0,noLink:true,
         });
         if(!current())return false;
@@ -955,7 +973,7 @@ function registerIpcHandlers(): void {
     });
   });
   handle(IPC_CHANNELS.aiProjectContextCancel,event=>{
-    requireTrustedSender(event);projectContext().cancel();
+    requireTrustedSender(event);projectContext().cancel();projectCalendarBlocks.clear();
     assistant().cancelScope("project-context");return {cancelled:true as const};
   });
   handle(IPC_CHANNELS.aiProjectsList,event=>{
@@ -2907,16 +2925,17 @@ function createWindow(): void {
   const releaseOwnedFocus=()=>{if(mainWindow===focusWindow)releaseFocus("window");};
   focusWindow.on("unresponsive",releaseOwnedFocus);
   const clearFolderSession=()=>{mailService?.clearFolderSnapshot();mailFolderAIService?.cancel();};
-  focusWindow.webContents.on("render-process-gone",()=>{releaseOwnedFocus();clearFolderSession();cancelProjectPermissionRequests();});
+  focusWindow.webContents.on("render-process-gone",()=>{releaseOwnedFocus();clearFolderSession();projectCalendarBlocks.clear();cancelProjectPermissionRequests();});
   focusWindow.webContents.on("did-start-navigation",details=>{
     if(details.isMainFrame&&!details.isSameDocument){
-      releaseOwnedFocus();clearFolderSession();cancelProjectPermissionRequests();mailReplyService?.cancel(focusWindow.webContents.id);mailEditService?.cancel(focusWindow.webContents.id);jAccountTimetable.cancel();
+      releaseOwnedFocus();clearFolderSession();projectCalendarBlocks.clear();cancelProjectPermissionRequests();mailReplyService?.cancel(focusWindow.webContents.id);mailEditService?.cancel(focusWindow.webContents.id);jAccountTimetable.cancel();
     }
   });
   const windowOwner=mainWindow.webContents.id;
   mainWindow.webContents.once("destroyed",()=>{
     releaseOwnedFocus();
     clearFolderSession();
+    projectCalendarBlocks.clear();
     cancelProjectPermissionRequests();
     aiProjectFolders.clearOwner(windowOwner);aiFolderQuestion?.cancel(windowOwner);
     mailService?.cancelCompose(windowOwner);
@@ -3027,6 +3046,7 @@ app.whenReady().then(async () => {
       );
       aiGoals=new AIGoalPlanner(aiService,aiProjectStore,localStore());
       aiContext=new AIProjectContextCoordinator(aiService,aiProjectStore,contextSources,()=>new Date(),{
+        externalBlocks:()=>projectCalendarBlocks.list(),
         readMailBody:record=>mailAIInbox().readAIInboxBody(record),
         createLocalTask:draft=>localStore().createTask(draft),
         knowledge:knowledge(),
