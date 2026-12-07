@@ -3,6 +3,7 @@ import {readOcrImage} from "./local-ocr";
 import {isOwnedNoteSource} from "../shared/quick-capture-model";
 import {createHash} from "node:crypto";
 import {basename} from "node:path";
+import {realpath} from "node:fs/promises";
 import {readSelectedKnowledgeFile} from "./knowledge-import";
 import type {KnowledgeStore} from "./knowledge-store";
 import {requireKnowledgeId,type KnowledgeBatchImportResult,
@@ -12,6 +13,17 @@ import {requireKnowledgeId,type KnowledgeBatchImportResult,
 export const MAX_KNOWLEDGE_BATCH_FILES=20;
 type Source=Awaited<ReturnType<typeof readSelectedKnowledgeFile>>;
 export type KnowledgeFileReader=(path:string)=>Promise<Source>;
+type InspectableSource=Source|Awaited<ReturnType<typeof readOcrImage>>|Awaited<ReturnType<typeof readOcrPdf>>;
+
+function isOcrSource(format:string):boolean{
+  return format==="ocr-image"||format==="ocr-pdf";
+}
+
+function inspectSource(path:string,format:string,reader:KnowledgeFileReader):Promise<InspectableSource>{
+  if(format==="ocr-image")return readOcrImage(path);
+  if(format==="ocr-pdf")return readOcrPdf(path);
+  return reader(path);
+}
 
 /** Never pass Renderer-supplied paths here: input paths come solely from a
  * native Electron open-file dialog or from previously imported store records. */
@@ -36,7 +48,7 @@ function safeReason(error:unknown):string{
   if(code==="EPERM"||code==="EACCES")return "无法读取源文件（权限不足）";
   return "源文件不可安全读取或格式/大小不符合要求";
 }
-function sourceDigest(source:Source|Awaited<ReturnType<typeof readOcrImage>>|Awaited<ReturnType<typeof readOcrPdf>>):string{
+function sourceDigest(source:InspectableSource):string{
   if(source.format==="docx")return source.originalFileHash;
   return indexedDigest(source);
 }
@@ -99,7 +111,6 @@ export async function relinkPickedKnowledgeSource(
   const doc=store.getDocument(requireKnowledgeId(raw.documentId));
   if(doc.sourceKind==="web-excerpt")throw Error("网页摘录没有外部文件，不会访问网页。");
   if(isOwnedNoteSource(doc.sourcePath))throw Error("本机笔记没有外部源文件。");
-  if(doc.format==="ocr-image"||doc.format==="ocr-pdf")throw Error("扫描件已移动。请从新位置重新进行本机识别。");
   const originalHash=doc.format==="docx"?store.docxOriginalFileHash(doc.id):null;
   if(doc.format==="docx"&&!originalHash)
     throw Error("这份旧 Word 资料没有原件指纹，不能校验原文件。请在原位置重新导入，或在新位置另行导入。");
@@ -107,12 +118,19 @@ export async function relinkPickedKnowledgeSource(
   const path=await pick();
   if(!path)return "cancelled";
   const [selected]=requireNativeSelection([path]);
-  let replacement:Source;
-  try{replacement=await reader(selected);}
-  catch(error){throw Error(safeReason(error));}
+  let replacement:InspectableSource;
+  try{
+    // Compare the resolution before and after our bounded, read-only scan.
+    const expectedPath=isOcrSource(doc.format)?await realpath(selected):null;
+    replacement=await inspectSource(selected,doc.format,reader);
+    if(expectedPath!==null&&replacement.sourcePath!==expectedPath)
+      throw Error("Selected source path changed during inspection");
+  }catch(error){throw Error(safeReason(error));}
   if(replacement.format!==doc.format||indexedDigest(replacement)!==doc.contentHash||
-    (originalHash!==null&&sourceDigest(replacement)!==originalHash))
-    throw Error("所选文件的格式或内容与当前快照不一致，原有资料未更改。");
+    (originalHash!==null&&sourceDigest(replacement)!==originalHash)){
+    const reason="所选文件的格式或内容与当前快照不一致，原有资料未更改。";
+    throw Error(isOcrSource(doc.format)?reason+"如需导入变化后的扫描件，请使用本机识字入口。":reason);
+  }
   const current=store.getDocument(doc.id);
   if(current.sourcePath!==doc.sourcePath||current.revision!==doc.revision||current.contentHash!==doc.contentHash)
     throw Error("资料在定位期间已变化，请重新检查后再试。");
@@ -131,8 +149,8 @@ export async function auditKnowledgeSources(
     const originalHash=doc.format==="docx"?store.docxOriginalFileHash(doc.id):null;
     const entry:KnowledgeSourceAuditEntry={
       documentId:doc.id,title:doc.title,revision:doc.revision,status:"unreadable",
-      ...((doc.format==="docx"&&!originalHash)||doc.format==="ocr-image"||doc.format==="ocr-pdf"?{relinkUnsupported:true}:{}),
-      ...(doc.format==="ocr-image"||doc.format==="ocr-pdf"?{refreshUnsupported:true}:{}),
+      ...(doc.format==="docx"&&!originalHash?{relinkUnsupported:true}:{}),
+      ...(isOcrSource(doc.format)?{refreshUnsupported:true}:{}),
     };
     if(doc.sourceKind==="web-excerpt"){
       results.push({...entry,status:"web-excerpt"});
@@ -143,8 +161,7 @@ export async function auditKnowledgeSources(
       continue;
     }
     try{
-      const source=doc.format==="ocr-image"?await readOcrImage(doc.sourcePath):
-        doc.format==="ocr-pdf"?await readOcrPdf(doc.sourcePath):await reader(doc.sourcePath);
+      const source=await inspectSource(doc.sourcePath,doc.format,reader);
       validateExistingSource(source,doc);
       const latest=store.getDocument(id);
       if(latest.sourcePath!==doc.sourcePath||latest.revision!==doc.revision||latest.contentHash!==doc.contentHash||
@@ -207,7 +224,7 @@ export async function refreshAuditedKnowledgeSources(
         items.push({documentId:doc.id,title,status:"failed",reason:"本机笔记没有外部源文件"});
         continue;
       }
-      if(doc.format==="ocr-image"||doc.format==="ocr-pdf"){
+      if(isOcrSource(doc.format)){
         items.push({documentId:doc.id,title,status:"failed",reason:"扫描件需要通过本机识字入口重新识别。"});
         continue;
       }
