@@ -10,7 +10,7 @@ import { AIKeyVault } from "./ai-vault";
 import { AIUsageLedger } from "./ai-usage";
 import { OpenAIResponsesClient } from "./openai-responses";
 
-export type AIApprovalScope="chat"|"mail"|"project-plan"|"project-goal"|"project-knowledge"|"project-context"|"knowledge-review-card"|"knowledge-graph-draft"|"knowledge-graph-edge";
+export type AIApprovalScope="chat"|"mail"|"project-plan"|"project-goal"|"project-knowledge"|"project-folder"|"project-context"|"knowledge-review-card"|"knowledge-graph-draft"|"knowledge-graph-edge";
 type ActiveKey={settings:AIPrivateSettings;source:AIKeySource};
 type PendingIntent={
   id:string;prompt:string;expires:number;generation:number;credentialFingerprint:string;scope:AIApprovalScope;
@@ -138,7 +138,7 @@ export class AIService {
   }
 
   prepare(promptInput:unknown,now=new Date(),scope:AIApprovalScope="chat"):AIPreview {
-    if(scope!=="chat"&&scope!=="mail"&&scope!=="project-plan"&&scope!=="project-goal"&&scope!=="project-knowledge"&&scope!=="project-context"&&scope!=="knowledge-review-card"&&scope!=="knowledge-graph-draft"&&scope!=="knowledge-graph-edge")throw Error("Invalid AI approval scope");
+    if(scope!=="chat"&&scope!=="mail"&&scope!=="project-plan"&&scope!=="project-goal"&&scope!=="project-knowledge"&&scope!=="project-folder"&&scope!=="project-context"&&scope!=="knowledge-review-card"&&scope!=="knowledge-graph-draft"&&scope!=="knowledge-graph-edge")throw Error("Invalid AI approval scope");
     const prompt=parseAIPrompt(promptInput);
     if(!this.active)throw Error("Connect your own AI provider API key or set a supported API_KEY environment variable first");
     if(this.inflight)throw Error("An AI request is already in progress");
@@ -156,7 +156,7 @@ export class AIService {
       expiresAt:new Date(expires).toISOString(),maxOutputTokens:AI_OUTPUT_TOKEN_CAP};
   }
 
-  async confirm(idInput:unknown,now=new Date(),authorizeBeforeSend?:()=>void,
+  async confirm(idInput:unknown,now=new Date(),authorizeBeforeSend?:()=>void|Promise<void>,
     expectedScope:AIApprovalScope="chat"):Promise<AIAnswer>{
     const id=parseAIApprovalId(idInput);
     if(this.inflight)throw Error("An AI request is already in progress");
@@ -188,7 +188,10 @@ export class AIService {
       this.active=current;
       // Domain coordinators can re-check revocable project permissions after
       // async credential resolution and immediately before any paid network I/O.
-      authorizeBeforeSend?.();
+      const authorization=authorizeBeforeSend?.();
+      if(authorization)await authorization;
+      if(generation!==this.generation||controller.signal.aborted)
+        throw Error("AI provider changed or the request was canceled");
       this.ledger.reserve(now); // Persist BEFORE making a potentially chargeable request.
       const result=await this.client.ask(current.settings,intent.prompt,controller.signal);
       if(controller.signal.aborted || generation!==this.generation)

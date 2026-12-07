@@ -165,5 +165,5 @@ describe("FOC-006 private virtual reward ledger",()=>{
     }
     expect(store.focusRewards()).toMatchObject({earned:110,spent:102,available:8});
     expect(store.focusRewards().recentRedemptions).toHaveLength(100);
-  });
+  }, 20_000); // Commits 102 separate SQLite transactions; slower Windows CI disks can exceed 5 seconds.
 });

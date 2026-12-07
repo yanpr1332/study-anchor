@@ -1,4 +1,4 @@
-import type {AIProjectFolderBridge} from "../../shared/ai-project-folder-model";
+import type {AIProjectFolderBridge,AIFolderQuestionBridge} from "../../shared/ai-project-folder-model";
 import type {NotionBridge} from "../../shared/notion-import-model";
 import type {GoogleCalendarBridge} from "../../shared/google-calendar-model";
 import type {ChatFileMessageDraft,ChatFilesResult,ChatFileSendResult} from "../../shared/team-chat-files";
@@ -283,6 +283,7 @@ declare global {
           cancel:()=>Promise<{cancelled:true}>;
         };
         folders:AIProjectFolderBridge;
+        folderQuestion:AIFolderQuestionBridge;
         projects:{
           list:()=>Promise<AIProject[]>;
           create:(input:AIProjectCreateInput)=>Promise<AIProject>;

@@ -1,9 +1,10 @@
+import AIProjectFolderQuestion from "./AIProjectFolderQuestion";
 import {useEffect,useRef,useState} from "react";
 import type {AIProjectFolderExcerpt,AIProjectFolderView} from "../../shared/ai-project-folder-model";
 
 export default function AIProjectFolderPanel({projectId}:{projectId:string}){
   const [grant,setGrant]=useState<AIProjectFolderView|null>(null);
-  const [excerpt,setExcerpt]=useState<AIProjectFolderExcerpt|null>(null);
+  const [excerpt,setExcerpt]=useState<(AIProjectFolderExcerpt&{fileId:string})|null>(null);
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const current=useRef(0);
@@ -38,7 +39,7 @@ export default function AIProjectFolderPanel({projectId}:{projectId:string}){
     setBusy(true);setError("");setExcerpt(null);
     try{
       const text=await folders!.read(projectId,file);
-      if(id===current.current&&expires>Date.now())setExcerpt(text);
+      if(id===current.current&&expires>Date.now())setExcerpt({...text,fileId:file});
     }catch(e){if(id===current.current)setError(e instanceof Error?e.message:"文件预览失败。");}
     finally{if(id===current.current)setBusy(false);}
   }
@@ -52,7 +53,7 @@ export default function AIProjectFolderPanel({projectId}:{projectId:string}){
 
   return <div className="actual-focus-list" aria-label="本机文件夹权限">
     <h3>本机文件夹（仅本机预览）</h3>
-    <p className="privacy-note">仅当前项目、当前窗口有效，30 分钟自动失效。只列出所选目录第一层的 TXT/Markdown；点击文件后才读取正文。不会发送给模型、同步内容或修改原件。</p>
+    <p className="privacy-note">仅当前项目、当前窗口有效，30 分钟自动失效。只列出所选目录第一层的 TXT/Markdown；点击文件后才读取正文。默认不会发给模型、同步或修改原件。只有主动选段并逐次确认才可用于模型问答。</p>
     <div className="button-row">
       <button type="button" className="secondary-button" disabled={busy}
         onClick={()=>void choose()}>{grant?"重新选择文件夹":"选择并授权文件夹"}</button>
@@ -65,10 +66,7 @@ export default function AIProjectFolderPanel({projectId}:{projectId:string}){
         <span>{f.bytes} 字节</span>
       </li>)}</ul>:<p className="empty-state">在所选文件夹第一层没有符合条件的文件。</p>}
     </>}
-    {excerpt&&<div><strong>{excerpt.name}</strong>
-      {excerpt.truncated&&<small>只显示前 12,000 个字符。</small>}
-      <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"20rem",overflow:"auto"}}>{excerpt.text}</pre>
-    </div>}
+    {excerpt&&<AIProjectFolderQuestion key={excerpt.fileId} projectId={projectId} fileId={excerpt.fileId} excerpt={excerpt}/>}
     {error&&<p role="alert">{error}</p>}
   </div>;
 }

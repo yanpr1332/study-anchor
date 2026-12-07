@@ -1,3 +1,5 @@
+import {AIProjectFolderQuestion} from "./ai/ai-project-folder-question";
+import {parseAIProjectId} from "../shared/ai-project-model";
 import {AIProjectFolders} from "./ai/ai-project-folder";
 import {NotionImportService,NotionVault,notionLocalId} from "./connectors/notion-import";
 import {outlookCalendarService,outlookDesktopClient} from "./connectors/outlook-calendar";
@@ -267,6 +269,10 @@ const aiProjectFolders=new AIProjectFolders(id=>{
   const project=aiProjectStore?.getProject(id);
   return !!project&&!project.archivedAt;
 });
+let aiFolderQuestion:AIProjectFolderQuestion|null=null;
+function folderQuestion():AIProjectFolderQuestion{
+  return aiFolderQuestion??=new AIProjectFolderQuestion(aiProjectFolders,assistant());
+}
 let aiLedger: AIUsageLedger | null = null;
 function assistant():AIService {
   if(!aiService)throw new Error("AI provider is not initialized");
@@ -848,6 +854,7 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     const window=BrowserWindow.fromWebContents(event.sender);
     if(!window||window!==mainWindow||window.isDestroyed())throw Error("请在主窗口选择本机文件夹。");
+    aiFolderQuestion?.cancel(event.sender.id,parseAIProjectId(id));
     return aiProjectFolders.choose(event.sender.id,id,async()=>{
       const selected=await dialog.showOpenDialog(window,{
         title:"为当前 AI 项目授权一个本机文件夹（30 分钟，仅预览）",properties:["openDirectory"],
@@ -860,11 +867,36 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.aiProjectFolderRevoke,(event,id:unknown)=>{
     requireTrustedSender(event);aiProjectFolders.revoke(event.sender.id,id);
+    aiFolderQuestion?.cancel(event.sender.id,parseAIProjectId(id));
+  });
+  handle(IPC_CHANNELS.aiProjectFolderQuestionPrepare,(event,input:unknown)=>{
+    requireTrustedSender(event);
+    return folderQuestion().prepare(event.sender.id,input);
+  });
+  handle(IPC_CHANNELS.aiProjectFolderQuestionConfirm,(event,projectId:unknown,approvalId:unknown)=>{
+    requireTrustedSender(event);
+    const window=BrowserWindow.fromWebContents(event.sender);
+    if(!window||window!==mainWindow||window.isDestroyed())throw Error("请在主窗口确认文件选段外发。");
+    return folderQuestion().confirm(event.sender.id,projectId,approvalId,async preview=>{
+      const result=await dialog.showMessageBox(window,{type:"question",title:"确认这一次文件选段外发",
+        message:"发送已预览的唯一选段和问题？",
+        detail:"服务商："+preview.provider+" · "+preview.endpointLabel+"\n模型："+preview.model+
+          "\n这是一次可能计费的请求。请先核对应用中显示的完整内容。",
+        buttons:["不发送","仅发送这一次"],defaultId:0,cancelId:0,noLink:true});
+      if(window.isDestroyed())return false;
+      requireTrustedSender(event);
+      return result.response===1;
+    });
+  });
+  handle(IPC_CHANNELS.aiProjectFolderQuestionCancel,(event,id:unknown)=>{
+    requireTrustedSender(event);
+    aiFolderQuestion?.cancel(event.sender.id,parseAIProjectId(id));
   });
   handle(IPC_CHANNELS.aiProjectArchive,(event,id:unknown)=>{
     requireTrustedSender(event);
     const project=aiProjects().archiveProject(id);
     aiProjectFolders.invalidate(project.id);
+    aiFolderQuestion?.cancel(undefined,project.id);
     return project;
   });
   handle(IPC_CHANNELS.aiProjectSourceGrants,(event,id:unknown)=>{
@@ -2403,7 +2435,9 @@ function createWindow(): void {
   });
 
   const windowOwner=mainWindow.webContents.id;
-  mainWindow.webContents.once("destroyed",()=>aiProjectFolders.clearOwner(windowOwner));
+  mainWindow.webContents.once("destroyed",()=>{
+    aiProjectFolders.clearOwner(windowOwner);aiFolderQuestion?.cancel(windowOwner);
+  });
   mainWindow.once("ready-to-show", () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.webContents.on("will-navigate", (event, targetUrl) => {
