@@ -891,6 +891,7 @@ export default function App() {
                     </div>
                   </section>
                   <GoogleCalendarPanel day={selectedDate} openConnections={()=>setPage("connectors")}/>
+                  <GoogleCalendarPanel provider="Outlook" day={selectedDate} openConnections={()=>setPage("connectors")}/>
                   <FixedCalendarPanel day={selectedDate} events={fixedEvents} studyBlocks={plannedBlocks} onChanged={refreshCalendar}/>
                   <section className="panel task-list-panel"><div className="panel-heading"><div><div className="eyebrow">MY TASKS</div><h2>{showHidden ? "隐藏的 Canvas 任务" : filter === "day" ? formatDueDate(selectedDate) : filter === "undated" ? "未安排日期" : "全部任务"}</h2></div><span className="muted-tag">{visibleTasks.length} 条</span></div>
                     <div className="filter-tabs">
@@ -994,7 +995,7 @@ export default function App() {
             setTasks(items=>[...items.filter(item=>item.id!==task.id),task]);
             setWorkbenchRefreshSignal(signal=>signal+1);
           }}/>}
-          {page === "connectors" && <><CanvasConnector onTasksChanged={refresh} /><GoogleCalendarPanel /></>}
+          {page === "connectors" && <><CanvasConnector onTasksChanged={refresh} /><GoogleCalendarPanel /><GoogleCalendarPanel provider="Outlook" /></>}
           {page === "team" && <CloudWorkspace entry={teamTarget} onEntryConsumed={()=>setTeamTarget(null)} />}
           {page === "mail" && <CampusMail searchHit={searchHit?.kind==="mail"?searchHit:undefined} />}
 

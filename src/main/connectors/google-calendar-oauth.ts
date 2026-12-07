@@ -24,9 +24,25 @@ function verifyState(actual:string|null,expected:string):boolean{
   return a.length===b.length&&timingSafeEqual(a,b);
 }
 
-export async function googleLoopbackCode(
+export type DesktopAuthCode={code:string;verifier:string;redirectUri:string};
+export type CalendarGrant=DesktopAuthCode|{refreshToken:string};
+export type CalendarCredentials={accessToken:string;refreshToken:string};
+interface LoopbackProvider {
+  label:"Google"|"Outlook";
+  endpoint:string;
+  redirectHost:"127.0.0.1"|"localhost";
+  path:"/oauth2/callback"|"/outlook/callback";
+  params:Record<string,string>;
+}
+export function googleLoopbackCode(
   client:GoogleDesktopClient,open:(url:string)=>Promise<void>,cancel:AbortSignal,
-):Promise<{code:string;verifier:string;redirectUri:string}>{
+):Promise<DesktopAuthCode>{
+  return loopbackCalendarCode(client,open,cancel,{label:"Google",endpoint:authorizeEndpoint,
+    redirectHost:"127.0.0.1",path:"/oauth2/callback",params:{scope:GOOGLE_CALENDAR_SCOPE,access_type:"offline",prompt:"select_account consent"}});
+}
+export async function loopbackCalendarCode(
+  client:GoogleDesktopClient,open:(url:string)=>Promise<void>,cancel:AbortSignal,provider:LoopbackProvider,
+):Promise<DesktopAuthCode>{
   cancel.throwIfAborted();
   const signal=AbortSignal.any([cancel,AbortSignal.timeout(120_000)]);
   const state=randomBytes(32).toString("base64url"),verifier=randomBytes(48).toString("base64url");
@@ -39,17 +55,17 @@ export async function googleLoopbackCode(
       res.setHeader("Connection","close");
       const raw=req.url??"";
       let incoming:URL|undefined;
-      try{if(raw.startsWith("/oauth2/callback?")&&raw.length<=8192)incoming=new URL(raw,redirectUri);}
+      try{if(raw.startsWith(provider.path+"?")&&raw.length<=8192)incoming=new URL(raw,redirectUri);}
       catch{/* invalid requests do not consume the callback */}
-      if(!redirectUri||req.method!=="GET"||!incoming||incoming.pathname!=="/oauth2/callback"||
+      if(!redirectUri||req.method!=="GET"||!incoming||incoming.pathname!==provider.path||
         req.headers.host!==new URL(redirectUri).host||incoming.searchParams.getAll("state").length!==1||
         !verifyState(incoming.searchParams.get("state"),state)){
         res.writeHead(400).end("Invalid OAuth callback. You may return to Study Anchor.");return;
       }
       const codes=incoming.searchParams.getAll("code"),errors=incoming.searchParams.getAll("error");
       if(errors.length===1&&codes.length===0){
-        res.writeHead(400).end("Google Calendar authorization was not granted.");
-        finish(new Error("未授予 Google 日历读取权限。"));return;
+        res.writeHead(400).end("Calendar authorization was not granted.");
+        finish(new Error("未授予 "+provider.label+" 日历读取权限。"));return;
       }
       if(codes.length!==1||errors.length||!isOAuthToken(codes[0])){
         res.writeHead(400).end("Invalid OAuth callback.");return;
@@ -65,18 +81,17 @@ export async function googleLoopbackCode(
       if(error){server.closeAllConnections();reject(error);}
       else resolve({code:code!,verifier,redirectUri});
     }
-    function aborted(){finish(new Error(signal.aborted&&cancel.aborted?"Google 日历授权已取消。":"Google 日历授权超时，请重试。"));}
+    function aborted(){finish(new Error(signal.aborted&&cancel.aborted?provider.label+" 日历授权已取消。":provider.label+" 日历授权超时，请重试。"));}
     signal.addEventListener("abort",aborted,{once:true});
-    server.once("error",()=>finish(new Error("无法启动本机 Google 日历授权回调。")));
+    server.once("error",()=>finish(new Error("无法启动本机日历授权回调。")));
     server.listen({host:"127.0.0.1",port:0,signal},()=>{
       if(settled||signal.aborted){aborted();return;}
       const addr=server.address();
       if(!addr||typeof addr==="string"){finish(new Error("无法启动本机授权回调。"));return;}
-      redirectUri="http://127.0.0.1:"+addr.port+"/oauth2/callback";
-      const url=new URL(authorizeEndpoint);
+      redirectUri="http://"+provider.redirectHost+":"+addr.port+provider.path;
+      const url=new URL(provider.endpoint);
       url.search=new URLSearchParams({client_id:client.id,redirect_uri:redirectUri,response_type:"code",
-        scope:GOOGLE_CALENDAR_SCOPE,state,code_challenge:challenge,code_challenge_method:"S256",
-        access_type:"offline",prompt:"select_account consent"}).toString();
+        state,code_challenge:challenge,code_challenge_method:"S256",...provider.params}).toString();
       void Promise.resolve().then(()=>open(url.href)).catch(()=>finish(new Error("无法打开系统浏览器。")));
     });
   });
@@ -103,12 +118,12 @@ export async function boundedGoogleJson(response:Response,limit:number):Promise<
 }
 
 export class GoogleAuthorizationExpired extends Error {
-  constructor(){super("Google 日历授权已失效，请重新连接。");}
+  constructor(label:"Google"|"Outlook"="Google"){super(label+" 日历授权已失效，请重新连接。");}
 }
 export async function exchangeGoogleToken(
-  client:GoogleDesktopClient,grant:{code:string;verifier:string;redirectUri:string}|{refreshToken:string},
+  client:GoogleDesktopClient,grant:CalendarGrant,
   signal:AbortSignal,transport:GoogleTransport,
-):Promise<{accessToken:string;refreshToken:string}>{
+):Promise<CalendarCredentials>{
   const fresh="code" in grant;
   const body=new URLSearchParams({client_id:client.id,...(client.secret?{client_secret:client.secret}:{}),
     ...(fresh?{grant_type:"authorization_code",code:grant.code,code_verifier:grant.verifier,redirect_uri:grant.redirectUri}

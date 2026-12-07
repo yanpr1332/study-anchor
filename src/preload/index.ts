@@ -325,6 +325,13 @@ const desktopApi = Object.freeze({
     cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.googleCalendarCancel),
     disconnect:()=>ipcRenderer.invoke(IPC_CHANNELS.googleCalendarDisconnect),
   }),
+  outlookCalendar:Object.freeze<GoogleCalendarBridge>({
+    status:()=>ipcRenderer.invoke(IPC_CHANNELS.outlookCalendarStatus),
+    connect:()=>ipcRenderer.invoke(IPC_CHANNELS.outlookCalendarConnect),
+    sync:()=>ipcRenderer.invoke(IPC_CHANNELS.outlookCalendarSync),
+    cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.outlookCalendarCancel),
+    disconnect:()=>ipcRenderer.invoke(IPC_CHANNELS.outlookCalendarDisconnect),
+  }),
   canvas: Object.freeze({
     status: () => ipcRenderer.invoke(IPC_CHANNELS.canvasStatus) as Promise<CanvasConnectionStatus>,
     connect: (input: CanvasPersonalTokenInput) => ipcRenderer.invoke(IPC_CHANNELS.canvasConnect, input) as Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>,

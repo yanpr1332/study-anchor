@@ -217,6 +217,7 @@ declare global {
           Promise<{resolved:true;choice:"keep-local"|"use-remote"}>;
       };
       googleCalendar:GoogleCalendarBridge;
+      outlookCalendar:GoogleCalendarBridge;
       canvas: {
         status: () => Promise<CanvasConnectionStatus>;
         connect: (input: CanvasPersonalTokenInput) => Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>;
