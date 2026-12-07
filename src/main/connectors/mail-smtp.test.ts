@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SmtpSender, formatSmtpMessage } from "./mail-smtp";
+import { SmtpSender, formatSmtpMessage, createMailMessageId } from "./mail-smtp";
 import { parseMailDraft } from "../../shared/mail-model";
 import type { MailWire } from "./mail-wire";
 
@@ -42,7 +42,7 @@ describe("SMTP explicit single-message transport",()=>{
     ]);
     await expect(new SmtpSender(async()=>wire).send(auth,{
       to:["one@example.org"],subject:"Hi",body:"Test",
-    })).rejects.toThrow("could not send");
+    })).resolves.toEqual({status:"rejected",code:535});
     expect(wire.writes.join("")).not.toContain("DATA");
   });
 
@@ -53,7 +53,7 @@ describe("SMTP explicit single-message transport",()=>{
     ]);
     await expect(new SmtpSender(async()=>wire).send(auth,{
       to:["one@example.org"],subject:"Hi",body:"Test",
-    })).rejects.toThrow("uncertain");
+    })).resolves.toEqual({status:"uncertain",code:null});
   });
 
   it("sends one multipart DATA frame with exact binary bytes and a recoverable Unicode filename",async()=>{
@@ -88,6 +88,31 @@ describe("SMTP explicit single-message transport",()=>{
       await expect(sender.send(auth,draft,[{name,content:Buffer.from("data")}])).rejects.not.toThrow("must not connect");
     }
     await expect(sender.send({...auth,email:"missing\r\n"},draft)).rejects.toThrow("Invalid email address");
+  });
+
+  it("uses the recorded Message-ID and classifies its final response; no retries",async()=>{
+    const id=createMailMessageId();
+    for(const [reply,status,code] of [["250 accepted","accepted",250],["451 rejected","rejected",451],
+      ["554 rejected","rejected",554],["421 closing","uncertain",null],["damaged response","uncertain",null]] as const){
+      const wire=new SmtpTranscript(["220 ready","250-hello","250 AUTH PLAIN","235 ok",
+        "250 sender","250 recipient","354 data",reply]);
+      const res=await new SmtpSender(async()=>wire).send(auth,{
+        to:["one@example.org"],subject:"Test",body:"Test",
+      },[],id);
+      expect(res).toEqual({status,code});
+      const output=wire.writes.join("");
+      expect(output).toContain(`Message-ID: ${id}\r\n`);
+      expect(output.match(/\r\n\.\r\n/g)).toHaveLength(1);
+    }
+  });
+
+  it("cancels before writing message content if the final approval is no longer valid",async()=>{
+    const wire=new SmtpTranscript(["220 ready","250-hello","250 AUTH PLAIN","235 ok",
+      "250 sender","250 recipient","354 data"]);
+    const result=await new SmtpSender(async()=>wire).send(auth,{to:["one@example.org"],subject:"Hi",body:"Test"},[],
+      createMailMessageId(),()=>{throw new Error("revoked");});
+    expect(result).toEqual({status:"not_submitted",code:null});
+    expect(wire.writes.join("")).not.toContain("Message-ID");
   });
 
   it("does not include raw Chinese subject or body in MIME headers",()=>{

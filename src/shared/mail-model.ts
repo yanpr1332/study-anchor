@@ -70,6 +70,23 @@ export interface MailSendPreview extends MailDraft {
   from: string;
 }
 
+export type MailTransportOutcome =
+  | {status:"accepted";code:250}
+  | {status:"rejected";code:number}
+  | {status:"not_submitted";code:null}
+  | {status:"uncertain";code:null};
+export type MailSubmissionStatus = MailTransportOutcome["status"]|"pending"|"observed_by_user"|"retry_allowed";
+export interface MailSubmission {
+  messageId:string;
+  attemptedAt:string;
+  status:MailSubmissionStatus;
+  code:number|null;
+}
+export type MailReconcileChoice = "observed_by_user"|"retry_allowed";
+export type MailConfirmResult =
+  | {kind:"canceled"}
+  | {kind:"result";entry:MailSubmission;recorded:boolean};
+
 function object(input: unknown): Record<string, unknown> {
   if (input === null || Array.isArray(input) || typeof input !== "object") {
     throw new Error("Invalid mail request");

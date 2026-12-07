@@ -32,7 +32,7 @@ import type { CanvasAssignment, CanvasConnectionStatus, CanvasCourse, CanvasPers
 
 import type {
   CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState,
-  MailDraftSaveInput, MailSavedDraft,
+  MailDraftSaveInput, MailSavedDraft, MailConfirmResult, MailSubmission, MailReconcileChoice,
 } from "../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../shared/mail-ai";
 import type {RecoveryPreview,RecoveryResult,RecoveryConfirmation} from "../shared/recovery-model";
@@ -195,7 +195,10 @@ const desktopApi = Object.freeze({
     prepareSend: (draft: MailSendRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailPrepareSend, draft) as Promise<MailSendPreview>,
     confirmSend: (confirmationId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.mailConfirmSend, confirmationId) as Promise<{accepted:boolean}>,
+      ipcRenderer.invoke(IPC_CHANNELS.mailConfirmSend, confirmationId) as Promise<MailConfirmResult>,
+    submissions: () => ipcRenderer.invoke(IPC_CHANNELS.mailSubmissions) as Promise<MailSubmission[]>,
+    reconcileSubmission: (id:string,choice:MailReconcileChoice) =>
+      ipcRenderer.invoke(IPC_CHANNELS.mailSubmissionReconcile,id,choice) as Promise<boolean>,
     onSyncUpdated: (listener: () => void) => {
       const handler = () => listener();
       ipcRenderer.on(IPC_CHANNELS.mailSyncUpdated, handler);

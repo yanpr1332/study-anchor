@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   SJTU_MAIL_HOST, SJTU_SMTP_PORT, normalizeAddress, parseMailDraft,
   MAIL_ATTACHMENT_MAX_BYTES, MAIL_ATTACHMENT_MAX_COUNT, MAIL_ATTACHMENT_TOTAL_BYTES,
-  type CampusMailCredentials, type MailDraft,
+  type CampusMailCredentials, type MailDraft, type MailTransportOutcome,
 } from "../../shared/mail-model";
 import {validateTaskAttachmentName} from "../../shared/task-attachment-model";
 import { connectMailTls, type MailWire, type MailWireFactory } from "./mail-wire";
@@ -45,7 +45,12 @@ function disposition(name: string): string {
 }
 
 /** Plain-text body and explicitly reviewed attachments only. */
-export function formatSmtpMessage(from: string, draft: MailDraft, attachments: readonly SmtpAttachment[] = []): string {
+export const createMailMessageId=()=>`<${randomUUID()}@study-anchor.local>`;
+export const isOwnMailMessageId=(value:unknown):value is string=>
+  typeof value==="string"&&/^<[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}@study-anchor\.local>$/.test(value);
+
+export function formatSmtpMessage(from:string,draft:MailDraft,attachments:readonly SmtpAttachment[]=[],
+  messageId=createMailMessageId()):string {
   draft = parseMailDraft(draft);
   from = normalizeAddress(from);
   if (attachments.length > MAIL_ATTACHMENT_MAX_COUNT ||
@@ -53,10 +58,10 @@ export function formatSmtpMessage(from: string, draft: MailDraft, attachments: r
       attachments.reduce((total, {content}) => total + content.length, 0) > MAIL_ATTACHMENT_TOTAL_BYTES) {
     throw new Error("Invalid SMTP attachment size or count");
   }
-  const messageId = randomUUID();
+  if(!isOwnMailMessageId(messageId))throw Error("Invalid outgoing Message-ID");
   const headers = [
     `Date: ${new Date().toUTCString()}`,
-    `Message-ID: <${messageId}@study-anchor.local>`,
+    `Message-ID: ${messageId}`,
     `From: <${from}>`,
     `To: ${draft.to.map(address => `<${address}>`).join(",\r\n ")}`,
     `Subject: ${encodedSubject(draft.subject)}`,
@@ -79,6 +84,8 @@ export function formatSmtpMessage(from: string, draft: MailDraft, attachments: r
   ].join("\r\n");
 }
 
+class SmtpReplyCode extends Error {constructor(readonly code:number){super("Unexpected SMTP reply code");}}
+
 async function smtpReply(wire: MailWire, expected: number[]): Promise<string[]> {
   let code = 0;
   const lines: string[] = [];
@@ -91,7 +98,7 @@ async function smtpReply(wire: MailWire, expected: number[]): Promise<string[]> 
     code = nextCode;
     lines.push(match[3]);
     if (match[2] !== "-") {
-      if (!expected.includes(code)) throw new Error(`SMTP operation rejected (code ${code})`);
+      if (!expected.includes(code)) throw new SmtpReplyCode(code);
       return lines;
     }
   }
@@ -105,51 +112,50 @@ export class SmtpSender {
     private readonly port: number = SJTU_SMTP_PORT,
   ) {}
 
-  async send(credentials: CampusMailCredentials, draft: MailDraft, attachments: readonly SmtpAttachment[] = []): Promise<void> {
-    draft = parseMailDraft(draft);
-    const email = normalizeAddress(credentials.email);
-    const payload = formatSmtpMessage(email, draft, attachments);
-    const wire = await this.wireFactory(this.host, this.port);
-    let dataStarted = false;
-    try {
-      await smtpReply(wire, [220]);
+  async send(credentials:CampusMailCredentials,draft:MailDraft,attachments:readonly SmtpAttachment[]=[],
+    messageId=createMailMessageId(),authorizeBeforeData:()=>void=()=>{}):Promise<MailTransportOutcome>{
+    draft=parseMailDraft(draft);
+    const email=normalizeAddress(credentials.email);
+    const payload=formatSmtpMessage(email,draft,attachments,messageId);
+    let wire:MailWire|undefined;
+    let dataStarted=false;
+    let timeout:ReturnType<typeof setTimeout>|undefined;
+    try{
+      wire=await this.wireFactory(this.host,this.port);
+      timeout=setTimeout(()=>{try{wire?.close();}catch{/* fail closed */}},90_000);
+      timeout.unref?.();
+      await smtpReply(wire,[220]);
       await wire.write("EHLO ate-workspace.local\r\n");
-      const capabilities = await smtpReply(wire, [250]);
-      if (!capabilities.some(line => /^(?:AUTH\s+|AUTH=).*\bPLAIN\b/i.test(line))) {
-        throw new Error("SMTP server does not advertise the required AUTH PLAIN method");
-      }
-      const auth = Buffer.from(`\0${credentials.username}\0${credentials.password}`).toString("base64");
+      const capabilities=await smtpReply(wire,[250]);
+      if(!capabilities.some(line=>/^(?:AUTH\s+|AUTH=).*\bPLAIN\b/i.test(line)))
+        return {status:"not_submitted",code:null};
+      const auth=Buffer.from(`\0${credentials.username}\0${credentials.password}`).toString("base64");
       await wire.write(`AUTH PLAIN ${auth}\r\n`);
-      await smtpReply(wire, [235]);
-
+      await smtpReply(wire,[235]);
       await wire.write(`MAIL FROM:<${email}>\r\n`);
-      await smtpReply(wire, [250]);
-      for (const recipient of draft.to) {
+      await smtpReply(wire,[250]);
+      for(const recipient of draft.to){
         await wire.write(`RCPT TO:<${recipient}>\r\n`);
-        await smtpReply(wire, [250, 251]);
+        await smtpReply(wire,[250,251]);
       }
       await wire.write("DATA\r\n");
-      await smtpReply(wire, [354]);
-      // After this point, delivery may be uncertain on connection failure.
-      dataStarted = true;
+      await smtpReply(wire,[354]);
+      authorizeBeforeData();
+      dataStarted=true;
       await wire.write(`${payload}\r\n.\r\n`);
-      await smtpReply(wire, [250]);
-      dataStarted = false;
-      // Once DATA is acknowledged, a failed QUIT must never turn a successful
-      // send into a misleading "send failed" result.
-      try {
-        await wire.write("QUIT\r\n");
-        await smtpReply(wire, [221]);
-      } catch {
-        // SMTP has already acknowledged responsibility for delivery.
-      }
-    } catch {
-      if (dataStarted) {
-        throw new Error("SMTP send acknowledgement was lost; delivery status is uncertain. Check Sent Mail before sending again");
-      }
-      throw new Error("SMTP could not send the message; check the mailbox settings or authentication");
-    } finally {
-      wire.close();
+      await smtpReply(wire,[250]);
+      // The DATA acknowledgement is the only acceptance boundary. Closing
+      // immediately avoids waiting for QUIT after the result is already known.
+      return {status:"accepted",code:250};
+    }catch(error){
+      // Shutdown replies (e.g. 421) after the terminator are treated as
+      // uncertain, not used to infer the prior disposition of this mail.
+      if(error instanceof SmtpReplyCode&&error.code>=400&&error.code<=599&&(!dataStarted||error.code!==421))
+        return {status:"rejected",code:error.code};
+      return {status:dataStarted?"uncertain":"not_submitted",code:null};
+    }finally{
+      if(timeout)clearTimeout(timeout);
+      try{wire?.close();}catch{/* Closing does not change the SMTP outcome. */}
     }
   }
 }

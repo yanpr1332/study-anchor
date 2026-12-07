@@ -5,6 +5,7 @@ import type {MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import MailCalendarCandidateForm from "./MailCalendarCandidateForm";
 import MailAIReviewPanel from "./MailAIReviewPanel";
 import MailAIReplyPanel from "./MailAIReplyPanel";
+import MailSubmissionHistory,{mailSubmissionLabel} from "./MailSubmissionHistory";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
 import {focusSearchTarget} from "./GlobalSearch";
 
@@ -47,6 +48,7 @@ export default function CampusMail({searchHit}:{
   const [body,setBody] = useState("");
   const [attachments,setAttachments] = useState<MailAttachment[]>([]);
   const composeAccount = useRef<string|null>(null);
+  const [submissionVersion,setSubmissionVersion]=useState(0);
   const [preview,setPreview] = useState<MailSendPreview|null>(null);
   const [savedDrafts,setSavedDrafts] = useState<MailSavedDraft[]>([]);
   const [editingDraftId,setEditingDraftId] = useState<string|null>(null);
@@ -144,14 +146,14 @@ export default function CampusMail({searchHit}:{
   }
 
   async function disconnect():Promise<void>{
-    if (!window.confirm("断开交大邮箱并删除本机加密凭据及同步的邮件头缓存？此操作不会删除服务器上的邮件。")) return;
+    if (!window.confirm("断开邮箱并删除本机凭据、邮件头和草稿？加密发送记录会保留以防重复发送。不会删除服务器邮件。")) return;
     setBusy(true);setError("");setPreview(null);setOpenedBody(null);setReplyAIKey(null);
     try {
       await window.desktop.mail.disconnect();
       setStatus(initial);setAttachments([]);setMessages([]);setCandidates([]);setCandidateEditor(null);setCalendarEditor(null);setSavedDrafts([]);setEditingDraftId(null);
       setReplyMessageId(undefined);setRecipientText("");setSubject("");setBody("");
       setEmail("");setUsername("");setPassword("");
-      setNotice("已清理本机邮箱凭据、邮件头和加密草稿；学校邮箱中的邮件未发生改变。");
+      setNotice("已清理本机邮箱凭据、邮件头和加密草稿；为防重保留本机加密发送记录。未改动服务器邮件。");
     } catch(reason){setError(message(reason));}
     finally{setBusy(false);}
   }
@@ -205,7 +207,12 @@ export default function CampusMail({searchHit}:{
     try {
       const result=await window.desktop.mail.confirmSend(preview.confirmationId);
       setPreview(null);
-      if (!result.accepted) {setNotice("已取消发送；草稿和所选附件仍在。");return;}
+      if (result.kind==="canceled") {setNotice("已取消发送；草稿和所选附件仍在。");return;}
+      setSubmissionVersion(n=>n+1);
+      const {entry,recorded}=result;
+      const code=entry.code!==null?`（SMTP ${entry.code}）`:"";
+      const summary=`${mailSubmissionLabel[entry.status]}${code}。邮件标识：${entry.messageId}。${recorded?"":"本机记录未能更新，仍按结果待确认保留。"}`;
+      if(entry.status!=="accepted"){setNotice(summary+" 当前草稿与附件选择仍在。");return;}
       setAttachments([]);setRecipientText("");setSubject("");setBody("");setReplyMessageId(undefined);
       if (editingDraftId) {
         try {
@@ -213,7 +220,7 @@ export default function CampusMail({searchHit}:{
           setSavedDrafts(await window.desktop.mail.savedDrafts());setEditingDraftId(null);
         } catch { /* SMTP accepted already; a draft cleanup problem must not imply send failure. */ }
       }
-      setNotice("SMTP 服务器已确认接受邮件。发送行为仅发生在这次明确确认之后。");
+      setNotice(summary);
     } catch(reason){
       setPreview(null);
       setError(message(reason));
@@ -457,6 +464,7 @@ export default function CampusMail({searchHit}:{
             <button className="secondary-button" disabled={busy} onClick={()=>void removeDraft(item)}>删除草稿</button></div>
           </li>)}</ul>
         </div>}
+        <MailSubmissionHistory key={status.email??"disconnected"} updated={submissionVersion} disabled={busy}/>
         {preview ? (
           <div className="mail-preview" role="region" aria-label="邮件发送确认预览">
             <strong className="review-stage-label">待确认 · 邮件尚未发送</strong>
@@ -501,7 +509,7 @@ export default function CampusMail({searchHit}:{
               <button className="secondary-button" disabled={busy} type="button" onClick={()=>void saveCurrentDraft()}>{editingDraftId?"更新本机草稿":"保存本机草稿"}</button>
             </div>
             {replyMessageId&&<p className="privacy-note">正在回复邮件 {replyMessageId}。收件人由发件地址预填，仍须你亲自核对。</p>}
-            <p className="privacy-note">正文为纯文本。不支持 HTML、抄送或自动群发。SMTP 发送没有自动重试，出现不确定投递结果时先在学校邮箱「已发送」中核对。</p>
+            <p className="privacy-note">正文为纯文本。不支持 HTML、抄送或自动群发。SMTP 不会自动重试。结果不明时先在本机记录里找到邮件标识，再通过校邮或收件人核对，不要盲目重发。</p>
           </form>
         )}
       </section>}

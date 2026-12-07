@@ -30,7 +30,7 @@ import type { CanvasAssignment, CanvasConnectionStatus, CanvasCourse, CanvasPers
 
 import type {
   CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState,
-  MailDraftSaveInput, MailSavedDraft,
+  MailDraftSaveInput, MailSavedDraft, MailConfirmResult, MailSubmission, MailReconcileChoice,
 } from "../../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../../shared/mail-ai";
 import type {RecoveryPreview,RecoveryResult,RecoveryConfirmation} from "../../shared/recovery-model";
@@ -152,7 +152,9 @@ declare global {
         removeAttachment: (id: string) => Promise<MailAttachment[]>;
         cancelCompose: (keepAttachments: boolean) => Promise<void>;
         prepareSend: (draft: MailSendRequest) => Promise<MailSendPreview>;
-        confirmSend: (confirmationId: string) => Promise<{accepted:boolean}>;
+        confirmSend: (confirmationId: string) => Promise<MailConfirmResult>;
+        submissions: () => Promise<MailSubmission[]>;
+        reconcileSubmission: (id:string,choice:MailReconcileChoice) => Promise<boolean>;
         onSyncUpdated: (listener: () => void) => () => void;
       };
       cloud: {

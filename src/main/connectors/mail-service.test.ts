@@ -5,10 +5,12 @@ import { join } from "node:path";
 import { CampusMailService } from "./mail-service";
 import { CampusMailStore } from "./mail-store";
 import { CampusMailVault } from "./mail-vault";
+import {MailSubmissionLedger} from "./mail-submission-ledger";
 import type { EncryptionProvider } from "./canvas-credentials";
 
 const paths:string[]=[];
-afterEach(()=>{for(const dir of paths.splice(0))rmSync(dir,{recursive:true,force:true});});
+const ledgers:MailSubmissionLedger[]=[];
+afterEach(()=>{for(const ledger of ledgers.splice(0))ledger.close();for(const dir of paths.splice(0))rmSync(dir,{recursive:true,force:true});});
 function setup(){
   const dir=mkdtempSync(join(tmpdir(),"ate-mail-coordinator-"));
   paths.push(dir);
@@ -22,10 +24,12 @@ function setup(){
   const imap={readRecent:vi.fn(async()=>({uidValidity:3,messages:[
     {uid:7,uidValidity:3,from:"Teacher",subject:"Homework",date:null,messageId:null},
   ]}))};
-  const smtp={send:vi.fn<import("./mail-smtp").SmtpSender["send"]>(async()=>undefined)};
-  const service=new CampusMailService(vault,store,imap,smtp);
+  const smtp={send:vi.fn<import("./mail-smtp").SmtpSender["send"]>(async()=>({status:"accepted",code:250}))};
+  const submissionPath=join(dir,"submissions.sqlite"),ledger=new MailSubmissionLedger(submissionPath,adapter);
+  ledgers.push(ledger);
+  const service=new CampusMailService(vault,store,imap,smtp,undefined,null,ledger);
   const credentials={email:"student@sjtu.edu.cn",username:"student",password:"secret"};
-  return {dir,store,vault,imap,smtp,service,credentials};
+  return {dir,store,vault,imap,smtp,service,credentials,adapter,submissionPath};
 }
 
 const approve = async () => true;
@@ -50,7 +54,7 @@ describe("mail read-sync versus explicit SMTP consent",()=>{
     const preview=await service.prepareSend(draft);
     expect(preview).toMatchObject({...draft,from:credentials.email});
     expect(smtp.send).not.toHaveBeenCalled();
-    expect(await service.confirmSend(preview.confirmationId, 0, approve)).toEqual({accepted:true});
+    expect(await service.confirmSend(preview.confirmationId, 0, approve)).toMatchObject({kind:"result",entry:{status:"accepted",code:250},recorded:true});
     expect(smtp.send).toHaveBeenCalledTimes(1);
     await expect(service.confirmSend(preview.confirmationId, 0, approve)).rejects.toThrow("expired");
     expect(smtp.send).toHaveBeenCalledTimes(1);
@@ -129,7 +133,7 @@ describe("mail read-sync versus explicit SMTP consent",()=>{
     const {store,vault,credentials}=setup();
     const service=new CampusMailService(vault,store,{
       readRecent:async()=>{throw Error("login failed: secret");},
-    },{send:async()=>undefined});
+    },{send:async()=>({status:"accepted",code:250})});
     await expect(service.connect(credentials)).rejects.toThrow();
     expect(await vault.load()).toBeNull();
     store.close();
@@ -174,8 +178,8 @@ describe("outgoing local attachments and single-send review",()=>{
         expect(smtp.send).not.toHaveBeenCalled();
         return true;
       });
-      expect(await service.confirmSend(preview.confirmationId,owner,dialog)).toEqual({accepted:true});
-      expect(smtp.send).toHaveBeenCalledExactlyOnceWith(credentials,draft,[{name:"读书笔记.txt",content}]);
+      expect(await service.confirmSend(preview.confirmationId,owner,dialog)).toMatchObject({kind:"result",entry:{status:"accepted",code:250},recorded:true});
+      expect(smtp.send).toHaveBeenCalledExactlyOnceWith(credentials,draft,[{name:"读书笔记.txt",content}],expect.stringMatching(/@study-anchor\.local>$/),expect.any(Function));
       await expect(service.confirmSend(preview.confirmationId,owner,approve)).rejects.toThrow("expired");
       expect((await service.prepareSend(draft,owner)).attachments).toEqual([]);
     } finally {store.close();}
@@ -243,17 +247,57 @@ describe("outgoing local attachments and single-send review",()=>{
       const picked=await service.pickAttachment(owner,async()=>file);
       const input={...draft,attachmentIds:[picked[0].id]};
       const first=await service.prepareSend(input,owner);
-      expect(await service.confirmSend(first.confirmationId,owner,async()=>false)).toEqual({accepted:false});
+      expect(await service.confirmSend(first.confirmationId,owner,async()=>false)).toEqual({kind:"canceled"});
       await expect(service.confirmSend(first.confirmationId,owner,approve)).rejects.toThrow("expired");
       expect(smtp.send).not.toHaveBeenCalled();
       const next=await service.prepareSend(input,owner);
-      smtp.send.mockRejectedValueOnce(new Error("delivery status is uncertain"));
-      await expect(service.confirmSend(next.confirmationId,owner,approve)).rejects.toThrow("uncertain");
+      smtp.send.mockResolvedValueOnce({status:"uncertain",code:null});
+      await expect(service.confirmSend(next.confirmationId,owner,approve)).resolves.toMatchObject({kind:"result",entry:{status:"uncertain"}});
       await expect(service.confirmSend(next.confirmationId,owner,approve)).rejects.toThrow("expired");
       expect(smtp.send).toHaveBeenCalledTimes(1);
       expect((await service.prepareSend(input,owner)).attachments).toEqual(picked);
       service.cancelCompose(owner);
       await expect(service.prepareSend(input,owner)).rejects.toThrow("选择已变化");
     }finally{store.close();}
+  });
+});
+
+
+describe("MAIL-08 restart-safe SMTP recovery",()=>{
+  const d={to:["z@example.org","a@example.org"],subject:"Fixture",body:"test"};
+  it("checks same normalized mail after reopening, and requires separate human reconciliation before a new confirmation",async()=>{
+    const f=setup();
+    try{
+      await f.service.connect(f.credentials);
+      const p=await f.service.prepareSend(d,5);
+      f.smtp.send.mockResolvedValueOnce({status:"uncertain",code:null});
+      const response=await f.service.confirmSend(p.confirmationId,5,approve);
+      if(response.kind!=="result")throw Error("expected receipt");
+      const original=response.entry.messageId;
+      expect(f.smtp.send.mock.calls[0][3]).toBe(original);
+      const reopened=new MailSubmissionLedger(f.submissionPath,f.adapter);ledgers.push(reopened);
+      const next=new CampusMailService(f.vault,f.store,f.imap,f.smtp,undefined,null,reopened);
+      await next.initialize();
+      const p2=await next.prepareSend({...d,to:[...d.to].reverse()},5);
+      await expect(next.confirmSend(p2.confirmationId,5,approve)).rejects.toThrow("不要重复发送");
+      expect(f.smtp.send).toHaveBeenCalledTimes(1);
+      expect(await next.reconcileSubmission(original,"retry_allowed",async()=>false)).toBe(false);
+      expect(await next.reconcileSubmission(original,"retry_allowed",approve)).toBe(true);
+      expect(f.smtp.send).toHaveBeenCalledTimes(1);
+      const p3=await next.prepareSend(d,5);
+      const later=await next.confirmSend(p3.confirmationId,5,approve);
+      expect(later).toMatchObject({kind:"result",entry:{status:"accepted"}});
+      expect(f.smtp.send.mock.calls[1][3]).not.toBe(original);
+    }finally{f.store.close();}
+  });
+  it("never tries SMTP when durable system-encrypted recording is unavailable",async()=>{
+    const f=setup();
+    try{
+      const service=new CampusMailService(f.vault,f.store,f.imap,f.smtp);
+      await service.connect(f.credentials);
+      const p=await service.prepareSend(d,1);
+      await expect(service.confirmSend(p.confirmationId,1,approve)).rejects.toThrow("加密发送记录不可用");
+      expect(f.smtp.send).not.toHaveBeenCalled();
+    }finally{f.store.close();}
   });
 });

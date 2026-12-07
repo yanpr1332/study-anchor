@@ -64,6 +64,7 @@ import { parseCanvasCourseId, parseCanvasPersonalTokenInput } from "../shared/ca
 import { CampusMailStore } from "./connectors/mail-store";
 import { CampusMailVault } from "./connectors/mail-vault";
 import { CampusMailDraftVault } from "./connectors/mail-drafts";
+import {MailSubmissionLedger} from "./connectors/mail-submission-ledger";
 import {confirmMailCalendarCandidate} from "./mail-calendar-review";
 import {mailAccountKey,mailCalendarIdentity} from "./mail-candidate-identity";
 import {MAIL_CALENDAR_ERRORS} from "../shared/mail-calendar-candidate";
@@ -309,6 +310,7 @@ let mailService: CampusMailService | null = null;
 const MAIL_SYNC_UPDATED = "mail:sync-updated";
 let mailAIService:MailAIReviewCoordinator|null=null;
 let mailReplyService:MailAIReply|null=null;
+let mailSubmissions:MailSubmissionLedger|null=null;
 function mailReply():MailAIReply{
   return mailReplyService??=new MailAIReply(assistant(),{
     list:()=>campusMail().list(),readBody:record=>campusMail().readApprovedBody(record),
@@ -1779,6 +1781,24 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.mailReplyCancel,(event)=>{
     mailComposeWindow(event);mailReplyService?.cancel(event.sender.id);
   });
+  handle(IPC_CHANNELS.mailSubmissions,event=>{
+    mailComposeWindow(event);return campusMail().listSubmissions();
+  });
+  handle(IPC_CHANNELS.mailSubmissionReconcile,(event,id:unknown,action:unknown)=>{
+    const window=mailComposeWindow(event);
+    return campusMail().reconcileSubmission(id,action,async(entry,choice)=>{
+      const allowRetry=choice==="retry_allowed";
+      const approval=await dialog.showMessageBox(window,{
+        type:"warning",title:"人工核对邮件发送结果",
+        message:allowRetry?"确认已核对，并允许之后重新走发送确认？":"确认你已从外部核实这封邮件存在？",
+        detail:[entry.messageId,allowRetry
+          ?"找不到「已发送」副本不代表没有投递。若原件已经送达，再发可能重复。本次确认不会立即发送。"
+          :"这里只记录你的核对结果，不代表系统或服务器验证了投递。"].join("\n"),
+        buttons:["取消",allowRetry?"允许重新预览":"记录已核实"],defaultId:0,cancelId:0,noLink:true,
+      });
+      return !window.isDestroyed()&&approval.response===1;
+    });
+  });
   handle(IPC_CHANNELS.mailPickAttachment, async event => {
     const window = mailComposeWindow(event);
     return campusMail().pickAttachment(event.sender.id, async () => {
@@ -2686,12 +2706,20 @@ app.whenReady().then(async () => {
     mailStore = new CampusMailStore(join(app.getPath("userData"), "study-anchor-mail.sqlite"));
     const mailVault = new CampusMailVault(join(app.getPath("userData"), "study-anchor-campus-mail.enc"), safeStorage);
     const mailDraftVault = new CampusMailDraftVault(join(app.getPath("userData"), "study-anchor-mail-drafts.enc"), safeStorage);
+    try{
+      mailSubmissions=new MailSubmissionLedger(join(app.getPath("userData"),"study-anchor-mail-submissions.sqlite"),{
+        isAsyncEncryptionAvailable:async()=>await safeStorage.isAsyncEncryptionAvailable()&&
+          (process.platform!=="linux"||safeStorage.getSelectedStorageBackend()!=="basic_text"),
+        encryptStringAsync:value=>safeStorage.encryptStringAsync(value),
+        decryptStringAsync:value=>safeStorage.decryptStringAsync(value),
+      });
+    }catch{report("STORAGE_OPEN_FAILED","storage");}
     mailService = new CampusMailService(mailVault, mailStore, undefined, undefined, () => {
       if(mailService?.snapshot().lastError)report("MAIL_SYNC_FAILED","mail");
       for (const window of BrowserWindow.getAllWindows()) {
         if (!window.isDestroyed()) window.webContents.send(MAIL_SYNC_UPDATED);
       }
-    }, mailDraftVault);
+    }, mailDraftVault, mailSubmissions);
     store.purgeExpiredHiddenCanvasTasks();
     canvasSync = new CanvasSyncService(store, async () => {
       const saved = await credentials().load();
@@ -2771,6 +2799,7 @@ app.on("before-quit", (event) => {
   mailService?.cancel();
   mailService?.stop();
   mailService = null;
+  mailSubmissions?.close();mailSubmissions=null;
   mailStore?.close();
   mailStore = null;
   canvasSync?.cancel();
