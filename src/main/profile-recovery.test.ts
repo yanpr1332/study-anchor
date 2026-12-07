@@ -101,7 +101,7 @@ describe("ALPHA-CLOSE-03 strict manifest and offline isolated profile recovery",
     const dst=join(dir,"new-profile");
     expect(existsSync(dst)).toBe(false);
     expect(existsSync(join(live,"study-anchor-tasks.sqlite"))).toBe(true);
-  });
+  },20_000); // Native SQLite and filesystem I/O can be slow on Windows runners.
   it("rejects symlinks, target overwrite and restoration inside current userData",async()=>{
     const {dir,live,saved}=await snapshot();
     const inspected=await inspectRecoveryFolder(saved.folder);

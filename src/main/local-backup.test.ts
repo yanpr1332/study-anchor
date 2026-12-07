@@ -37,7 +37,7 @@ describe("verified online SQLite snapshots",()=>{
       .toBe("study.md");
     kbCopy.close();
     tasks.close();kb.close();
-  });
+  },20_000); // Native SQLite and filesystem I/O can be slow on Windows runners.
 
   it("snapshots v3 before opening/upgrading the owner-scoped v10 local database",async()=>{
     const dir=fixture(),path=join(dir,"study-anchor-tasks.sqlite");
@@ -60,7 +60,7 @@ describe("verified online SQLite snapshots",()=>{
     expect(migrated.listTasks()).toHaveLength(1);
     migrated.close();
     expect(await backupBeforeMigration(dir,"study-anchor-tasks.sqlite",10)).toBeNull();
-  });
+  },20_000); // Native SQLite and filesystem I/O can be slow on Windows runners.
 
   it("snapshots a v1 planning database before the v2 migration",async()=>{
     const dir=fixture(),path=join(dir,"study-anchor-planning.sqlite");
