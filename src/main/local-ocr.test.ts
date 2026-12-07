@@ -63,7 +63,7 @@ describe("local OCR image bounds and evidence lifecycle",()=>{
       const newHash=(await readOcrImage(path)).fileHash;
       expect(await refreshAuditedKnowledgeSources(db,[{documentId:start.id,expectedRevision:2,observedHash:newHash}],reader))
         .toMatchObject({items:[{status:"failed"}]});
-      await expect(relinkPickedKnowledgeSource(db,{documentId:start.id,expectedRevision:2},async()=>path,reader)).rejects.toThrow("重新");
+      await expect(relinkPickedKnowledgeSource(db,{documentId:start.id,expectedRevision:2},async()=>path,reader)).rejects.toThrow("不一致");
       expect(reader).not.toHaveBeenCalled();
       expect(db.getDocument(start.id)).toMatchObject({revision:2,contentHash:start.contentHash});
     }finally{db.close();await rm(dir,{recursive:true,force:true});}

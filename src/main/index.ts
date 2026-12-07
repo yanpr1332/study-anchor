@@ -1225,8 +1225,8 @@ function registerIpcHandlers(): void {
       const selection=await dialog.showOpenDialog(owner,{
         title:"选择移动或改名后内容相同的原文件",
         properties:["openFile"],
-        filters:[{name:"PDF / PPTX / DOCX / Markdown / HTML / LaTeX / SRT / VTT / TXT",
-          extensions:["pdf","pptx","docx","md","markdown","html","htm","tex","latex","srt","vtt","txt"]}],
+        filters:[{name:"资料原件（含 PNG / JPEG）",
+          extensions:["pdf","pptx","docx","md","markdown","html","htm","tex","latex","srt","vtt","txt",...OCR_EXTENSIONS]}],
       });
       return !selection.canceled&&!owner.isDestroyed()?selection.filePaths[0]??null:null;
     });
