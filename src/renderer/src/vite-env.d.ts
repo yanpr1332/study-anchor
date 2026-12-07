@@ -1,3 +1,4 @@
+import type {MailReplyPrepareInput,MailReplySourceChoice,MailReplySourcePreview,MailReplySuggestion} from "../../shared/mail-ai-reply";
 import type {AIProjectFolderBridge,AIFolderQuestionBridge} from "../../shared/ai-project-folder-model";
 import type {NotionBridge} from "../../shared/notion-import-model";
 import type {GoogleCalendarBridge} from "../../shared/google-calendar-model";
@@ -134,6 +135,12 @@ declare global {
         deleteDraft: (id: string) => Promise<{deleted:true}>;
         confirmCalendarCandidate:(input:MailCalendarRequest)=>Promise<MailCalendarAcceptance>;
         candidates: () => Promise<MailCandidate[]>;
+        replyAI: {
+          load: (source: MailReplySourceChoice) => Promise<MailReplySourcePreview|null>;
+          prepare: (request: MailReplyPrepareInput) => Promise<AIPreview>;
+          confirm: (id: string) => Promise<MailReplySuggestion|null>;
+          cancel: () => Promise<void>;
+        };
         aiPrepare: (selection:MailAISelection) => Promise<AIPreview>;
         aiConfirm: (approvalId:string) => Promise<MailAIReview>;
         aiApply: (input:MailAIApply) => Promise<MailCandidateChoiceResult>;

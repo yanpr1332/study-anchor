@@ -4,10 +4,11 @@ import {suggestedTaskTitle,type MailCandidate,type MailCandidateAction,type Revi
 import type {MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import MailCalendarCandidateForm from "./MailCalendarCandidateForm";
 import MailAIReviewPanel from "./MailAIReviewPanel";
+import MailAIReplyPanel from "./MailAIReplyPanel";
 import type {GlobalSearchHit} from "../../shared/global-search-model";
 import {focusSearchTarget} from "./GlobalSearch";
 
-function candidateKey(item:MailCandidate):string{
+function candidateKey(item:MailRecord):string{
   return `${item.account}:${item.uidValidity}:${item.uid}:${item.receivedAt}`;
 }
 
@@ -50,6 +51,7 @@ export default function CampusMail({searchHit}:{
   const [savedDrafts,setSavedDrafts] = useState<MailSavedDraft[]>([]);
   const [editingDraftId,setEditingDraftId] = useState<string|null>(null);
   const [replyMessageId,setReplyMessageId] = useState<string|undefined>(undefined);
+  const [replyAIKey,setReplyAIKey]=useState<string|null>(null);
   const [openedBody,setOpenedBody] = useState<{key:string;text:string}|null>(null);
 
   useEffect(() => {
@@ -74,7 +76,7 @@ export default function CampusMail({searchHit}:{
 
   useEffect(() => {
     if (composeAccount.current && composeAccount.current !== status.email) {
-      setAttachments([]);setPreview(null);setEditingDraftId(null);
+      setReplyAIKey(null);setAttachments([]);setPreview(null);setEditingDraftId(null);
       setRecipientText("");setSubject("");setBody("");setReplyMessageId(undefined);
       void window.desktop.mail.cancelCompose(false).catch(()=>{});
     }
@@ -143,7 +145,7 @@ export default function CampusMail({searchHit}:{
 
   async function disconnect():Promise<void>{
     if (!window.confirm("断开交大邮箱并删除本机加密凭据及同步的邮件头缓存？此操作不会删除服务器上的邮件。")) return;
-    setBusy(true);setError("");setPreview(null);setOpenedBody(null);
+    setBusy(true);setError("");setPreview(null);setOpenedBody(null);setReplyAIKey(null);
     try {
       await window.desktop.mail.disconnect();
       setStatus(initial);setAttachments([]);setMessages([]);setCandidates([]);setCandidateEditor(null);setCalendarEditor(null);setSavedDrafts([]);setEditingDraftId(null);
@@ -232,16 +234,24 @@ export default function CampusMail({searchHit}:{
     finally {setBusy(false);}
   }
 
-  async function startReply(record:MailRecord):Promise<void> {
-    if (busy) return;
-    setBusy(true);
+  async function startReply(record:MailRecord,draftBody=""):Promise<boolean> {
+    if (busy || record.account!==composeAccount.current) return false;
+    if(draftBody&&(recipientText||subject||body||attachments.length||preview)&&
+      !window.confirm("采用建议正文会替换当前编辑中的邮件内容及附件选择。已保存的本机草稿不会删除。继续？"))
+      return false;
+    setBusy(true);setError("");
     try {
       const address=replyAddress(record.from);
-      await window.desktop.mail.cancelCompose(false);setAttachments([]);
-      setEditingDraftId(null);setReplyMessageId(record.messageId ?? undefined);
-      setRecipientText(address);setSubject(/^re:/i.test(record.subject)?record.subject:"Re: "+record.subject);
-      setBody("");setPreview(null);setNotice("已准备回复草稿，请核对收件人并撰写正文；不会自动发送。");
-    } catch (reason) {setError(message(reason));}
+      await window.desktop.mail.cancelCompose(false);
+      if(record.account!==composeAccount.current)throw Error("邮箱已变化，请重新打开来信。");
+      setAttachments([]);setEditingDraftId(null);setReplyMessageId(record.messageId ?? undefined);
+      setRecipientText(address);setSubject((/^re:/i.test(record.subject)?record.subject:"Re: "+record.subject).slice(0,180));
+      setBody(draftBody);setPreview(null);setNotice(draftBody
+        ?"已将建议正文放入回复编辑器。请核对收件人与正文，邮件尚未发送。"
+        :"已准备回复草稿，请核对收件人并撰写正文；不会自动发送。");
+      if(draftBody)document.getElementById("mail-compose-body")?.scrollIntoView({block:"center"});
+      return true;
+    } catch (reason) {setError(message(reason));return false;}
     finally {setBusy(false);}
   }
 
@@ -357,7 +367,13 @@ export default function CampusMail({searchHit}:{
                   {openedBody?.key===`${item.account}:${item.uidValidity}:${item.uid}`?"收起正文":"授权读取本封正文"}
                 </button>
                 <button className="secondary-button" disabled={busy} onClick={()=>void startReply(item)}>回复此邮件</button>
+                <button className="secondary-button" disabled={busy||item.account!==status.email}
+                  onClick={()=>setReplyAIKey(key=>key===candidateKey(item)?null:candidateKey(item))}>
+                  {replyAIKey===candidateKey(item)?"收起 AI 回复":"起草 AI 回复"}
+                </button>
               </div>
+              {replyAIKey===candidateKey(item)&&item.account===status.email&&
+                <MailAIReplyPanel key={replyAIKey} record={item} onApply={startReply} onClose={()=>setReplyAIKey(null)}/>}
               {openedBody?.key===`${item.account}:${item.uidValidity}:${item.uid}` &&
                 <div className="mail-preview-body" aria-label="本次授权阅读的纯文本正文">{openedBody.text}</div>}
               {/作业|截止|报名|deadline|assignment|meeting|提交/i.test(item.subject) &&
@@ -466,7 +482,7 @@ export default function CampusMail({searchHit}:{
               required disabled={busy} placeholder="person@sjtu.edu.cn" onChange={event=>setRecipientText(event.target.value)} /></label>
             <label>主题<input type="text" value={subject} required disabled={busy} maxLength={180}
               onChange={event=>setSubject(event.target.value)} /></label>
-            <label>正文<textarea rows={8} value={body} required disabled={busy} maxLength={10000}
+            <label>正文<textarea id="mail-compose-body" rows={8} value={body} required disabled={busy} maxLength={10000}
               onChange={event=>setBody(event.target.value)} /></label>
             <div className="mail-drafts" aria-label="本次发送的本机附件">
               <strong>本机附件（{attachments.length}/{MAIL_ATTACHMENT_MAX_COUNT}）</strong>

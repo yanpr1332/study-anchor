@@ -99,6 +99,7 @@ import {DesktopReminderController,DESKTOP_REMINDER_POLL_MS,type DesktopReminderO
 import {DesktopTrayController} from "./desktop-tray-controller";
 import {TRAY_WINDOWS_1X,TRAY_WINDOWS_2X,TRAY_MAC_1X,TRAY_MAC_2X} from "./desktop-tray-icon";
 import {parseAIProjectSourceGrant} from "../shared/ai-project-model";
+import {MailAIReply} from "./ai/mail-ai-reply";
 import { MailAIReviewCoordinator } from "./ai/mail-ai-coordinator";
 
 /**
@@ -307,6 +308,12 @@ let mailStore: CampusMailStore | null = null;
 let mailService: CampusMailService | null = null;
 const MAIL_SYNC_UPDATED = "mail:sync-updated";
 let mailAIService:MailAIReviewCoordinator|null=null;
+let mailReplyService:MailAIReply|null=null;
+function mailReply():MailAIReply{
+  return mailReplyService??=new MailAIReply(assistant(),{
+    list:()=>campusMail().list(),readBody:record=>campusMail().readApprovedBody(record),
+  });
+}
 function mailAI():MailAIReviewCoordinator{
   if(!mailAIService){
     mailAIService=new MailAIReviewCoordinator(assistant(),{
@@ -947,6 +954,7 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.aiConnect,(event,input:unknown)=>{
     requireTrustedSender(event);
+    mailReplyService?.cancel();
     mailAIService?.cancel();
     aiPlanning?.cancel();
     aiGoals?.cancel();
@@ -959,6 +967,7 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.aiDisconnect,event=>{
     requireTrustedSender(event);
+    mailReplyService?.cancel();
     mailAIService?.cancel();
     aiPlanning?.cancel();
     aiGoals?.cancel();
@@ -1623,7 +1632,11 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.mailConnect, async (event, input: unknown) => {
     requireTrustedSender(event);
-    return withContextConnectorTransition(()=>campusMail().connect(input));
+    mailReplyService?.cancel();
+    return withContextConnectorTransition(async()=>{
+      try{return await campusMail().connect(input);}
+      finally{mailReplyService?.cancel();}
+    });
   });
   handle(IPC_CHANNELS.mailList, async (event) => {
     requireTrustedSender(event);
@@ -1719,6 +1732,7 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.mailDisconnect, async (event) => {
     requireTrustedSender(event);
+    mailReplyService?.cancel();
     mailAIService?.cancel();
     assistant().cancel();
     const account = campusMail().snapshot().email;
@@ -1735,6 +1749,36 @@ function registerIpcHandlers(): void {
     if (!window || window.isDestroyed()) throw Error("Email composition requires a trusted window");
     return window;
   };
+  handle(IPC_CHANNELS.mailReplyLoad,(event,input:unknown)=>{
+    const window=mailComposeWindow(event);
+    return mailReply().load(event.sender.id,input,async()=>{
+      const choice=await dialog.showMessageBox(window,{
+        type:"question",title:"仅在本机预览所选邮件",
+        message:"通过 IMAP 只读获取这一封邮件的纯文本？",
+        detail:"这一步不会发送给模型，不读取附件，也不保存原文。",
+        buttons:["取消","读取所选邮件"],defaultId:0,cancelId:0,noLink:true,
+      });
+      return !window.isDestroyed()&&choice.response===1;
+    });
+  });
+  handle(IPC_CHANNELS.mailReplyPrepare,(event,input:unknown)=>{
+    mailComposeWindow(event);return mailReply().prepare(event.sender.id,input);
+  });
+  handle(IPC_CHANNELS.mailReplyConfirm,(event,id:unknown)=>{
+    const window=mailComposeWindow(event);
+    return mailReply().confirm(event.sender.id,id,async preview=>{
+      const choice=await dialog.showMessageBox(window,{
+        type:"question",title:"确认仅本次把选段发给模型",
+        message:"发送预览中列出的回复目的和来信选段？",
+        detail:`服务商：${preview.provider}（${preview.endpointLabel}）\n模型：${preview.model}\n仅生成可编辑正文，不会发送邮件。`,
+        buttons:["取消","发送给模型"],defaultId:0,cancelId:0,noLink:true,
+      });
+      return !window.isDestroyed()&&choice.response===1;
+    });
+  });
+  handle(IPC_CHANNELS.mailReplyCancel,(event)=>{
+    mailComposeWindow(event);mailReplyService?.cancel(event.sender.id);
+  });
   handle(IPC_CHANNELS.mailPickAttachment, async event => {
     const window = mailComposeWindow(event);
     return campusMail().pickAttachment(event.sender.id, async () => {
@@ -2497,13 +2541,16 @@ function createWindow(): void {
   focusWindow.on("unresponsive",releaseOwnedFocus);
   focusWindow.webContents.on("render-process-gone",releaseOwnedFocus);
   focusWindow.webContents.on("did-start-navigation",details=>{
-    if(details.isMainFrame&&!details.isSameDocument)releaseOwnedFocus();
+    if(details.isMainFrame&&!details.isSameDocument){
+      releaseOwnedFocus();mailReplyService?.cancel(focusWindow.webContents.id);
+    }
   });
   const windowOwner=mainWindow.webContents.id;
   mainWindow.webContents.once("destroyed",()=>{
     releaseOwnedFocus();
     aiProjectFolders.clearOwner(windowOwner);aiFolderQuestion?.cancel(windowOwner);
     mailService?.cancelCompose(windowOwner);
+    mailReplyService?.cancel(windowOwner);
   });
   mainWindow.once("ready-to-show", () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -2720,6 +2767,7 @@ app.on("before-quit", (event) => {
   workspaceHistoryStore?.close();workspaceHistoryStore=null;
   mailAIService?.cancel();
   mailAIService=null;
+  mailReplyService?.cancel();mailReplyService=null;
   mailService?.cancel();
   mailService?.stop();
   mailService = null;
