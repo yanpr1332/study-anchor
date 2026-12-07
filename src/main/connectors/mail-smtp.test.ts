@@ -115,6 +115,22 @@ describe("SMTP explicit single-message transport",()=>{
     expect(wire.writes.join("")).not.toContain("Message-ID");
   });
 
+  it("transmits a blind address only in the SMTP envelope, not MIME or attachments",async()=>{
+    const wire=new SmtpTranscript(["220 ready","250-hello","250 AUTH PLAIN","235 ok",
+      "250 sender","250 to","250 cc","250 bcc","354 data","250 queued"]);
+    const from=auth.email,to="recipient@example.org",cc="visible@example.org",bcc="private@example.org";
+    const sender=new SmtpSender(async()=>wire);
+    expect(await sender.send(auth,{to:[to],cc:[cc],bcc:[bcc],subject:"Hi",body:"Test"},
+      [{name:"fixture.txt",content:Buffer.from("fixture")}])).toEqual({status:"accepted",code:250});
+    expect(wire.writes.filter(x=>x.startsWith("RCPT TO"))).toEqual([to,cc,bcc].map(email=>`RCPT TO:<${email}>\r\n`));
+    const mime=wire.writes.find(x=>x.startsWith("Date:"))!;
+    expect(mime).toContain(`From: <${from}>`);
+    expect(mime).toContain(`To: <${to}>`);
+    expect(mime).toContain(`Cc: <${cc}>`);
+    expect(mime).not.toContain(bcc);
+    expect(mime).not.toMatch(/^Bcc:/im);
+  });
+
   it("does not include raw Chinese subject or body in MIME headers",()=>{
     const formatted=formatSmtpMessage("student@sjtu.edu.cn",{
       to:["t@example.org"],subject:"中文",body:"中文正文",

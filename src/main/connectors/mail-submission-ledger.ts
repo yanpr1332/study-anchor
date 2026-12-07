@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
-import {normalizeAddress,type MailDraft,type MailReconcileChoice,type MailSubmission,
+import {normalizeAddress,mailEnvelopeRecipients,type MailDraft,type MailReconcileChoice,type MailSubmission,
   type MailTransportOutcome} from "../../shared/mail-model";
 import type {EncryptionProvider} from "./canvas-credentials";
 import type {SmtpAttachment} from "./mail-attachments";
@@ -16,7 +16,9 @@ const sha=(value:string|Uint8Array)=>createHash("sha256").update(value).digest("
 
 export function submissionFingerprint(draft:MailDraft,attachments:readonly SmtpAttachment[]):string{
   const files=attachments.map(a=>JSON.stringify([a.name,sha(a.content)])).sort();
-  return sha(JSON.stringify([[...draft.to].sort(),draft.subject,draft.body.replace(/\r\n?/g,"\n"),
+  // Use the exact envelope set, not group labels: moving To to Bcc cannot
+  // bypass a pending submission. Legacy To-only digests are unchanged.
+  return sha(JSON.stringify([mailEnvelopeRecipients(draft).sort(),draft.subject,draft.body.replace(/\r\n?/g,"\n"),
     draft.replyMessageId??null,files]));
 }
 

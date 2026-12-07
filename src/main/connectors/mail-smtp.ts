@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  SJTU_MAIL_HOST, SJTU_SMTP_PORT, normalizeAddress, parseMailDraft,
+  SJTU_MAIL_HOST, SJTU_SMTP_PORT, normalizeAddress, parseMailDraft, mailEnvelopeRecipients,
   MAIL_ATTACHMENT_MAX_BYTES, MAIL_ATTACHMENT_MAX_COUNT, MAIL_ATTACHMENT_TOTAL_BYTES,
   type CampusMailCredentials, type MailDraft, type MailTransportOutcome,
 } from "../../shared/mail-model";
@@ -64,6 +64,8 @@ export function formatSmtpMessage(from:string,draft:MailDraft,attachments:readon
     `Message-ID: ${messageId}`,
     `From: <${from}>`,
     `To: ${draft.to.map(address => `<${address}>`).join(",\r\n ")}`,
+    ...(draft.cc?.length?[`Cc: ${draft.cc.map(address=>`<${address}>`).join(",\r\n ")}`]:[]),
+    // Bcc is deliberately absent from MIME, including a blank Bcc field.
     `Subject: ${encodedSubject(draft.subject)}`,
     ...(draft.replyMessageId ? [`In-Reply-To: ${draft.replyMessageId}`, `References: ${draft.replyMessageId}`] : []),
     "MIME-Version: 1.0",
@@ -134,7 +136,7 @@ export class SmtpSender {
       await smtpReply(wire,[235]);
       await wire.write(`MAIL FROM:<${email}>\r\n`);
       await smtpReply(wire,[250]);
-      for(const recipient of draft.to){
+      for(const recipient of mailEnvelopeRecipients(draft)){
         await wire.write(`RCPT TO:<${recipient}>\r\n`);
         await smtpReply(wire,[250,251]);
       }

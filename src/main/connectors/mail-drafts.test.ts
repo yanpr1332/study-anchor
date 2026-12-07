@@ -76,6 +76,17 @@ describe("encrypted campus mail draft lifecycle",()=>{
     expect(new Set([a.id,b.id,c.id]).size).toBe(3);
     expect(await drafts.list(account)).toHaveLength(3);
   });
+  it("restores explicit Cc and Bcc separately from legacy To-only drafts",async()=>{
+    const {path,crypto,drafts}=fixture();
+    const original=await drafts.save(account,content);
+    const draft=await drafts.save(account,{...content,cc:["Copy@Example.com"],bcc:["Blind@Example.com"]});
+    const recovered=new CampusMailDraftVault(path,crypto);
+    const items=await recovered.list(account);
+    expect(items.find(item=>item.id===draft.id)).toMatchObject({cc:["copy@example.com"],bcc:["blind@example.com"]});
+    expect(items.find(item=>item.id===original.id)).not.toHaveProperty("bcc");
+    expect(readFileSync(path,"utf8")).not.toContain("blind@example.com");
+  });
+
   it("service never sends when saving drafts, and clears drafts on disconnect",async()=>{
     const {dir,crypto,drafts}=fixture();
     const store=new CampusMailStore(join(dir,"headers.sqlite"));

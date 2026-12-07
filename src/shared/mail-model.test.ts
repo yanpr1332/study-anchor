@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeAddress, parseCampusMailCredentials, parseMailDraft, parseMailDraftSave, replyAddress } from "./mail-model";
+import { mailEnvelopeRecipients, normalizeAddress, parseCampusMailCredentials, parseMailDraft, parseMailDraftSave, replyAddress } from "./mail-model";
 
 describe("campus mail input boundaries", () => {
   it("validates campus identity without exposing secrets", () => {
@@ -20,6 +20,23 @@ describe("campus mail input boundaries", () => {
     expect(() => parseMailDraft({
       to: ["a@example.com","a@example.com"], subject:"Hi", body:"Text",
     })).toThrow("Duplicate");
+  });
+
+  it("normalizes and limits the exact To, Cc and Bcc groups across the entire envelope",()=>{
+    const draft={to:["ONE@example.com"],cc:["Two@example.com"],bcc:["Three@example.com"],subject:"Review",body:"Body"};
+    const next=parseMailDraft(draft);
+    expect(next).toMatchObject({to:["one@example.com"],cc:["two@example.com"],bcc:["three@example.com"]});
+    expect(mailEnvelopeRecipients(next)).toEqual(["one@example.com","two@example.com","three@example.com"]);
+    for(const malformed of [
+      {...draft,cc:["One@EXAMPLE.COM"]},
+      {...draft,bcc:["\r\nInjected@example.com"]},
+      {...draft,bcc:["four@example.com","five@example.com","six@example.com","seven@example.com"]},
+      {...draft,to:[]},
+      {...draft,bcc:Array(1)},
+      {...draft,envelope:["sneaky@example.com"]},
+    ])expect(()=>parseMailDraft(malformed)).toThrow();
+    expect(parseMailDraftSave({...draft,to:[]})).toMatchObject({to:[],bcc:["three@example.com"]});
+    expect(parseMailDraft({...draft,cc:[],bcc:[]})).not.toHaveProperty("bcc");
   });
 
   it("allows incomplete encrypted drafts but guards reply recipients and message header injection", () => {
