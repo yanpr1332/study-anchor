@@ -444,7 +444,7 @@ const desktopApi = Object.freeze({
     }),
     folders:Object.freeze<AIProjectFolderBridge>({
       status:id=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectFolderStatus,id),
-      choose:id=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectFolderChoose,id),
+      choose:(id,source)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectFolderChoose,id,source),
       read:(id,file)=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectFolderRead,id,file),
       revoke:id=>ipcRenderer.invoke(IPC_CHANNELS.aiProjectFolderRevoke,id),
     }),
