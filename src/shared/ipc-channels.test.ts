@@ -227,6 +227,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "mail:saved-drafts",
       "mail:save-draft",
       "mail:delete-draft",
+      "mail:derive-draft",
       "mail:connect",
       "mail:disconnect",
       "mail:list",
@@ -290,7 +291,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
   it("preserves all mail and cloud handlers without overlap", () => {
     const all = Object.values(IPC_CHANNELS);
     expect(new Set(all).size).toBe(all.length);
-    expect(all.filter((name) => name.startsWith("mail:"))).toHaveLength(28);
+    expect(all.filter((name) => name.startsWith("mail:"))).toHaveLength(29);
     expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(69);
     expect(all.filter(name=>name.startsWith("cloud:file-"))).toHaveLength(7);
   });

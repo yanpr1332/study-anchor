@@ -7,6 +7,7 @@ import {
   type MailDraftSaveInput, type MailSavedDraft, type MailConfirmResult,
   type MailSubmission, type MailReconcileChoice, type MailTransportOutcome,
 } from "../../shared/mail-model";
+import {deriveForward,deriveReplyAll} from "./mail-derived-draft";
 import { ImapInboxReader } from "./mail-imap";
 import { SmtpSender,createMailMessageId,isOwnMailMessageId } from "./mail-smtp";
 import { CampusMailVault } from "./mail-vault";
@@ -41,7 +42,7 @@ export class CampusMailService {
   constructor(
     private readonly vault: CampusMailVault,
     private readonly store: CampusMailStore,
-    private readonly reader: Pick<ImapInboxReader,"readRecent"> & Partial<Pick<ImapInboxReader,"readBody">> = new ImapInboxReader(),
+    private readonly reader: Pick<ImapInboxReader,"readRecent"> & Partial<Pick<ImapInboxReader,"readBody"|"readReplyHeaders">> = new ImapInboxReader(),
     private readonly sender: Pick<SmtpSender,"send"> = new SmtpSender(),
     private readonly notify: () => void = () => {},
     private readonly drafts: CampusMailDraftVault | null = null,
@@ -135,33 +136,54 @@ export class CampusMailService {
     }
   }
 
-  /** Only called after UI consent. Fetches one approved cached UID in read-only
-   * mode, validates the original envelope and drops body after the preview. */
-  async readApprovedBody(record:MailRecord):Promise<string>{
+  /** Bind every on-demand read to the cached original and current mailbox generation. */
+  private async readSelected<T extends {envelope:import("../../shared/mail-model").MailEnvelope}>(
+    record:MailRecord,read:(credentials:CampusMailCredentials,uid:number,validity:number)=>Promise<T>,
+  ):Promise<{response:T;source:MailRecord}>{
     if (!record || typeof record !== "object" ||
         typeof record.account !== "string" || !Number.isSafeInteger(record.uid) ||
         !Number.isSafeInteger(record.uidValidity)) throw Error("Invalid mail body selection");
     const generation=this.generation;
     const credentials=await this.vault.load();
-    if(!credentials||credentials.email!==record.account)
-      throw Error("Mailbox is not authorized for body access");
+    if(!credentials||credentials.email!==record.account||generation!==this.generation)
+      throw Error("Mailbox is not authorized for message access");
     const source=this.store.list(credentials.email).find(x=>
       x.uidValidity===record.uidValidity&&x.uid===record.uid);
     if(!source||source.subject!==record.subject||source.from!==record.from||
-       source.messageId!==record.messageId||source.date!==record.date)
-      throw Error("Selected mail header changed before body access");
-    if(!this.reader.readBody)throw Error("Read-only mail body access is unavailable");
-    const response=await this.reader.readBody(credentials,record.uid,record.uidValidity);
+       source.messageId!==record.messageId||source.date!==record.date||source.receivedAt!==record.receivedAt)
+      throw Error("Selected mail header changed before access");
+    const response=await read(credentials,source.uid,source.uidValidity);
     if(generation!==this.generation)
       throw Error("Mailbox authorization changed during body access");
     const envelope=response.envelope;
-    if(envelope.uid!==record.uid||envelope.uidValidity!==record.uidValidity||
-       envelope.subject!==record.subject||envelope.from!==record.from||
-       envelope.messageId!==record.messageId||envelope.date!==record.date)
+    if(envelope.uid!==source.uid||envelope.uidValidity!==source.uidValidity||
+       envelope.subject!==source.subject||envelope.from!==source.from||
+       envelope.messageId!==source.messageId||envelope.date!==source.date)
       throw Error("IMAP body identity does not match selected mail");
+    return {response,source};
+  }
+
+  private async readSelectedText(record:MailRecord):Promise<{body:string;source:MailRecord}>{
+    if(!this.reader.readBody)throw Error("Read-only mail body access is unavailable");
+    const {response,source}=await this.readSelected(record,this.reader.readBody.bind(this.reader));
     if(typeof response.body!=="string"||!response.body.trim()||response.body.length>2400)
       throw Error("Invalid approved plain-text mail body");
-    return response.body;
+    return {body:response.body,source};
+  }
+
+  async readApprovedBody(record:MailRecord):Promise<string>{
+    return (await this.readSelectedText(record)).body;
+  }
+
+  /** Called only after the native, per-message consent dialog. Does not send or save. */
+  async deriveDraft(mode:"reply-all"|"forward",record:MailRecord):Promise<MailDraft>{
+    if(mode==="forward"){
+      const {body,source}=await this.readSelectedText(record);
+      return deriveForward(source,body);
+    }
+    if(!this.reader.readReplyHeaders)throw Error("Read-only message address access is unavailable");
+    const {response,source}=await this.readSelected(record,this.reader.readReplyHeaders.bind(this.reader));
+    return deriveReplyAll(source,response.headers);
   }
 
   async list(): Promise<MailRecord[]> {

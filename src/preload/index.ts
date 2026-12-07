@@ -158,6 +158,8 @@ const desktopApi = Object.freeze({
     list: () => ipcRenderer.invoke(IPC_CHANNELS.mailList) as Promise<MailRecord[]>,
     readBody: (record: MailRecord) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailReadBody, record) as Promise<string>,
+    deriveDraft: (mode:"reply-all"|"forward",record:MailRecord) =>
+      ipcRenderer.invoke(IPC_CHANNELS.mailDeriveDraft,mode,record) as Promise<import("../shared/mail-model").MailDraft|null>,
     savedDrafts: () => ipcRenderer.invoke(IPC_CHANNELS.mailSavedDrafts) as Promise<MailSavedDraft[]>,
     saveDraft: (draft: MailDraftSaveInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailSaveDraft, draft) as Promise<MailSavedDraft>,
