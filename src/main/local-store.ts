@@ -1363,6 +1363,25 @@ export class LocalStore {
     }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
 
+  /** A reviewed Notion row creates at most one independent local task. Never
+   * overwrite a task that may have been edited since its original import. */
+  importNotionTasks(inputs:readonly {id:string;draft:unknown}[]):{created:number;skipped:number}{
+    if(!inputs.length||inputs.length>20)throw Error("请选择 1–20 条已预览的 Notion 任务。");
+    const rows=inputs.map(r=>({id:requireUuid(r.id),draft:parseCreateTask(r.draft)}));
+    if(new Set(rows.map(r=>r.id)).size!==rows.length)throw Error("Notion 任务选择重复。");
+    const stamp=new Date().toISOString();
+    this.db.exec("BEGIN IMMEDIATE");
+    try{
+      const insert=this.db.prepare(`INSERT INTO tasks(id,title,description,due_date,priority,completed,created_at,updated_at)
+        VALUES(?,?,?,?,?,0,?,?) ON CONFLICT(id) DO NOTHING`);
+      let created=0;
+      for(const {id,draft} of rows)
+        created+=Number(insert.run(id,draft.title,draft.description,draft.dueDate,draft.priority,stamp,stamp).changes);
+      this.db.exec("COMMIT");
+      return {created,skipped:rows.length-created};
+    }catch(error){this.db.exec("ROLLBACK");throw error;}
+  }
+
   /** One accepted task per review cycle; task and dedup receipt commit together. */
   createReviewTask(cardId:string,reviewCount:number,title:string,dueDate:string,now:Date):ReviewTaskResult {
     const draft=parseCreateTask({title,dueDate});

@@ -1,3 +1,4 @@
+import type {NotionBridge} from "../shared/notion-import-model";
 import type {GoogleCalendarBridge} from "../shared/google-calendar-model";
 import type {ChatFileMessageDraft,ChatFilesResult,ChatFileSendResult} from "../shared/team-chat-files";
 import type {CollectionPreview,CollectionSelection,CollectionRequest,CollectionResult} from "../shared/team-knowledge-collections";
@@ -317,6 +318,15 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.cloudAdoptPersonalSyncLegacy,input) as Promise<{saved:true}>,
     resolvePersonalSyncConflict:(input:PersonalSyncResolutionRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudResolvePersonalSyncConflict,input) as Promise<{resolved:true;choice:"keep-local"|"use-remote"}>,
+  }),
+  notionImport:Object.freeze<NotionBridge>({
+    status:()=>ipcRenderer.invoke(IPC_CHANNELS.notionImportStatus),
+    connect:token=>ipcRenderer.invoke(IPC_CHANNELS.notionImportConnect,token),
+    disconnect:()=>ipcRenderer.invoke(IPC_CHANNELS.notionImportDisconnect),
+    columns:id=>ipcRenderer.invoke(IPC_CHANNELS.notionImportColumns,id),
+    preview:input=>ipcRenderer.invoke(IPC_CHANNELS.notionImportPreview,input),
+    commit:(id,rows)=>ipcRenderer.invoke(IPC_CHANNELS.notionImportCommit,id,rows),
+    cancel:()=>ipcRenderer.invoke(IPC_CHANNELS.notionImportCancel),
   }),
   googleCalendar:Object.freeze<GoogleCalendarBridge>({
     status:()=>ipcRenderer.invoke(IPC_CHANNELS.googleCalendarStatus),

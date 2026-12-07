@@ -496,13 +496,24 @@ export class KnowledgeStore {
   }
 
   /** Snapshots a native-picked file or a newly created application-owned note. */
+  /** Explicit copy of a reviewed Notion page; preserve independently edited
+   * local copies and never read an external file or overwrite an old note. */
+  importNotionNote(id:string,title:string,text:string):{created:number;skipped:number}{
+    const sourcePath="study-anchor-note:"+id;
+    if(!isOwnedNoteSource(sourcePath))throw Error("无效的 Notion 笔记编号。");
+    const safe=parseQuickCapture({kind:"note",title,text});
+    if(safe.kind!=="note")throw Error("无效的 Notion 笔记。");
+    const saved=this.saveText({sourcePath,title:safe.title,format:"text",text:safe.text},new Date(),undefined,true);
+    return {created:saved.changed?1:0,skipped:saved.changed?0:1};
+  }
+
   importText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx"|"srt"|"vtt";text:string;originalFileHash?:string},now=new Date()):
     {document:KnowledgeDocument;changed:boolean}{
     return this.saveText(source,now);
   }
 
   private saveText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx"|"srt"|"vtt";text:string;originalFileHash?:string},
-    now:Date,edit?:{id:string;revision:number}):{document:KnowledgeDocument;changed:boolean}{
+    now:Date,edit?:{id:string;revision:number},insertOnly=false):{document:KnowledgeDocument;changed:boolean}{
     if(typeof source.sourcePath!=="string" || !source.sourcePath ||
        typeof source.title!=="string" || !source.title.trim() ||
        source.title.length>255 || !["markdown","text","html","latex","docx","srt","vtt"].includes(source.format) ||
@@ -516,6 +527,7 @@ export class KnowledgeStore {
     const hash=createHash("sha256").update(text).digest("hex");
     const previous=this.db.prepare("SELECT id,title,content_hash,revision FROM knowledge_documents WHERE source_path=?")
       .get(source.sourcePath) as {id:string;title:string;content_hash:string;revision:number}|undefined;
+    if(previous&&insertOnly)return {document:this.getDocument(previous.id),changed:false};
     if(edit&&(previous?.id!==edit.id||previous.revision!==edit.revision))
       throw Error("笔记已有新版本。请复制你的草稿，再重新打开笔记。");
     // A new title changes displayed citations and requires a new note revision,

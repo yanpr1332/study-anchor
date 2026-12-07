@@ -1,3 +1,4 @@
+import type {NotionBridge} from "../../shared/notion-import-model";
 import type {GoogleCalendarBridge} from "../../shared/google-calendar-model";
 import type {ChatFileMessageDraft,ChatFilesResult,ChatFileSendResult} from "../../shared/team-chat-files";
 import type {CollectionPreview,CollectionSelection,CollectionRequest,CollectionResult} from "../../shared/team-knowledge-collections";
@@ -218,6 +219,7 @@ declare global {
       };
       googleCalendar:GoogleCalendarBridge;
       outlookCalendar:GoogleCalendarBridge;
+      notionImport:NotionBridge;
       canvas: {
         status: () => Promise<CanvasConnectionStatus>;
         connect: (input: CanvasPersonalTokenInput) => Promise<{ status: CanvasConnectionStatus; courses: CanvasCourse[] }>;
