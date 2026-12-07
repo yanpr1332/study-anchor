@@ -66,7 +66,12 @@ function publicSource(item:ContextSnapshot):ContextSource{
   const {fingerprint:_fingerprint,mailRecord:_mailRecord,...source}=item;return source;
 }
 type Pending={approvalId:string;projectId:string;items:ContextSnapshot[];
-  evidence:ContextCitation[];generation:number;includeTaskCandidates:boolean;};
+  evidence:ContextCitation[];generation:number;includeTaskCandidates:boolean;
+  once?:{owner:number;current:()=>boolean;expires:number};};
+type SingleContextConsent={
+  owner:number;current:()=>boolean;
+  approve:(projectId:string,sources:readonly ContextSource[])=>Promise<boolean>;
+};
 const CANDIDATE_TTL_MS=15*60*1000;
 const MAX_EVIDENCE=6,MAX_KNOWLEDGE_HITS=3,MAX_BODY_CHARS=1800;
 const MAX_PROMPT_CHARS=9000,MAX_ESTIMATED_INPUT_TOKENS=5000;
@@ -84,7 +89,7 @@ export class AIProjectContextCoordinator{
   private confirmingTask=false;
   private draftTimer:ReturnType<typeof setTimeout>|null=null;
   constructor(private readonly ai:Pick<AIService,"prepare"|"confirm">,
-    private readonly projects:Pick<AIProjectStore,"authorizeSources"|"authorizeAction">,
+    private readonly projects:Pick<AIProjectStore,"authorizeSources"|"authorizeAction"|"getProject"|"recordSingleContextAccess">,
     private readonly snapshot:()=>ContextSnapshot[],
     private readonly now:()=>Date=()=>new Date(),
     private readonly dependencies:ContextDependencies={}){}
@@ -116,7 +121,11 @@ export class AIProjectContextCoordinator{
   }
   private verify(p:Pending):void{
     if(p.generation!==this.generation)throw Error("Project context approval was canceled or replaced");
-    this.authorize(p.projectId,p.items);
+    if(p.once){
+      const project=this.projects.getProject(p.projectId);
+      if(!project||project.archivedAt||!p.once.current()||p.once.expires<=this.now().getTime())
+        throw Error("仅本次分析授权已失效，请重新选择并确认。");
+    }else this.authorize(p.projectId,p.items);
     const current=this.resolve(p.items);
     if(current.some((item,i)=>item.fingerprint!==p.items[i].fingerprint))
       throw Error("Selected context source changed; review again");
@@ -148,12 +157,24 @@ export class AIProjectContextCoordinator{
     }
     return [...ranked.values()];
   }
-  async prepare(raw:unknown):Promise<AIPreview>{
+  async prepare(raw:unknown,consent?:SingleContextConsent):Promise<AIPreview>{
     const req=parseContextPrepare(raw),generation=++this.generation;
     this.pending=null;this.clearDrafts();
-    this.authorize(req.projectId,req.sources);
+    if(req.singleRequest){
+      const project=this.projects.getProject(req.projectId);
+      if(!consent||!project||project.archivedAt||!consent.current())
+        throw Error("仅本次分析需要在当前项目使用系统确认。");
+    }else this.authorize(req.projectId,req.sources);
     const items=this.resolve(req.sources);
     const p:Pending={approvalId:"",projectId:req.projectId,items,evidence:[],generation,includeTaskCandidates:req.includeTaskCandidates===true};
+    if(req.singleRequest&&consent){
+      const deadline=this.now().getTime()+120_000;
+      if(!await consent.approve(req.projectId,items.map(publicSource)))
+        throw Error("已取消本次分析，未发送任何资料。");
+      p.once={owner:consent.owner,current:consent.current,expires:deadline};
+      this.verify(p);
+      this.projects.recordSingleContextAccess(p.projectId,"local",this.now());
+    }
     const verify=()=>this.verify(p);
     verify();
     const evidence:ContextCitation[]=[];
@@ -235,13 +256,19 @@ export class AIProjectContextCoordinator{
       throw Error("This context exceeds the safe input budget; select fewer sources or shorten the question");
     verify();
     const preview=this.ai.prepare(prompt,this.now(),"project-context");
+    if(p.once)p.once.expires=Date.parse(preview.expiresAt);
     p.approvalId=preview.approvalId;this.pending=p;return preview;
   }
-  async confirm(raw:unknown):Promise<ContextAccepted>{
-    const id=parseAIApprovalId(raw),p=this.pending;this.pending=null;
-    if(!p||p.approvalId!==id)throw Error("Project context approval expired or was replaced");
+  async confirm(raw:unknown,owner?:number):Promise<ContextAccepted>{
+    const id=parseAIApprovalId(raw),p=this.pending;
+    if(!p||p.approvalId!==id||(p.once&&p.once.owner!==owner))throw Error("Project context approval expired or was replaced");
+    this.pending=null;
     const verify=()=>this.verify(p);verify();
-    const result=await this.ai.confirm(id,this.now(),verify,"project-context");
+    const authorize=()=>{
+      verify();
+      if(p.once)this.projects.recordSingleContextAccess(p.projectId,"configured-model",this.now());
+    };
+    const result=await this.ai.confirm(id,this.now(),p.once?authorize:verify,"project-context");
     try{
       verify();
       const parsed=parseContextResponse(result.text,p.evidence.map(e=>e.evidenceId),p.includeTaskCandidates);

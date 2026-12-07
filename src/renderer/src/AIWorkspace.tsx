@@ -14,7 +14,7 @@ import type {GoalDraft,GoalMilestone} from "../../shared/ai-goal-model";
 import AIContextTaskCandidate from "./AIContextTaskCandidate";
 import { isActionableTask,type LocalTask } from "../../shared/local-model";
 import type {KnowledgeDocument} from "../../shared/knowledge-model";
-import {contextKey,type ContextSource,type ContextAccepted,type ContextTaskCreateInput} from "../../shared/ai-project-context-model";
+import {contextKey,eligibleForSingleContext,type ContextSource,type ContextAccepted,type ContextTaskCreateInput} from "../../shared/ai-project-context-model";
 function projectSourceDate(source:ContextSource):string{
   if(!source.calendarTime)return source.date??"无日期";
   const minutes=(value:number)=>String(Math.floor(value/60)).padStart(2,"0")+":"+String(value%60).padStart(2,"0");
@@ -35,7 +35,7 @@ const projectAuditNames:Record<AIProjectAuditEvent["kind"],string>={
   "project.created":"创建项目","project.renamed":"修改项目资料","project.archived":"归档项目",
   "source.grant.updated":"更新资料授权","source.grant.revoked":"撤销资料授权",
   "action.grant.updated":"更新动作授权","source.access":"来源授权检查",
-  "action.access":"动作授权检查",
+  "action.access":"动作授权检查","context.once":"仅本次分析授权",
 };
 
 function describeError(error:unknown):string{
@@ -65,6 +65,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
   const [contextSelected,setContextSelected]=useState<string[]>([]);
   const [contextQuestion,setContextQuestion]=useState("");
   const [includeTaskCandidates,setIncludeTaskCandidates]=useState(false);
+  const [singleContext,setSingleContext]=useState(false);
   const [contextAnswer,setContextAnswer]=useState<ContextAccepted|null>(null);
   const [projects,setProjects]=useState<AIProject[]>([]);
   const [activeProjectId,setActiveProjectId]=useState("");
@@ -187,7 +188,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
       const next=await window.desktop.ai.projects.list();
       setProjects(next);setActiveProjectId(created.id);
       setNewProjectName("");setNewProjectPurpose("");
-      setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
+      setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setSingleContext(false);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
       setNotice("已创建仅保存在本机的 AI 项目空间。项目没有自动读取任何资料。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
@@ -215,7 +216,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
       await window.desktop.ai.projects.archive(activeProject.id);
       const next=await window.desktop.ai.projects.list();
       setProjects(next);setActiveProjectId(next.find(item=>!item.archivedAt)?.id??"");
-      setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
+      setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setSingleContext(false);setPlanDraft(null);setKnowledgeAnswer(null);setPreview(null);
       setNotice("项目已归档，所有项目授权已撤销；原始任务和日历数据未删除。");
     }catch(e){setError(describeError(e));}
     finally{setBusy(false);}
@@ -224,7 +225,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
   async function switchProject(id:string):Promise<void>{
     if(id===activeProjectId||busy||sending)return;
     try{await cancelActivePreview();await window.desktop.ai.context.cancel();await window.desktop.ai.goal.cancel();}catch(e){setError(describeError(e));return;}
-    setGoalDraft(null);setGoalReview([]);setPlanDraft(null);setPlanRest(undefined);setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setKnowledgeAnswer(null);
+    setGoalDraft(null);setGoalReview([]);setPlanDraft(null);setPlanRest(undefined);setChosen([]);setSelectedKnowledgeIds([]);setContextSelected([]);setContextAnswer(null);setContextSources([]);setContextQuestion("");setIncludeTaskCandidates(false);setSingleContext(false);setKnowledgeAnswer(null);
     setActiveProjectId(id);
   }
 
@@ -392,7 +393,8 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
     try{
       const sources=contextSources.filter(s=>contextSelected.includes(contextKey(s)))
         .map(s=>({sourceType:s.sourceType,sourceId:s.sourceId}));
-      const next=await window.desktop.ai.context.prepare({projectId:activeProject.id,sources,question:contextQuestion,includeTaskCandidates});
+      const next=await window.desktop.ai.context.prepare({projectId:activeProject.id,sources,question:contextQuestion,
+        ...(singleContext?{singleRequest:true}:{includeTaskCandidates})});
       setPreview(next);setPreviewMode("context");
     }catch(e){setError(describeError(e));}finally{setBusy(false);}
   }
@@ -919,13 +921,19 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
           <h3>项目跨来源联合分析</h3>
           <p className="privacy-note">可联合选择个人任务、手动日历事项、当前账号 Canvas 作业、邮件头、按需读取的邮件纯文本正文和知识库检索片段。手动日历每项仅提供标题及时间，不读取备注、地点或其他日历。每项分别授权应用读取与模型外传；正文仅在点击预览时通过只读 IMAP 按需读取，不缓存、不读取附件；正文内容可能包含邮箱地址或签名等个人信息，须检查完整 Prompt。最多显示最近更新的 80 份知识文档；每轮最多 6 项来源、2 封正文、3 份知识文档和 6 条证据，并限制输入预算（估算输入不超过 5000 tokens）；不读取附件或整门课程，不自动联网获取其他资料。邮件日期是发送时间，不是截止时间。</p>
           <button type="button" disabled={busy||sending||!!preview} onClick={()=>void refreshContext()}>刷新可选本机来源</button>
+          <label className="planner-select"><input type="checkbox" checked={singleContext}
+            disabled={busy||sending||!!preview} onChange={e=>{
+              setSingleContext(e.target.checked);setContextSelected([]);setContextAnswer(null);setIncludeTaskCandidates(false);
+            }}/>
+            仅授权本次分析</label>
+          {singleContext&&<p className="privacy-note">本模式仅支持个人任务和手动日历。先通过系统弹窗授权所选资料和只读分析，再核对外发内容。不会更改已有长期授权或提出任务候选。</p>}
           <label className="planner-select"><input type="checkbox" checked={!!contextAction?.enabled}
-            disabled={busy||sending||!!preview} onChange={e=>void changeContextAction(e.target.checked)}/>
+            disabled={busy||sending||!!preview||singleContext} onChange={e=>void changeContextAction(e.target.checked)}/>
             单独允许项目联合分析（只读建议）</label>
           {contextAction?.enabled&&<p className="privacy-note">联合分析权限：{grantTimeLabel(contextAction)}</p>}
           {contextSources.length===0&&<p className="privacy-note">尚无可选来源，或未刷新；请先连接并完成现有模块同步。</p>}
           <div className="planner-candidates">
-            {contextSources.map(source=>{
+            {contextSources.filter(source=>!singleContext||eligibleForSingleContext(source.sourceType)).map(source=>{
               const key=contextKey(source),grant=contextGrant(source);
               const counterpart=contextSources.find(candidate=>candidate.sourceId===source.sourceId&&
                 ((source.sourceType==="mail-header"&&candidate.sourceType==="mail-body")||
@@ -939,12 +947,12 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
               const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":source.sourceType==="mail-header"?"邮件头":source.sourceType==="mail-body"?"邮件正文（按需读取）":source.sourceType==="manual-calendar-event"?"本机手动日历事项":"知识库文档（本机检索）";
               return <div key={key} className="planner-select">
                 <div><strong>{kind} · {source.title}</strong><small>{projectSourceDate(source)}</small>{grant?.canReadLocal&&<small>{grantTimeLabel(grant)}</small>}</div>
-                <label><input type="checkbox" checked={!!grant?.canReadLocal} disabled={busy||sending||!!preview}
+                {!singleContext&&<><label><input type="checkbox" checked={!!grant?.canReadLocal} disabled={busy||sending||!!preview}
                   onChange={e=>void changeContextGrant(source,"local",e.target.checked)}/>{source.sourceType==="mail-body"?"允许应用读取正文（IMAP）":"允许本机读取"}</label>
                 <label><input type="checkbox" checked={!!grant?.canSendRemote} disabled={busy||sending||!!preview||!grant?.canReadLocal}
-                  onChange={e=>void changeContextGrant(source,"remote",e.target.checked)}/>模型外传</label>
+                  onChange={e=>void changeContextGrant(source,"remote",e.target.checked)}/>模型外传</label></>}
                 <label><input type="checkbox" checked={contextSelected.includes(key)}
-                  disabled={busy||sending||!!preview||!grant?.canReadLocal||!grant?.canSendRemote||mailConflict||sourceTypeLimitConflict||
+                  disabled={busy||sending||!!preview||(!singleContext&&(!grant?.canReadLocal||!grant?.canSendRemote))||mailConflict||sourceTypeLimitConflict||
                     (!contextSelected.includes(key)&&contextSelected.length>=6)}
                   onChange={e=>setContextSelected(old=>e.target.checked?[...old,key]:old.filter(x=>x!==key))}/>本轮选择</label>
               </div>;
@@ -960,11 +968,12 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
             <label>联合分析问题<textarea value={contextQuestion} maxLength={1500} required
               disabled={busy||sending||!!preview} onChange={e=>setContextQuestion(e.target.value)}
               placeholder="例如：综合作业、邮件正文和课程资料，建议我先完成哪些事项？"/></label>
-            <label className="ai-context-task-opt-in"><input type="checkbox" checked={includeTaskCandidates}
+            {!singleContext&&<label className="ai-context-task-opt-in"><input type="checkbox" checked={includeTaskCandidates}
               disabled={busy||sending||!!preview} onChange={e=>setIncludeTaskCandidates(e.target.checked)}/>
-              同时给出最多 3 个待审核的个人任务候选</label>
+              同时给出最多 3 个待审核的个人任务候选</label>}
             <button className="primary-button" type="submit" disabled={busy||sending||!!preview||!status.connected||
-              !contextAction?.enabled||!contextSelected.length||status.remainingToday===0}>预览本轮将外传的摘要</button>
+              (!singleContext&&!contextAction?.enabled)||!contextSelected.length||status.remainingToday===0}>
+              {singleContext?"系统确认本次授权，再预览外发内容":"预览本轮将外传的摘要"}</button>
           </form>
           {contextAnswer&&<div className="ai-answer">
             <h3>{contextAnswer.status==="answered"?"联合分析建议（非已执行事项）":"证据不足"}</h3>

@@ -8,7 +8,10 @@ export interface ContextSource extends ContextSourceKey{
   title:string;date:string|null;priority:"low"|"normal"|"high"|null;
   calendarTime?:{startMinute:number;durationMinutes:number};
 }
-export interface ContextPrepareInput{projectId:string;sources:ContextSourceKey[];question:string;includeTaskCandidates?:boolean;}
+export interface ContextPrepareInput{projectId:string;sources:ContextSourceKey[];question:string;includeTaskCandidates?:boolean;singleRequest?:true;}
+export function eligibleForSingleContext(type:ContextSourceType):boolean{
+  return type==="task"||type==="manual-calendar-event";
+}
 export interface ContextCitation extends ContextSource{
   evidenceId:string;excerpt?:string;pageNumber?:number|null;documentRevision?:number;ordinal?:number;
 }
@@ -27,9 +30,9 @@ export function contextKey(source:ContextSourceKey):string{return source.sourceT
 export function parseContextPrepare(input:unknown):ContextPrepareInput{
   if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid project context request");
   const x=input as Record<string,unknown>;
-  const keys=Object.keys(x).sort().join(",");
-  if((keys!=="projectId,question,sources"&&keys!=="includeTaskCandidates,projectId,question,sources")||
+  if(Object.keys(x).some(k=>!["projectId","question","sources","includeTaskCandidates","singleRequest"].includes(k))||
     (Object.hasOwn(x,"includeTaskCandidates")&&typeof x.includeTaskCandidates!=="boolean")||
+    (Object.hasOwn(x,"singleRequest")&&x.singleRequest!==true)||
     typeof x.projectId!=="string"||!UUID.test(x.projectId)||
     typeof x.question!=="string"||!x.question.trim()||x.question.length>1500||
     /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(x.question)||
@@ -44,6 +47,8 @@ export function parseContextPrepare(input:unknown):ContextPrepareInput{
     return {sourceType:s.sourceType,sourceId:s.sourceId.toLowerCase()};
   });
   if(new Set(sources.map(contextKey)).size!==sources.length)throw Error("Duplicate context source");
+  if(x.singleRequest===true&&(x.includeTaskCandidates===true||sources.some(s=>!eligibleForSingleContext(s.sourceType))))
+    throw Error("仅本次授权只支持个人任务和手动日历事项的只读分析，不生成任务候选。");
   if(sources.filter(x=>x.sourceType==="mail-body").length>2)
     throw Error("Choose at most 2 email bodies per analysis");
   if(sources.filter(x=>x.sourceType==="knowledge-document").length>3)
@@ -51,7 +56,8 @@ export function parseContextPrepare(input:unknown):ContextPrepareInput{
   const mailHeaderIds=new Set(sources.filter(x=>x.sourceType==="mail-header").map(x=>x.sourceId));
   if(sources.some(x=>x.sourceType==="mail-body"&&mailHeaderIds.has(x.sourceId)))
     throw Error("Choose either a mail header or its body, not both");
-  return {projectId:x.projectId.toLowerCase(),question:x.question.trim(),sources,includeTaskCandidates:x.includeTaskCandidates===true};
+  return {projectId:x.projectId.toLowerCase(),question:x.question.trim(),sources,includeTaskCandidates:x.includeTaskCandidates===true,
+    ...(x.singleRequest===true?{singleRequest:true as const}:{})};
 }
 
 export function parseContextTaskCreate(input:unknown):

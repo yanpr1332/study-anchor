@@ -342,4 +342,13 @@ export class AIProjectStore{
       sourceType:row.source_type,sourceId:row.source_id,action:row.action,
       destination:row.destination,result:row.result,occurredAt:row.occurred_at}));
   }
+
+  recordSingleContextAccess(projectId:string,destination:AIProjectDestination,now:Date):void{
+    const id=parseAIProjectId(projectId),stamp=utc(now);
+    this.transaction(()=>{
+      this.requireProject(id);
+      // Record permission use, not a provider receipt; no question, title or ID of a selected source.
+      this.audit(id,"context.once",stamp,{action:"context.analyze",destination,result:"allowed"});
+    });
+  }
 }

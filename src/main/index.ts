@@ -913,10 +913,30 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);return projectContext().catalog();
   });
   handle(IPC_CHANNELS.aiProjectContextPrepare,(event,input:unknown)=>{
-    requireTrustedSender(event);return projectContext().prepare(input);
+    requireTrustedSender(event);
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    const current=()=>!!owner&&owner===mainWindow&&!owner.isDestroyed()&&!event.sender.isDestroyed();
+    return projectContext().prepare(input,{
+      owner:event.sender.id,current,
+      approve:async(projectId,sources)=>{
+        const project=aiProjects().getProject(projectId);
+        if(!current()||!project||project.archivedAt)return false;
+        const safe=(text:string)=>text.replace(/[\p{Cc}\p{Cf}]/gu," ");
+        const sourcesText=sources.map(x=>"• "+(x.sourceType==="task"?"个人任务":"手动日历事项")+"："+safe(x.title)).join("\n");
+        const dialogResult=await dialog.showMessageBox(owner!,{
+          type:"question",title:"仅授权本次 AI 联合分析",message:"只为本次只读分析授权这些资料？",
+          detail:"项目："+safe(project.name)+"\n"+sourcesText+
+            "\n\n本次可读取任务标题、截止日和优先级，以及手动日历标题和时间。不会写入长效权限、生成任务候选或读取其他来源；下一步仍需核对外发内容并单独确认。",
+          buttons:["取消","仅本次允许并预览"],cancelId:0,defaultId:0,noLink:true,
+        });
+        if(!current())return false;
+        requireTrustedSender(event);
+        return dialogResult.response===1;
+      },
+    });
   });
   handle(IPC_CHANNELS.aiProjectContextConfirm,(event,id:unknown)=>{
-    requireTrustedSender(event);return projectContext().confirm(id);
+    requireTrustedSender(event);return projectContext().confirm(id,event.sender.id);
   });
   handle(IPC_CHANNELS.aiProjectContextCreateTask,(event,input:unknown)=>{
     requireTrustedSender(event);
@@ -1043,7 +1063,7 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.aiProjectRevokeSourceGrant,(event,input:unknown)=>{
     requireTrustedSender(event);
     const result=aiProjects().revokeSourceGrant(input);
-    if(result.revoked)cancelProjectPermissionRequests();
+    cancelProjectPermissionRequests();
     return result;
   });
   handle(IPC_CHANNELS.aiProjectActionGrants,(event,id:unknown)=>{
@@ -2887,16 +2907,17 @@ function createWindow(): void {
   const releaseOwnedFocus=()=>{if(mainWindow===focusWindow)releaseFocus("window");};
   focusWindow.on("unresponsive",releaseOwnedFocus);
   const clearFolderSession=()=>{mailService?.clearFolderSnapshot();mailFolderAIService?.cancel();};
-  focusWindow.webContents.on("render-process-gone",()=>{releaseOwnedFocus();clearFolderSession();});
+  focusWindow.webContents.on("render-process-gone",()=>{releaseOwnedFocus();clearFolderSession();cancelProjectPermissionRequests();});
   focusWindow.webContents.on("did-start-navigation",details=>{
     if(details.isMainFrame&&!details.isSameDocument){
-      releaseOwnedFocus();clearFolderSession();mailReplyService?.cancel(focusWindow.webContents.id);mailEditService?.cancel(focusWindow.webContents.id);jAccountTimetable.cancel();
+      releaseOwnedFocus();clearFolderSession();cancelProjectPermissionRequests();mailReplyService?.cancel(focusWindow.webContents.id);mailEditService?.cancel(focusWindow.webContents.id);jAccountTimetable.cancel();
     }
   });
   const windowOwner=mainWindow.webContents.id;
   mainWindow.webContents.once("destroyed",()=>{
     releaseOwnedFocus();
     clearFolderSession();
+    cancelProjectPermissionRequests();
     aiProjectFolders.clearOwner(windowOwner);aiFolderQuestion?.cancel(windowOwner);
     mailService?.cancelCompose(windowOwner);
     mailReplyService?.cancel(windowOwner);mailEditService?.cancel(windowOwner);jAccountTimetable.cancel();
