@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it} from "vitest";
-import {mkdtempSync,mkdirSync,existsSync,readFileSync,writeFileSync,rmSync,readdirSync} from "node:fs";
+import {mkdtempSync,mkdirSync,existsSync,readFileSync,writeFileSync,rmSync,readdirSync,symlinkSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
@@ -26,8 +26,9 @@ function valueAt(path:string,name:string):string{
   }finally{db.close();}
 }
 afterEach(()=>{
-  while(fixtures.length)rmSync(fixtures.pop()!,{recursive:true,force:true});
-});
+  // Windows may briefly retain handles after SQLite and symlink operations.
+  while(fixtures.length)rmSync(fixtures.pop()!,{recursive:true,force:true,maxRetries:5,retryDelay:100});
+},20_000);
 
 describe("REPO-RENAME-001: first-run userData and SQLite migration",()=>{
   it("atomically stages an old desktop profile and carries SQLite/WAL, vault and settings over",async()=>{
@@ -116,7 +117,6 @@ describe("REPO-RENAME-001: first-run userData and SQLite migration",()=>{
   });
 
   it("does not follow symbolic links inside an old profile",async()=>{
-    const {symlinkSync}=await import("node:fs");
     const appData=temp(),source=join(appData,"Agent to Entrepreneurship");
     mkdirSync(source);
     createDb(join(source,"ate-local.sqlite"),"task","safe");
@@ -128,7 +128,7 @@ describe("REPO-RENAME-001: first-run userData and SQLite migration",()=>{
     })).rejects.toThrow("symbolic link");
     expect(readFileSync(outside,"utf8")).toBe("private");
     expect(valueAt(join(source,"ate-local.sqlite"),"task")).toBe("safe");
-  });
+  },20_000); // Concurrent Windows CI may take longer to close SQLite profile handles.
 
   it("in-place custom userData duplicates verified databases under the new names without deleting old",async()=>{
     const appData=temp(),data=join(appData,"explicit-data");
