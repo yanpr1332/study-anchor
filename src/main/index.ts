@@ -1,3 +1,5 @@
+import {GoogleCalendarService,GoogleCalendarVault} from "./connectors/google-calendar";
+import {googleDesktopClient} from "./connectors/google-calendar-oauth";
 import {teamFileName,teamFileFolder,teamFileAudience,TEAM_FILE_EXTENSIONS,TEAM_FILE_MAX_BYTES,
   type TeamFileChoice} from "../shared/team-files";
 import {prepareCollection} from "./team-knowledge-collection-preview";
@@ -22,7 +24,7 @@ import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task
 import {readPickedTaskAttachment,saveTaskAttachmentCopy} from "./task-attachment-files";
 import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
 import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, globalShortcut, Menu, Tray, nativeImage, Notification, type IpcMainInvokeEvent, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, globalShortcut, Menu, Tray, nativeImage, Notification, type IpcMainInvokeEvent, type WebContents } from "electron";
 import { join,basename,extname } from "node:path";
 import { configureUserDataOverride } from "./user-data-override";
 import {migrateStudyAnchorProfile} from "./profile-migration";
@@ -276,6 +278,7 @@ function localModels():KnowledgeOfflineModels{
   if(!offlineModels)throw Error("Local embedding models are not initialized");
   return offlineModels;
 }
+let googleCalendarService:GoogleCalendarService|null=null;
 let canvasVault: CanvasCredentialVault | null = null;
 let canvasSync: CanvasSyncService | null = null;
 let mailStore: CampusMailStore | null = null;
@@ -1649,6 +1652,30 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return campusMail().confirmSend(confirmationId);
   });
+  const googleCalendar=()=>{
+    if(!googleCalendarService)throw new Error("Google 日历连接暂不可用。");
+    return googleCalendarService;
+  };
+  handle(IPC_CHANNELS.googleCalendarStatus,event=>{
+    requireTrustedSender(event);
+    return googleCalendar().status();
+  });
+  handle(IPC_CHANNELS.googleCalendarConnect,event=>{
+    requireTrustedSender(event);
+    return googleCalendar().connect();
+  });
+  handle(IPC_CHANNELS.googleCalendarSync,event=>{
+    requireTrustedSender(event);
+    return googleCalendar().sync();
+  });
+  handle(IPC_CHANNELS.googleCalendarCancel,event=>{
+    requireTrustedSender(event);
+    return googleCalendar().cancelAndRead();
+  });
+  handle(IPC_CHANNELS.googleCalendarDisconnect,event=>{
+    requireTrustedSender(event);
+    return googleCalendar().disconnect();
+  });
   handle(IPC_CHANNELS.canvasStatus, async (event) => {
     requireTrustedSender(event);
     const stored = await credentials().load();
@@ -2407,6 +2434,10 @@ app.whenReady().then(async () => {
       // A broken optional project registry must not block offline modules.
       report("STORAGE_OPEN_FAILED","storage");
     }
+    googleCalendarService=new GoogleCalendarService(googleDesktopClient(process.env),
+      new GoogleCalendarVault(join(app.getPath("userData"),"study-anchor-google-calendar.enc"),
+        safeStorage,()=>process.platform!=="linux"||safeStorage.getSelectedStorageBackend()!=="basic_text"),
+      url=>shell.openExternal(url));
     canvasVault = new CanvasCredentialVault(join(app.getPath("userData"), "study-anchor-canvas.enc"), safeStorage);
     mailStore = new CampusMailStore(join(app.getPath("userData"), "study-anchor-mail.sqlite"));
     const mailVault = new CampusMailVault(join(app.getPath("userData"), "study-anchor-campus-mail.enc"), safeStorage);
@@ -2461,6 +2492,7 @@ app.whenReady().then(async () => {
 
 let waitingForPersonalSyncShutdown=false;
 app.on("before-quit", (event) => {
+  googleCalendarService?.cancel();
   quitting=true;
   if(desktopReminderTimer){clearInterval(desktopReminderTimer);desktopReminderTimer=null;}
   desktopReminder.close();

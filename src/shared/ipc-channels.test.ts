@@ -156,6 +156,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "focus:list",
       "focus:rename",
       "focus:summary",
+      "google-calendar:cancel","google-calendar:connect","google-calendar:disconnect","google-calendar:status","google-calendar:sync",
       "knowledge:cards",
       "knowledge:create-card",
       "knowledge:card-edit",

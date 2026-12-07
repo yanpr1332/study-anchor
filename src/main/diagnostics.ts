@@ -125,6 +125,7 @@ const genericMessages:Record<string,string>={
   ai:"AI 操作失败，请检查个人授权、预算或网络。",
   cloud:"团队服务操作失败，请检查连接和成员权限。",
   focus:"专注记录未能保存，请重试。",
+  "google-calendar":"Google 日历操作失败，未改动本地任务或日程。",
   backup:"备份失败，请检查本机磁盘空间和权限。",
 };
 
@@ -132,6 +133,18 @@ const genericMessages:Record<string,string>={
 export function publicIpcErrorMessage(channel:IpcChannel,error:unknown):string{
   const message=error instanceof Error?error.message:"";
   // Exact comparisons only: source messages with user content are NEVER copied.
+  if(channel.startsWith("google-calendar:")&&new Set([
+    "Google 日历连接暂不可用。","请先连接 Google 日历。","尚未配置 Google 桌面 OAuth 客户端。",
+    "Google 日历授权已失效，请重新连接。","未授予 Google 日历读取权限。","本机系统加密不可用，不会保存 Google 日历资料。",
+    "Google 日历授权超时，请重试。","无法打开系统浏览器。","无法启动本机 Google 日历授权回调。",
+    "已有 Google 日历操作正在进行。","Google 日历请求受到限流，请稍后手动重试。",
+    "Google 未允许读取日历。请检查 Calendar API 和应用授权。",
+    "Google 未接受授权请求，请检查桌面 OAuth 客户端配置或重新授权。",
+    "Google 日历没有返回所需的只读权限。","未获得 Google 日历的持续读取授权，请重新连接。",
+    "无法读取 Google 日历，请检查网络后手动重试。","Google 日历分页超过本机同步上限，已保留旧快照。",
+    "Google 日历超过本机同步上限，已保留旧快照。",
+    "无法解密 Google 日历快照，可以断开本机连接后重试。","无法读取加密的 Google 日历快照。",
+  ]).has(message))return message;
   if(message==="Untrusted IPC sender")return "请求已被拒绝：调用来源未通过安全验证。";
   if(message==="SMTP send acknowledgement was lost; delivery status is uncertain. Check Sent Mail before sending again")
     return "邮件发送状态不确定：请先检查已发送邮件，避免重复发送。";

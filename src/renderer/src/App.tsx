@@ -1,3 +1,4 @@
+import GoogleCalendarPanel from "./GoogleCalendarPanel";
 import TaskCSVPanel from "./TaskCSVPanel";
 import TaskDeadlineReminders from "./TaskDeadlineReminders";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -889,6 +890,7 @@ export default function App() {
                       </ul> : <p className="empty-state">这一天没有新记录的实际专注。保存专注后会自动出现在这里。</p>}
                     </div>
                   </section>
+                  <GoogleCalendarPanel day={selectedDate} openConnections={()=>setPage("connectors")}/>
                   <FixedCalendarPanel day={selectedDate} events={fixedEvents} studyBlocks={plannedBlocks} onChanged={refreshCalendar}/>
                   <section className="panel task-list-panel"><div className="panel-heading"><div><div className="eyebrow">MY TASKS</div><h2>{showHidden ? "隐藏的 Canvas 任务" : filter === "day" ? formatDueDate(selectedDate) : filter === "undated" ? "未安排日期" : "全部任务"}</h2></div><span className="muted-tag">{visibleTasks.length} 条</span></div>
                     <div className="filter-tabs">
@@ -992,7 +994,7 @@ export default function App() {
             setTasks(items=>[...items.filter(item=>item.id!==task.id),task]);
             setWorkbenchRefreshSignal(signal=>signal+1);
           }}/>}
-          {page === "connectors" && <CanvasConnector onTasksChanged={refresh} />}
+          {page === "connectors" && <><CanvasConnector onTasksChanged={refresh} /><GoogleCalendarPanel /></>}
           {page === "team" && <CloudWorkspace entry={teamTarget} onEntryConsumed={()=>setTeamTarget(null)} />}
           {page === "mail" && <CampusMail searchHit={searchHit?.kind==="mail"?searchHit:undefined} />}
 

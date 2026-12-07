@@ -1,0 +1,215 @@
+import {randomUUID} from "node:crypto";
+import {mkdir,rename,rm,writeFile} from "node:fs/promises";
+import {dirname} from "node:path";
+import type {GoogleCalendarEvent,GoogleCalendarSnapshot} from "../../shared/google-calendar-model";
+import {readBounded} from "../local-media-io";
+import type {EncryptionProvider} from "./canvas-credentials";
+import {boundedGoogleJson,exchangeGoogleToken,GoogleAuthorizationExpired,googleClientKey,
+  googleLoopbackCode,isOAuthToken,type GoogleDesktopClient,type GoogleTransport} from "./google-calendar-oauth";
+
+const dayMs=86_400_000,maxEvents=2500,maxVaultBytes=4*1024*1024;
+const eventEndpoint="https://www.googleapis.com/calendar/v3/calendars/primary/events";
+const record=(value:unknown):Record<string,unknown>|null=>
+  value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:null;
+
+function dateOnly(s:unknown):s is string{
+  if(typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;
+  const d=new Date(s+"T00:00:00.000Z");
+  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s;
+}
+function normalizedTime(s:unknown):string|null{
+  if(typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(s)||
+    !dateOnly(s.slice(0,10)))return null;
+  const d=new Date(s);
+  return Number.isFinite(d.getTime())?d.toISOString():null;
+}
+function eventOf(id:unknown,title:unknown,start:unknown,end:unknown,allDay:boolean):GoogleCalendarEvent|null{
+  if(typeof id!=="string"||id.length<1||id.length>1024||/[\x00-\x1f\x7f]/.test(id))return null;
+  const from=allDay?(dateOnly(start)?start:null):normalizedTime(start);
+  const until=allDay?(dateOnly(end)?end:null):normalizedTime(end);
+  if(!from||!until||from>=until)return null;
+  const label=typeof title==="string"?title.replace(/[\x00-\x1f\x7f]/g," ").trim().slice(0,250):"";
+  return {id,title:label||"（无标题）",start:from,end:until,allDay};
+}
+
+export async function fetchGooglePrimaryCalendar(
+  accessToken:string,now:Date,signal:AbortSignal,transport:GoogleTransport,
+):Promise<GoogleCalendarEvent[]>{
+  if(!isOAuthToken(accessToken))throw new Error("无效的 Google 日历访问令牌。");
+  const query=new URLSearchParams({singleEvents:"true",showDeleted:"false",orderBy:"startTime",maxResults:"250",
+    timeMin:new Date(now.getTime()-30*dayMs).toISOString(),timeMax:new Date(now.getTime()+90*dayMs).toISOString(),
+    fields:"nextPageToken,items(id,summary,status,start(date,dateTime),end(date,dateTime))"});
+  const tokens=new Set<string>(),events=new Map<string,GoogleCalendarEvent>();
+  for(let page=0;page<12;page++){
+    const url=new URL(eventEndpoint);url.search=query.toString();
+    let res:Response;
+    try{
+      res=await transport(url.href,{method:"GET",redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(15_000)]),
+        headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"}});
+    }catch{throw new Error("无法读取 Google 日历，请检查网络后手动重试。");}
+    if(!res.ok){
+      await res.body?.cancel().catch(()=>undefined);
+      if(res.status===401)throw new GoogleAuthorizationExpired();
+      if(res.status===429)throw new Error("Google 日历请求受到限流，请稍后手动重试。");
+      if(res.status===403)throw new Error("Google 未允许读取日历。请检查 Calendar API 和应用授权。");
+      throw new Error("Google 日历暂不可用，请稍后重试。");
+    }
+    const raw=record(await boundedGoogleJson(res,2*1024*1024));
+    if(!raw||(raw.items!==undefined&&!Array.isArray(raw.items))||(Array.isArray(raw.items)&&raw.items.length>250))
+      throw new Error("Google 日历返回了无效页面，已保留旧快照。");
+    for(const item of (raw.items as unknown[]|undefined)??[]){
+      const e=record(item);
+      if(e?.status==="cancelled")continue;
+      const start=record(e?.start),end=record(e?.end);
+      const allDay=start?.date!==undefined||end?.date!==undefined;
+      const event=allDay?eventOf(e?.id,e?.summary,start?.date,end?.date,true):
+        eventOf(e?.id,e?.summary,start?.dateTime,end?.dateTime,false);
+      if(!event)throw new Error("Google 返回了一条无法安全读取的日程，已保留旧快照。");
+      events.set(event.id,event);
+      if(events.size>maxEvents)throw new Error("Google 日历超过本机同步上限，已保留旧快照。");
+    }
+    const next=raw.nextPageToken;
+    if(next===undefined)return [...events.values()].sort((a,b)=>a.start.localeCompare(b.start)||a.id.localeCompare(b.id));
+    if(!isOAuthToken(next)||tokens.has(next))throw new Error("Google 日历分页异常，已保留旧快照。");
+    tokens.add(next);query.set("pageToken",next);
+  }
+  throw new Error("Google 日历分页超过本机同步上限，已保留旧快照。");
+}
+
+interface SavedGoogleCalendar {
+  clientKey:string;
+  refreshToken:string|null;
+  syncedAt:string;
+  events:GoogleCalendarEvent[];
+}
+
+export class GoogleCalendarVault {
+  constructor(private readonly file:string,private readonly crypto:EncryptionProvider,
+    private readonly trustedEncryption=()=>true){}
+  async requireEncryption(){
+    if(!this.trustedEncryption()||!await this.crypto.isAsyncEncryptionAvailable())
+      throw new Error("本机系统加密不可用，不会保存 Google 日历资料。");
+  }
+  async load():Promise<SavedGoogleCalendar|null>{
+    let bytes:Buffer;
+    try{bytes=await readBounded(this.file,maxVaultBytes);}
+    catch(error){
+      if((error as NodeJS.ErrnoException).code==="ENOENT")return null;
+      throw new Error("无法读取加密的 Google 日历快照。");
+    }
+    await this.requireEncryption();
+    try{
+      const data=record(JSON.parse((await this.crypto.decryptStringAsync(bytes)).result));
+      const key=data?.clientKey,token=data?.refreshToken,sync=normalizedTime(data?.syncedAt);
+      if(typeof key!=="string"||!/^[a-f0-9]{64}$/.test(key)||!(token===null||isOAuthToken(token))||
+        !sync||!Array.isArray(data?.events)||data.events.length>maxEvents)throw new Error("invalid snapshot");
+      const events:GoogleCalendarEvent[]=data.events.map(raw=>{
+        const item=record(raw);
+        const e=typeof item?.allDay==="boolean"?eventOf(item.id,item.title,item.start,item.end,item.allDay):null;
+        if(!e)throw new Error("invalid cached calendar event");
+        return e;
+      });
+      return {clientKey:key,refreshToken:token,syncedAt:sync,events};
+    }catch{throw new Error("无法解密 Google 日历快照，可以断开本机连接后重试。");}
+  }
+  async save(state:SavedGoogleCalendar){
+    await this.requireEncryption();
+    const clear=JSON.stringify(state);
+    if(Buffer.byteLength(clear)>maxVaultBytes/2)throw new Error("Google 日历快照过大，未覆盖旧快照。");
+    const bytes=await this.crypto.encryptStringAsync(clear);
+    if(bytes.length<1||bytes.length>maxVaultBytes)throw new Error("无法保存加密的 Google 日历快照。");
+    await mkdir(dirname(this.file),{recursive:true});
+    const temp=this.file+"."+randomUUID()+".tmp";
+    try{await writeFile(temp,bytes,{mode:0o600,flag:"wx"});await rename(temp,this.file);}
+    finally{await rm(temp,{force:true});}
+  }
+  async clear(){await rm(this.file,{force:true});}
+}
+
+export class GoogleCalendarService {
+  private active:AbortController|null=null;
+  private pending:Promise<GoogleCalendarSnapshot>|null=null;
+  private disconnecting:Promise<GoogleCalendarSnapshot>|null=null;
+  private expired=false;
+  constructor(private readonly client:GoogleDesktopClient|null,private readonly vault:GoogleCalendarVault,
+    private readonly openBrowser:(url:string)=>Promise<void>,private readonly transport:GoogleTransport=fetch,
+    private readonly authorize=googleLoopbackCode,private readonly now=()=>new Date()){}
+
+  private snapshot(state:SavedGoogleCalendar|null):GoogleCalendarSnapshot{
+    const configured=!!this.client;
+    const valid=!!state&&!!this.client&&googleClientKey(this.client)===state.clientKey;
+    return {configured,connected:valid&&!!state?.refreshToken&&!this.expired,
+      issue:state&&!valid?"configuration-changed":(this.expired||valid&&!state.refreshToken)?"authorization-expired":null,
+      syncedAt:valid&&!this.expired&&state?.refreshToken?state.syncedAt:null,
+      events:valid&&!this.expired&&state?.refreshToken?state.events:[]};
+  }
+  async status():Promise<GoogleCalendarSnapshot>{
+    if(this.disconnecting)return this.disconnecting;
+    return this.snapshot(await this.vault.load());
+  }
+  private run(job:(client:GoogleDesktopClient,signal:AbortSignal)=>Promise<GoogleCalendarSnapshot>){
+    if(this.pending||this.disconnecting)return Promise.reject(new Error("已有 Google 日历操作正在进行。"));
+    if(!this.client)return Promise.reject(new Error("尚未配置 Google 桌面 OAuth 客户端。"));
+    const controller=new AbortController();
+    this.active=controller;
+    const p=job(this.client,controller.signal).finally(()=>{this.active=null;this.pending=null;});
+    this.pending=p;
+    return p;
+  }
+  connect(){
+    return this.run(async(client,signal)=>{
+      await this.vault.requireEncryption();
+      const code=await this.authorize(client,this.openBrowser,signal);
+      signal.throwIfAborted();
+      const credentials=await exchangeGoogleToken(client,code,signal,this.transport);
+      return this.collect(client,credentials,signal);
+    });
+  }
+  sync(){
+    return this.run(async(client,signal)=>{
+      const stored=await this.vault.load();
+      if(!stored||!stored.refreshToken||this.expired||stored.clientKey!==googleClientKey(client))
+        throw new Error("请先连接 Google 日历。");
+      try{
+        const credentials=await exchangeGoogleToken(client,{refreshToken:stored.refreshToken},signal,this.transport);
+        return await this.collect(client,credentials,signal);
+      }catch(error){
+        if(error instanceof GoogleAuthorizationExpired&&!signal.aborted){
+          this.expired=true;
+          await this.vault.clear();
+        }
+        throw error;
+      }
+    });
+  }
+  private async collect(client:GoogleDesktopClient,credentials:{accessToken:string;refreshToken:string},signal:AbortSignal){
+    signal.throwIfAborted();
+    const now=this.now();
+    const syncSignal=AbortSignal.any([signal,AbortSignal.timeout(90_000)]);
+    const events=await fetchGooglePrimaryCalendar(credentials.accessToken,now,syncSignal,this.transport);
+    signal.throwIfAborted();
+    const saved={clientKey:googleClientKey(client),refreshToken:credentials.refreshToken,syncedAt:now.toISOString(),events};
+    await this.vault.save(saved);
+    signal.throwIfAborted();
+    this.expired=false;
+    return this.snapshot(saved);
+  }
+  disconnect(){
+    if(this.disconnecting)return this.disconnecting;
+    this.active?.abort();
+    const running=this.pending;
+    this.disconnecting=(async()=>{
+      await running?.catch(()=>undefined);
+      await this.vault.clear();
+      this.expired=false;
+      return this.snapshot(null);
+    })().finally(()=>{this.disconnecting=null;});
+    return this.disconnecting;
+  }
+  cancel(){this.active?.abort();}
+  async cancelAndRead(){
+    this.cancel();
+    await this.pending?.catch(()=>undefined);
+    return this.status();
+  }
+}
