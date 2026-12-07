@@ -81,11 +81,14 @@ export function createSjtuCanvasAccount(
     return rotated;
   }
 
-  function read<T>(principal: CanvasAppPrincipal | null, validate: () => (api: CanvasApi) => Promise<T>) {
+  function read<T>(principal: CanvasAppPrincipal | null, validate: () => (api: CanvasApi) => Promise<T>, expectedUserId?: number) {
     return perform(principal, async accountId => {
       const operation = validate();
       let grant = await vault.load(accountId);
       if (!grant) throw new CanvasAccountError("not_connected");
+      if (expectedUserId !== undefined && expectedUserId !== grant.canvasUserId) {
+        throw new CanvasAccountError("account_mismatch");
+      }
       const refreshed = grant.expiresAt <= now() + REFRESH_MARGIN;
       if (refreshed) grant = await refresh(accountId, grant);
       try {
@@ -125,15 +128,16 @@ export function createSjtuCanvasAccount(
         return { connected: grant !== null, canvasUserId: grant?.canvasUserId ?? null };
       }),
 
-    courses: (principal: CanvasAppPrincipal | null) => read(principal, () => api => api.listCourses()),
+    courses: (principal: CanvasAppPrincipal | null, expectedUserId?: number) =>
+      read(principal, () => api => api.listCourses(), expectedUserId),
 
-    assignments: (principal: CanvasAppPrincipal | null, id: unknown) =>
+    assignments: (principal: CanvasAppPrincipal | null, id: unknown, expectedUserId?: number) =>
       read(principal, () => {
         const course = courseId(id);
         return api => api.listAssignments(course);
-      }),
+      }, expectedUserId),
 
-    events: (principal: CanvasAppPrincipal | null, id: unknown, start: string, end: string) =>
+    events: (principal: CanvasAppPrincipal | null, id: unknown, start: string, end: string, expectedUserId?: number) =>
       read(principal, () => {
         // Runtime callers may not be TypeScript and must not trigger refresh/read on invalid windows.
         const utcDay = (v: unknown) => {
@@ -148,12 +152,15 @@ export function createSjtuCanvasAccount(
         if (span < 0 || span > 200 * 86_400_000) throw new CanvasAccountError("invalid_request");
         const course = courseId(id);
         return api => api.listCalendarEvents(course, start, end);
-      }),
+      }, expectedUserId),
 
-    disconnect: (principal: CanvasAppPrincipal | null) =>
+    disconnect: (principal: CanvasAppPrincipal | null, expectedUserId?: number) =>
       perform(principal, async accountId => {
-        oauth.cancel(accountId);
         let grant = await vault.load(accountId);
+        if (grant && expectedUserId !== undefined && expectedUserId !== grant.canvasUserId) {
+          throw new CanvasAccountError("account_mismatch");
+        }
+        oauth.cancel(accountId);
         if (grant) {
           const refreshed = grant.expiresAt <= now() + REFRESH_MARGIN;
           if (refreshed) grant = await refresh(accountId, grant);

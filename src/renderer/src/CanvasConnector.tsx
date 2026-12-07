@@ -79,6 +79,32 @@ export default function CanvasConnector({ onTasksChanged }: { onTasksChanged: ()
     }
   }
 
+  async function managed(action: "open" | "verify"): Promise<void> {
+    if (loading) return;
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      if (action === "open") {
+        await window.desktop.canvas.openManaged();
+        setNotice("在浏览器使用同一 Study Anchor 账号完成授权，再回到这里验证。");
+      } else {
+        const result = await window.desktop.canvas.verifyManaged();
+        setStatus(result.status);
+        setCourses(result.courses);
+        setCourseSettings(await window.desktop.canvas.courseSettings());
+        setCourseId(null);
+        setAssignments([]);
+        setShowReconnect(false);
+        setNotice("学校授权已验证，正在同步课程作业和日历。");
+      }
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function syncNow(): Promise<void> {
     setLoading(true);
     setError("");
@@ -128,18 +154,21 @@ export default function CanvasConnector({ onTasksChanged }: { onTasksChanged: ()
   }
 
   async function disconnect(): Promise<void> {
-    if (!window.confirm("断开 Canvas 并删除本机加密保存的个人 Token？已同步的本地任务和日历缓存将保留，但断开后不显示其他账号的日历。")) return;
+    const official = status.mode === "sjtu-managed-oauth";
+    const question = official ? "撤销 Study Anchor 的 Canvas 授权并断开？不会退出 Canvas 网页，已同步的本地任务会保留。"
+      : "断开 Canvas 并删除本机加密保存的个人 Token？已同步的本地任务会保留。";
+    if (!window.confirm(question)) return;
     setLoading(true);
     setError("");
     try {
       await window.desktop.canvas.disconnect();
-      setStatus(disconnected);
+      setStatus({ ...disconnected, managedAvailable: status.managedAvailable });
       setCourseSettings([]);
       setCourses([]);
       setAssignments([]);
       setToken("");setShowReconnect(false);
       setCourseId(null);
-      setNotice("Canvas 已断开，本机加密 Token 已删除。本地已同步任务仍在。");
+      setNotice(official ? "学校授权已撤销，本地已同步任务仍在。" : "Canvas 已断开，本机加密 Token 已删除。本地已同步任务仍在。");
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -173,9 +202,20 @@ export default function CanvasConnector({ onTasksChanged }: { onTasksChanged: ()
         <section className="panel connector-settings">
           <div className="eyebrow">CONNECTION</div>
           <h2>连接设置</h2>
+          {status.managedAvailable && status.mode !== "developer-local-token" &&
+            (!status.connected || syncStatus?.failureKind === "authentication") && (
+              <div className="button-row">
+                <button className="primary-button" disabled={loading} onClick={() => void managed("open")}>
+                  在浏览器授权交大 Canvas
+                </button>
+                <button className="secondary-button" disabled={loading} onClick={() => void managed("verify")}>
+                  已授权，验证并同步
+                </button>
+              </div>
+            )}
           {status.connected && !showReconnect ? (
             <>
-              <p className="help-text">连接方式：开发者个人 Token（系统加密保存）</p>
+              <p className="help-text">连接方式：{status.mode === "sjtu-managed-oauth" ? "交大 Canvas 学校授权" : "开发者个人 Token（系统加密保存）"}</p>
               <p className="connector-host">{status.baseUrl}</p>
               <p className="help-text">运行中每 30 分钟检查同步一次；关闭应用后不保证继续同步。</p>
               <div className="button-row">
@@ -183,18 +223,18 @@ export default function CanvasConnector({ onTasksChanged }: { onTasksChanged: ()
                   {loading || syncStatus?.running ? "同步中…" : "立即同步所有课程"}
                 </button>
                 <button className="secondary-button" disabled={loading} onClick={() => void disconnect()}>
-                  断开并删除 Token
+                  {status.mode === "sjtu-managed-oauth" ? "撤销授权并断开" : "断开并删除 Token"}
                 </button>
               </div>
               <div className="runtime-line"><span>上次成功同步</span><strong>{dateText(syncStatus?.lastSuccess ?? null)}</strong></div>
               {syncStatus?.lastError && <p className="error-message" role="status">{syncStatus.lastError}</p>}
-              {syncStatus?.failureKind==="authentication" && <button type="button" className="primary-button"
+              {status.mode === "developer-local-token" && syncStatus?.failureKind==="authentication" && <button type="button" className="primary-button"
                 disabled={loading} onClick={()=>{setToken("");setShowReconnect(true);}}>
                 使用新的个人 Token 重新授权
               </button>}
             </>
           ) : (
-            <form className="connector-form" onSubmit={(event) => void connect(event)}>
+            !status.managedAvailable || showReconnect ? <form className="connector-form" onSubmit={(event) => void connect(event)}>
               <label>Canvas 实例地址
                 <input type="url" required maxLength={2048} value={baseUrl}
                   onChange={(event) => setBaseUrl(event.target.value)} />
@@ -209,7 +249,7 @@ export default function CanvasConnector({ onTasksChanged }: { onTasksChanged: ()
               {showReconnect&&<button className="secondary-button" type="button" disabled={loading}
                 onClick={()=>{setShowReconnect(false);setToken("");}}>取消重新授权</button>}
               {showReconnect&&<p className="privacy-note">旧课程和任务保持不变；验证新 Token 的课程和身份均成功后才替换加密凭据。不会把个人 Token 分享给小组成员。</p>}
-            </form>
+            </form> : <p className="help-text">当前使用学校授权入口，不需要也不接受 Canvas 个人 Token。</p>
           )}
         </section>
         <section className="panel connector-courses">

@@ -1,6 +1,6 @@
 # PRD V1.0 P0：交大 Canvas OAuth 服务端准备
 
-对应 INT-01。目前实现并验证了服务端授权与只读接口；**没有部署、没有启用 Electron OAuth，也没有读真实账号**。原个人 Token 路径仍是独立的开发验证，不能当作正式授权。
+对应 INT-01。目前实现了托管模式下的服务端授权、只读接口与 Electron 接入；**未部署，默认关闭，未读真实账号**。原个人 Token 路径仍是独立的开发验证，不能当作正式授权。
 
 ## 权限与凭据
 
@@ -24,6 +24,13 @@
 
 `server/canvas/sjtu-account.ts` 将授权绑定到已认证的 Study Anchor 账号及发起授权的浏览器会话，通过宿主提供的加密凭据库持久化 Canvas 授权。同一账号的操作在单进程内串行；读请求即将过期时刷新，或在首次收到 401 后刷新并重试一次。授权账号 ID 来自 Canvas 的换令牌响应，不需额外访问用户资料 API。课程、作业和日历只按原端点分页；返回经过筛选的业务数据。撤权成功才清除授权，撤权暂时失败时可重试。
 
-`server/canvas/sjtu-http.ts` 提供可挂载的标准 Request → Response 接口，固定部署路径和 HTTPS 来源，不自带监听、认证或部署。浏览器同源表单 POST `/integrations/canvas/begin`，由宿主的认证浏览器会话完成 GET `/integrations/canvas/callback`；结果跳到没有查询参数的 `complete` 或 `incomplete` 页面（由宿主提供）。桌面主进程只访问该宿主的 `status`、`courses`、`assignments?courseId=…`、`events?courseId=…&start=…&end=…` 和 POST `disconnect`。宿主需验证桌面会话与浏览器会话属于同一应用账号，拒绝伪造用户标识，限制请求体大小和速率，不记录回调查询、凭据或授权标头。浏览器端需使用适合 OAuth 顶层 GET 回调的安全会话 Cookie。桌面不接收 Canvas 密钥、令牌或回调代码。
+`server/canvas/sjtu-http.ts` 提供可挂载的标准 Request → Response 接口，固定部署路径和 HTTPS 来源，不自带监听、认证或部署。浏览器同源表单 POST `/integrations/canvas/begin`，由宿主的认证浏览器会话完成 GET `/integrations/canvas/callback`；结果跳到没有查询参数的 `complete` 或 `incomplete` 页面。桌面主进程只访问该宿主的 `status`、`courses`、`assignments?courseId=…`、`events?courseId=…&start=…&end=…` 和 POST `disconnect`。状态查询以外的桌面操作附带已验证的 `canvasUserId`，服务端用当前授权再次检查身份，不一致时不读数据也不撤销其他账号。宿主需验证桌面会话与浏览器会话属于同一应用账号，拒绝伪造用户标识，限制请求体大小和速率，不记录回调查询、凭据或授权标头。浏览器端需使用适合 OAuth 顶层 GET 回调的安全会话 Cookie。桌面不接收 Canvas 密钥、令牌或回调代码。
 
-下一步接入 Electron 主进程、浏览器发起页面和本地同步；正式启用仍须学校批准、实际宿主和真实验收。假数据测试不代表真实授权已通过。分页约束基于 [Canvas 官方分页协议](https://developerdocs.instructure.com/services/canvas/basics/file.pagination)。
+正式启用仍须学校批准、实际宿主和真实验收。假数据测试不代表真实授权已通过。分页约束基于 [Canvas 官方分页协议](https://developerdocs.instructure.com/services/canvas/basics/file.pagination)。
+
+## Electron 托管模式
+
+- 只有部署方同时给 Electron 主进程提供 `STUDY_ANCHOR_CANVAS_GATEWAY_ORIGIN`（精确的 HTTPS 来源，不带路径）和 `STUDY_ANCHOR_CANVAS_GATEWAY_BEARER`（宿主为当前账号签发且只限 Canvas 网关的短时凭据）才显示学校授权入口。**不要把 Canvas Token、Supabase JWT、校方 Developer Key 或普通团队令牌放在此处。** 构建不自带配置或凭据，环境变量中的凭据被读取后立即删除；不会传给网页、渲染进程、网址或同步数据。
+- 桌面打开固定的 `/integrations/canvas/connect` 浏览器页面。宿主负责浏览器登录以及可信的浏览器/桌面账号映射。用户在浏览器确认，再回到桌面点“已授权，验证并同步”，读取该桌面凭据对应的账号和课程，通过后才开启当次应用会话的同步。重启要重新点验证；学校 OAuth 授权仍存在服务器，不需要每次重复授权。托管凭据的签发与续期由宿主负责，这不是通用客户端登录。
+- 已连个人开发 Token 时先主动断开，两个来源不会混用；托管连接失败时也不会降级到个人 Token。断开先撤销当前授权才清除本机连接状态，不会删除本地任务或退出学校网页会话。
+- 合成测试绑定真实的 HTTP 契约与本地同步，涵盖固定浏览器入口、课程身份、任务重复同步、跨账号变化、撤销及不可信数据拒收。真实浏览器、凭据宿主、校方审批以及 Windows/macOS 跨端验收仍待统一执行。

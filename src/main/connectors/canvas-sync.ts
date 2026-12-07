@@ -1,6 +1,9 @@
 import type { CanvasAutoSyncSummary, CanvasCourseSetting } from "../../shared/canvas-model";
 import { LocalStore } from "../local-store";
-import { CanvasApi } from "./canvas-api";
+import type { CanvasApi } from "./canvas-api";
+
+export type CanvasReadSource = Pick<CanvasApi,
+  "origin" | "getCurrentUserId" | "listCourses" | "listAssignments" | "listCalendarEvents">;
 import { canvasFailureKind,canvasFailureHelp } from "./canvas-failure";
 import { FixedCalendarStore } from "../fixed-calendar-store";
 
@@ -36,7 +39,7 @@ export class CanvasSyncService {
 
   constructor(
     private readonly store: LocalStore,
-    private readonly apiFactory: () => Promise<CanvasApi | null>,
+    private readonly apiFactory: () => Promise<CanvasReadSource | null>,
     private readonly notify: () => void = () => {},
     private readonly calendar?:FixedCalendarStore,
   ) {}
@@ -104,6 +107,7 @@ export class CanvasSyncService {
   }
 
   async setCourseEnabled(courseId: number, enabled: boolean): Promise<void> {
+    const generation = this.generation;
     if (!Number.isSafeInteger(courseId) || courseId < 1 || typeof enabled !== "boolean") {
       throw new Error("Invalid Canvas course synchronization setting");
     }
@@ -114,6 +118,7 @@ export class CanvasSyncService {
     if (!courses.some((course) => course.id === courseId)) {
       throw new Error("This Canvas course is not currently accessible");
     }
+    if (generation !== this.generation) throw new Error("Canvas 连接已变化，请重试。");
     this.store.setCanvasCourseEnabled(api.origin, accountId, courseId, enabled);
   }
 
