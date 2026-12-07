@@ -1696,6 +1696,14 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return campusMail().list();
   });
+  handle(IPC_CHANNELS.mailFolders, async (event) => {
+    requireTrustedSender(event);
+    return campusMail().discoverFolders();
+  });
+  handle(IPC_CHANNELS.mailFolderPreview, async (event, id: unknown) => {
+    requireTrustedSender(event);
+    return campusMail().previewFolder(id);
+  });
   handle(IPC_CHANNELS.mailReadBody, async (event, record: unknown) => {
     requireTrustedSender(event);
     return campusMail().readApprovedBody(record as import("../shared/mail-model").MailRecord);

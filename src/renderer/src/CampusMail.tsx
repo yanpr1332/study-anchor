@@ -3,6 +3,7 @@ import { replyAddress, MAIL_ATTACHMENT_MAX_COUNT, MAIL_RECIPIENT_MAX_COUNT, type
 import {suggestedTaskTitle,type MailCandidate,type MailCandidateAction,type ReviewedMailTask} from "../../shared/mail-candidates";
 import type {MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import MailCalendarCandidateForm from "./MailCalendarCandidateForm";
+import MailFolderPanel from "./MailFolderPanel";
 import MailAIReviewPanel from "./MailAIReviewPanel";
 import MailAIReplyPanel from "./MailAIReplyPanel";
 import MailSubmissionHistory,{mailSubmissionLabel} from "./MailSubmissionHistory";
@@ -421,9 +422,10 @@ export default function CampusMail({searchHit}:{
                 <small className="mail-candidate">可能包含待办事项 · 尚未自动创建任务</small>}
             </li>;})}</ul>
           ) : <p className="empty-state">{status.connected ? "暂无最近的收件箱邮件头。" : "连接后在这里查看你邮箱中最近的邮件元数据。"}</p>}
-          <p className="privacy-note">仅 INBOX，最多保留 200 条邮件头；正文只在逐封确认后临时获取，切换页面或断开连接会清空显示；附件及其他文件夹不会下载，也不会标记邮件已读。</p>
+          <p className="privacy-note">仅 INBOX，最多保留 200 条邮件头；正文只在逐封确认后临时获取，切换页面或断开连接会清空显示；不下载附件，也不会标记邮件已读。其他文件夹只能在下方临时浏览。</p>
         </section>
       </div>
+      {status.connected && status.email && <MailFolderPanel key={status.email} />}
       {status.connected && <section className="panel mail-candidates">
         <div className="panel-heading"><div>
           <div className="eyebrow">REVIEWABLE TASK SUGGESTIONS</div>

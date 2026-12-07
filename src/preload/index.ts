@@ -32,7 +32,7 @@ import type {
 import type { CanvasAssignment, CanvasConnectionStatus, CanvasCourse, CanvasPersonalTokenInput, CanvasImportResult, CanvasSyncResult, CanvasAutoSyncSummary, CanvasCourseSetting } from "../shared/canvas-model";
 
 import type {
-  CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState,
+  CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState, MailFolderChoice, MailFolderHeader,
   MailDraftSaveInput, MailSavedDraft, MailConfirmResult, MailSubmission, MailReconcileChoice,
 } from "../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../shared/mail-ai";
@@ -156,6 +156,8 @@ const desktopApi = Object.freeze({
     connect: (input: CampusMailConnectInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailConnect, input) as Promise<MailSyncState>,
     list: () => ipcRenderer.invoke(IPC_CHANNELS.mailList) as Promise<MailRecord[]>,
+    folders: () => ipcRenderer.invoke(IPC_CHANNELS.mailFolders) as Promise<MailFolderChoice[]>,
+    previewFolder: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.mailFolderPreview, id) as Promise<MailFolderHeader[]>,
     readBody: (record: MailRecord) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailReadBody, record) as Promise<string>,
     deriveDraft: (mode:"reply-all"|"forward",record:MailRecord) =>
