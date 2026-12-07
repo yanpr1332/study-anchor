@@ -348,3 +348,4 @@
 - **MAIL-05/09（单封邮件 AI 回复草稿）**：原文读取、选段外发与发送邮件三道独立确认，模型只返回可编辑正文。见 [134](../w5/134_P0_CAMPUS_MAIL_AI_REPLY_DRAFT.md)。
 - **MAIL-08（发送结果和防误重发）**：明确 SMTP 应答、Message-ID 和主机加密防重记录，结果不明须人工核对再走发送确认。见 [135](../w5/135_P0_CAMPUS_MAIL_SMTP_OUTCOME.md)。
 - **MAIL-07（监督核对收件、抄送、密送）**：人工填写、分组确认、仅信封携带密送地址、兼容草稿和未决投递防重。见 [136](../w5/136_P0_CAMPUS_MAIL_REVIEWED_RECIPIENTS.md)。
+- **P0 发布证据**：新增独立 PRD V1.0 15 条 E2E 清单，CI、双平台和正式测试账号证据不能互换。见 [137](../w5/137_P0_RELEASE_EVIDENCE.md)。
