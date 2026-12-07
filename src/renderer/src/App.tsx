@@ -92,21 +92,60 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
 
   useEffect(() => {
     if (phase !== "running") return;
-    const tick = () => {
-      const seconds = Math.max(0, Math.ceil((deadline.current - Date.now()) / 1000));
+    let active=true, checking=false;
+    const finishAt=(epoch:number)=>{
+      finishedAtRef.current=new Date(epoch).toISOString();
+      setRemaining(0);setPhase("finished");
+    };
+    const check=async()=>{
+      if(checking||!active||guardMode==="off")return;
+      checking=true;
+      try{
+        const status=await window.desktop.focus.guardStatus();
+        if(!active)return;
+        setGuardStatus(status);
+        const release=status.lastRelease;
+        if(status.active)return;
+        if(release?.sessionId===sessionId.current && release?.reason==="expired"){
+          finishAt(Math.min(deadline.current,Date.parse(release.at)));
+          return;
+        }
+        // Use Main's release time. A sleep/wake renderer check can arrive much later.
+        const releasedAt=Math.max(Date.parse(startedAtRef.current ?? "1970-01-01"),
+          release?.sessionId===sessionId.current&&release?.at?Date.parse(release.at):Date.now());
+        setRemaining(Math.min(plannedMinutes*60,Math.max(1,Math.ceil((deadline.current-releasedAt)/1000))));
+        finishedAtRef.current=new Date(releasedAt).toISOString();
+        protectedPause.current=true;
+        setPhase("paused");
+        setError(release?.reason==="unavailable"
+          ?"前台检测不可用，已解除全屏保护并暂停计时。"
+          :"专注窗口保护已退出，计时已暂停，可结束并记录。");
+      }catch{
+        if(active){
+          setGuardStatus(null);
+          setRemaining(Math.max(1,Math.ceil((deadline.current-Date.now())/1000)));
+          protectedPause.current=true;
+          setPhase("paused");
+          setError("无法确认保护状态，已暂停计时。必要时可用 Ctrl/Cmd+Shift+F12 退出。");
+          void window.desktop.focus.guardStop().catch(()=>{});
+        }
+      }finally{checking=false;}
+    };
+    const tick=()=>{
+      const seconds=Math.max(0,Math.ceil((deadline.current-Date.now())/1000));
       setRemaining(seconds);
-      if (seconds === 0) {
-        // Record the countdown endpoint instead of the eventual save-click time.
-        finishedAtRef.current ??= new Date(deadline.current).toISOString();
-        setPhase("finished");
-        void window.desktop.focus.guardStop().then(setGuardStatus)
-          .catch(()=>setGuardStatus(null));
+      if(seconds===0){
+        if(guardMode==="off")finishAt(deadline.current);
+        else void check();
       }
     };
-    tick();
-    const handle = setInterval(tick, 500);
-    return () => clearInterval(handle);
-  }, [phase]);
+    tick();void check();
+    const handle=setInterval(tick,500);
+    const poll=guardMode==="off"?undefined:setInterval(()=>void check(),2000);
+    return ()=>{active=false;clearInterval(handle);if(poll)clearInterval(poll);};
+  }, [phase,guardMode,plannedMinutes]);
+
+  useEffect(()=>()=>{void window.desktop.focus.guardStop().catch(()=>{});},[]);
 
   function reset(): void {
     void window.desktop.focus.guardStop().then(setGuardStatus)
@@ -133,6 +172,7 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
     setStarting(true);
     try {
       const id=sessionId.current??crypto.randomUUID();
+      let nativeEnd:number|undefined;
       if(guardMode!=="off"){
         const names=appNames.split(/[,\n]/).map(x=>x.trim()).filter(Boolean);
         const status=await window.desktop.focus.guardStart({
@@ -140,17 +180,19 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
           mode:guardMode,listMode,appNames:names,
         });
         setGuardStatus(status);
+        if(status.endsAt)nativeEnd=Date.parse(status.endsAt);
       }
       if (phase === "idle") {
         sessionId.current=id;
-        startedAtRef.current=new Date().toISOString();
+        startedAtRef.current=new Date(nativeEnd===undefined?Date.now():nativeEnd-plannedMinutes*60_000).toISOString();
         finishedAtRef.current=null;
         setRemaining(plannedMinutes*60);
-        deadline.current=Date.now()+plannedMinutes*60_000;
+        deadline.current=nativeEnd??Date.now()+plannedMinutes*60_000;
       }else if(phase==="paused"){
-        deadline.current=Date.now()+remaining*1000;
+        deadline.current=nativeEnd??Date.now()+remaining*1000;
       }
       protectedPause.current=false;
+      finishedAtRef.current=null;
       setPhase("running");
     }catch(e){setError(errorMessage(e));}
     finally{setStarting(false);}
@@ -160,31 +202,45 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
     protectedPause.current=reason==="protection";
     void window.desktop.focus.guardStop().then(setGuardStatus)
       .catch(()=>setGuardStatus(null));
-    setRemaining(Math.max(0, Math.ceil((deadline.current - Date.now()) / 1000)));
+    const floor=guardMode==="off"?0:1;
+    setRemaining(Math.max(floor, Math.ceil((deadline.current - Date.now()) / 1000)));
     setPhase("paused");
   }
 
   async function finish(): Promise<void> {
     if (!sessionId.current || saving) return;
-    void window.desktop.focus.guardStop().then(setGuardStatus)
-      .catch(()=>setGuardStatus(null));
-    const left = phase === "running"
-      ? Math.max(0, Math.ceil((deadline.current - Date.now()) / 1000))
-      : remaining;
     setSaving(true);
     setError("");
     try {
+      let endedAt=finishedAtRef.current ?? new Date().toISOString();
+      let left = phase === "running"
+        ? Math.max(0, Math.ceil((deadline.current-Date.now())/1000))
+        : remaining;
+      let protectionExit=protectedPause.current;
+      if(phase==="running"&&guardMode!=="off"){
+        // Main is the authority on whether protection expired or released early.
+        const status=await window.desktop.focus.guardStop();
+        setGuardStatus(status);
+        const release=status.lastRelease;
+        if(release?.sessionId===sessionId.current){
+          const releaseTime=Math.max(Date.parse(release.at),Date.parse(startedAtRef.current??endedAt));
+          endedAt=new Date(releaseTime).toISOString();
+          left=release.reason==="expired"?0:Math.min(plannedMinutes*60,Math.max(1,Math.ceil((deadline.current-releaseTime)/1000)));
+          protectionExit=release.reason!=="manual";
+        }else{
+          left=Math.max(1,left);
+          protectionExit=true;
+        }
+      }
       await window.desktop.focus.finish({
         sessionId: sessionId.current,
         plannedMinutes,
         elapsedSeconds: plannedMinutes * 60 - left,
         title: focusTitle,
         ...(taskId?{taskId}:{}),
-        ...(left>0?{earlyExit:protectedPause.current?"protection" as const:"manual" as const}:{}),
+        ...(left>0?{earlyExit:protectionExit?"protection" as const:"manual" as const}:{}),
         startedAt: startedAtRef.current ?? undefined,
-        endedAt: phase === "finished"
-          ? (finishedAtRef.current ?? new Date(deadline.current).toISOString())
-          : new Date().toISOString(),
+        endedAt,
       });
       await onSaved();
       reset();
@@ -194,29 +250,6 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
       setSaving(false);
     }
   }
-
-  useEffect(()=>{
-    if(phase==="idle"||guardMode==="off")return;
-    let active=true;
-    const check=()=>{
-      void window.desktop.focus.guardStatus().then(status=>{
-        if(!active)return;
-        setGuardStatus(status);
-        if(phase==="running"&&!status.active&&
-          deadline.current>Date.now()&&remaining>0){
-          // External emergency shortcut or timeout: never silently claim a
-          // still-enforced protected session.
-          setRemaining(Math.max(0,Math.ceil((deadline.current-Date.now())/1000)));
-          protectedPause.current=true;
-          setPhase("paused");
-          setError("专注窗口保护已退出，计时已暂停，可结束并记录。");
-        }
-      }).catch(()=>{if(active)setGuardStatus(null);});
-    };
-    check();
-    const interval=setInterval(check,2500);
-    return ()=>{active=false;clearInterval(interval);};
-  },[phase,guardMode]);
 
   const mm = String(Math.floor(remaining / 60)).padStart(2, "0");
   const ss = String(remaining % 60).padStart(2, "0");
@@ -270,10 +303,10 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
       {guardMode!=="off"&&<p className="privacy-note">
         这是可随时退出的本机辅助保护，不会结束别的程序或阻止系统设置/恢复。
         全屏模式不是不可绕过的系统封锁。紧急退出：Ctrl/Cmd+Shift+F12，或下方按钮。
-        在 Windows/macOS 缺少相关授权时，前台检测会明确降级为不可用。
+        全屏保护需要逐次确认。若缺少检测权限则不会进入或继续全屏；提醒模式仍可仅计时。
       </p>}
       {guardStatus?.active&&<div role="status" className="connector-notice">
-        专注保护已启动 · 前台检测：{guardStatus.monitor==="available"?"可用":
+        专注保护请求 · 前台检测：{guardStatus.monitor==="available"?"可用":
         guardStatus.monitor==="unavailable"?"不可用":"检测中"}。
         {guardStatus.foregroundApp&&<span>当前应用：{guardStatus.foregroundApp}。</span>}
         {guardStatus.distraction?" 检测到名单偏离。":""}
@@ -315,11 +348,11 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
         {phase === "paused" && <button className="primary-button" disabled={starting} onClick={()=>void begin()}>继续计时</button>}
         {phase === "finished" && <span className="success-text">计时完成，可以保存并领取积分</span>}
         {phase !== "idle" && (
-          <button className={phase === "finished" ? "primary-button" : "secondary-button"} disabled={saving} onClick={() => void finish()}>
+          <button className={phase === "finished" ? "primary-button" : "secondary-button"} disabled={saving||starting} onClick={() => void finish()}>
             {saving ? "保存中…" : phase === "finished" ? "记录完成" : "结束并记录"}
           </button>
         )}
-        {phase !== "idle" && <button className="ghost-button" disabled={saving} onClick={reset}>取消本次</button>}
+        {phase !== "idle" && <button className="ghost-button" disabled={saving||starting} onClick={reset}>取消本次</button>}
       </div>
       {error && <p className="error-message" role="alert">{error}</p>}
       <p className="privacy-note">计时、标题和实际起止时间仅保存在本机。暂停时间包含在日历时段中，但不计入有效专注分钟。历史估算时间不自动写入日历。提醒和全屏窗口不会拦截其他应用或网站，程序退出后立即解除，不会自动恢复限制。</p>
