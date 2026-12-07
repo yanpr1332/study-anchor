@@ -574,7 +574,7 @@ export default function CampusMail({searchHit}:{
           ))}</ul>
         ) : <p className="empty-state">暂无待处理的邮件任务候选。</p>}
       </section>}
-      {aiAllowed && <MailAIReviewPanel key={status.email} messages={messages} onLocate={record=>{
+      {aiAllowed && <MailAIReviewPanel key={status.email} messages={messages} onUseReply={startReply} onLocate={record=>{
         const target=document.getElementById(inboxAnchor(record));
         target?.scrollIntoView({block:"center"});
         target?.focus({preventScroll:true});
