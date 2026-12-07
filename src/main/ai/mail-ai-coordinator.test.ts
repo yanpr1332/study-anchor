@@ -196,3 +196,48 @@ describe("Alpha 01 mail AI user consent and source-safe task creation",()=>{
     expect(f.store.listTasks()).toHaveLength(0);
   });
 });
+
+describe("explicit mail summaries and source provenance",()=>{
+  const selectionWithTriage={...selection,includeTriage:true};
+  function response() {
+    return {text:JSON.stringify({items:[{
+      uid:13,uidValidity:5,kind:"coursework",title:"Write lab report",dueDate:"2026-12-05",reason:"Date in subject",
+      triage:{summary:"Lab report deadline was announced",importance:"normal",category:"course"},
+    }]}),model:"gpt-4.1-mini",usage:{inputTokens:80,outputTokens:20},createdAt:"2026-11-25T11:00:00Z"};
+  }
+  it("returns an authoritative source for summaries without reading bodies or writing records",async()=>{
+    const f=fixture();
+    const preview=await f.coordinator.prepare(selectionWithTriage);
+    expect(preview.prompt).toContain('"triage"');
+    expect(f.readBody).not.toHaveBeenCalled();
+    expect(f.confirm).not.toHaveBeenCalled();
+    f.confirm.mockResolvedValueOnce(response());
+    const result=await f.coordinator.confirm(id);
+    expect(result.items[0]).toMatchObject({
+      source:{basis:"headers",account:row.account,receivedAt:row.receivedAt},
+      subject:row.subject,taskAvailable:true,
+      triage:{summary:"Lab report deadline was announced",importance:"normal",category:"course"},
+    });
+    expect(f.store.listTasks()).toHaveLength(0);
+    expect(f.store.mailCandidateDecisions(account)).toHaveLength(0);
+  });
+  it("can summarize handled mail without being allowed to recreate a task",async()=>{
+    const f=fixture();
+    f.store.reviewMailCandidate(row,"ignore");
+    await f.coordinator.prepare({...selectionWithTriage,includeBodies:true});
+    f.confirm.mockResolvedValueOnce(response());
+    const result=await f.coordinator.confirm(id);
+    expect(result.items[0]).toMatchObject({taskAvailable:false,source:{basis:"excerpt"}});
+    await expect(f.coordinator.apply(apply(result.reviewId))).rejects.toThrow("reviewed");
+    expect(f.store.listTasks()).toHaveLength(0);
+  });
+  it("does not return a summary once the selected account or header changes",async()=>{
+    const f=fixture();
+    await f.coordinator.prepare(selectionWithTriage);
+    f.confirm.mockImplementationOnce(async()=>{
+      f.setHeaders([{...row,account:"other@sjtu.edu.cn"}]);
+      return response();
+    });
+    await expect(f.coordinator.confirm(id)).rejects.toThrow("changed");
+  });
+});

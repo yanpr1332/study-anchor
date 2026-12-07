@@ -3,11 +3,22 @@ import {parseCreateTask} from "./local-model";
 
 export type MailAIKind="coursework"|"deadline"|"event"|"none";
 export interface MailAIRef {uid:number;uidValidity:number;}
-export interface MailAISelection {sources:MailAIRef[];includeBodies?:boolean;}
+export interface MailAISelection {sources:MailAIRef[];includeBodies?:boolean; includeTriage?:boolean;}
+export const MAIL_TRIAGE_IMPORTANCE = ["high","normal","unclear"] as const;
+export const MAIL_TRIAGE_CATEGORY = ["course","administration","event","personal","other"] as const;
+export const MAIL_TRIAGE_SUMMARY_MAX = 100;
+export interface MailTriage {
+  summary:string;
+  importance:typeof MAIL_TRIAGE_IMPORTANCE[number];
+  category:typeof MAIL_TRIAGE_CATEGORY[number];
+}
 export interface MailAIProposal extends MailAIRef {
   kind:MailAIKind;title:string;dueDate:string|null;reason:string;
   /** Displays data from the current authorized local mail header. */
   subject:string;
+  triage?:MailTriage;
+  taskAvailable?:boolean;
+  source?:{account:string;receivedAt:string;basis:"headers"|"excerpt"};
 }
 export interface MailAIReview {
   reviewId:string;expiresAt:string;model:string;
@@ -35,10 +46,13 @@ export function mailAIKey(ref:MailAIRef):string{
   return ref.uidValidity+":"+ref.uid;
 }
 export function parseMailAISelection(input:unknown):MailAISelection{
+  if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid mail AI selection");
   const incoming=input as Record<string,unknown>;
-  const value=exact(input,("includeBodies" in incoming)?["sources","includeBodies"]:["sources"]);
-  if(value.includeBodies!==undefined&&typeof value.includeBodies!=="boolean")
-    throw Error("Mail body permission must be explicit boolean");
+  const value=exact(input,["sources",...["includeBodies","includeTriage"].filter(k=>Object.hasOwn(incoming,k))]);
+  for(const key of ["includeBodies","includeTriage"]){
+    if(Object.hasOwn(value,key)&&typeof value[key]!=="boolean")
+      throw Error("Mail AI preferences must be explicit booleans");
+  }
   if(!Array.isArray(value.sources)||value.sources.length<1||value.sources.length>3)
     throw Error("Select 1–3 mail headers explicitly");
   const sources=value.sources.map(item=>{
@@ -47,7 +61,8 @@ export function parseMailAISelection(input:unknown):MailAISelection{
   });
   if(new Set(sources.map(mailAIKey)).size!==sources.length)
     throw Error("Duplicate mail AI selection");
-  return {sources,...(value.includeBodies===true?{includeBodies:true}:{})};
+  return {sources,...(value.includeBodies===true?{includeBodies:true}:{}),
+    ...(value.includeTriage===true?{includeTriage:true}:{})};
 }
 export function parseMailAIApply(input:unknown):MailAIApply{
   const v=exact(input,["reviewId","uid","uidValidity","title","dueDate"]);
@@ -58,13 +73,25 @@ export function parseMailAIApply(input:unknown):MailAIApply{
     title:task.title,dueDate:task.dueDate};
 }
 
+function parseMailTriage(raw:unknown):MailTriage{
+  const value=exact(raw,["summary","category","importance"]);
+  const importance=MAIL_TRIAGE_IMPORTANCE.find(x=>x===value.importance);
+  const category=MAIL_TRIAGE_CATEGORY.find(x=>x===value.category);
+  if(!importance||!category||typeof value.summary!=="string"||!value.summary.trim()||
+    value.summary.length>MAIL_TRIAGE_SUMMARY_MAX||NO_CONTROL.test(value.summary)||
+    /[\u202a-\u202e\u2066-\u2069]|https?:\/\/|mailto:|www\.|<\/?[a-z]/iu.test(value.summary))
+    throw Error("Invalid AI mail summary or classification");
+  return {summary:value.summary.trim(),importance,category};
+}
+
 /** Mail subjects are untrusted hints. Model output must be strict JSON
  * with one item for each specifically authorized header. Dates are never
  * derived from mail sent_at; only verbatim ISO dates in the actual source
  * subject may appear as model-suggested deadlines. */
 export function parseMailAIAnswer(input:unknown,
-  selected:readonly {uid:number;uidValidity:number;subject:string;body?:string}[]):
-  Array<Pick<MailAIProposal,"uid"|"uidValidity"|"kind"|"title"|"dueDate"|"reason">>{
+  selected:readonly {uid:number;uidValidity:number;subject:string;body?:string}[],
+  includeTriage=false):
+  Array<Pick<MailAIProposal,"uid"|"uidValidity"|"kind"|"title"|"dueDate"|"reason"|"triage">>{
   if(typeof input!=="string"||input.length>8000)throw Error("Invalid AI mail answer");
   let raw:unknown;
   try{raw=JSON.parse(input);}catch{throw Error("AI mail answer must be strict JSON");}
@@ -74,7 +101,7 @@ export function parseMailAIAnswer(input:unknown,
   const byId=new Map(selected.map(item=>[mailAIKey(item),item]));
   const seen=new Set<string>();
   return data.items.map(item=>{
-    const o=exact(item,["uid","uidValidity","kind","title","dueDate","reason"]);
+    const o=exact(item,["uid","uidValidity","kind","title","dueDate","reason",...(includeTriage?["triage"]:[])]);
     const ref={uid:number(o.uid),uidValidity:number(o.uidValidity)};
     const key=mailAIKey(ref),mail=byId.get(key);
     if(!mail||seen.has(key))throw Error("AI cited an unapproved mail identity");
@@ -94,6 +121,6 @@ export function parseMailAIAnswer(input:unknown,
        !mail.body?.includes(task.dueDate))
       throw Error("AI invented an unsupported mail deadline");
     return {...ref,kind:o.kind,title:o.kind==="none"?"":task.title,
-      dueDate:task.dueDate,reason:o.reason};
+      dueDate:task.dueDate,reason:o.reason,...(includeTriage?{triage:parseMailTriage(o.triage)}:{})};
   });
 }

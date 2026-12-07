@@ -14,6 +14,10 @@ function candidateKey(item:MailRecord):string{
   return `${item.account}:${item.uidValidity}:${item.uid}:${item.receivedAt}`;
 }
 
+function inboxAnchor(item:MailRecord):string{
+  return "inbox-" + encodeURIComponent(candidateKey(item));
+}
+
 const initial: MailSyncState = {
   connected:false,email:null,running:false,lastAttempt:null,
   lastSuccess:null,lastError:null,messageCount:0,
@@ -434,8 +438,8 @@ export default function CampusMail({searchHit}:{
             <ul className="mail-list">{messages.map(item=>{
               const matched=searchHit?.account===status.email&&searchHit?.account===item.account&&
                 searchHit.uidValidity===item.uidValidity&&searchHit.uid===item.uid;
-              return <li key={`${item.account}:${item.uidValidity}:${item.uid}`}
-                data-global-search-target={matched||undefined} tabIndex={matched?-1:undefined}
+              return <li key={`${item.account}:${item.uidValidity}:${item.uid}`} id={inboxAnchor(item)}
+                data-global-search-target={matched||undefined} tabIndex={-1}
                 ref={matched?focusSearchTarget:undefined}>
               <strong>{item.subject}</strong>
               <div className="mail-meta"><span>发件人：{item.from}</span>
@@ -527,7 +531,11 @@ export default function CampusMail({searchHit}:{
           ))}</ul>
         ) : <p className="empty-state">暂无待处理的邮件任务候选。</p>}
       </section>}
-      {aiAllowed && <MailAIReviewPanel key={status.email} messages={messages}/>}
+      {aiAllowed && <MailAIReviewPanel key={status.email} messages={messages} onLocate={record=>{
+        const target=document.getElementById(inboxAnchor(record));
+        target?.scrollIntoView({block:"center"});
+        target?.focus({preventScroll:true});
+      }}/>}
       {status.connected && <section className="panel mail-compose">
         <div className="eyebrow">CONFIRMED SEND ONLY</div><h2>撰写、保存草稿与回复纯文本邮件</h2>
         <p className="privacy-note">最多保存 20 份仅在本机 OS 安全加密的草稿；支持重启恢复，断开邮箱后会清除。草稿不会自动上传或发送。</p>

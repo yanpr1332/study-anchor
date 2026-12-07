@@ -46,3 +46,28 @@ describe("explicit bounded mail AI inputs and output",()=>{
     ])expect(()=>parseMailAIApply(input)).toThrow();
   });
 });
+
+describe("optional structured mail triage",()=>{
+  const ref={uid:7,uidValidity:2,subject:"Course announcement"};
+  const base={uid:7,uidValidity:2,kind:"none",title:"",dueDate:null,reason:""};
+  const triage={summary:"Course announcement without a deadline",importance:"unclear",category:"course"};
+  const answer=(t:unknown)=>JSON.stringify({items:[{...base,triage:t}]});
+
+  it("must be explicitly selected and preserves account-bound mail IDs",()=>{
+    expect(parseMailAISelection({sources:[{uid:7,uidValidity:2}],includeTriage:true}).includeTriage).toBe(true);
+    expect(()=>parseMailAISelection({sources:[ref],includeTriage:"true"})).toThrow();
+    expect(()=>parseMailAISelection(null)).toThrow();
+    expect(()=>parseMailAIAnswer(answer(triage),[ref])).toThrow("Unexpected");
+    expect(parseMailAIAnswer(answer(triage),[ref],true)).toMatchObject([{uid:7,triage}]);
+  });
+
+  it("rejects missing summaries, extra instructions, URLs, categories and fabricated IDs",()=>{
+    expect(()=>parseMailAIAnswer(JSON.stringify({items:[base]}),[ref],true)).toThrow();
+    for(const bad of [{...triage,action:"send"}, {...triage,summary:"Open https://example.org"},
+      {...triage,summary:"bad control\u202e"}, {...triage,summary:"A".repeat(101)}, {...triage,summary:" "},
+      {...triage,importance:"urgent"} , {...triage,category:"execute"}]){
+      expect(()=>parseMailAIAnswer(answer(bad),[ref],true)).toThrow();
+    }
+    expect(()=>parseMailAIAnswer(answer(triage),[{...ref,uid:9}],true)).toThrow("unapproved");
+  });
+});

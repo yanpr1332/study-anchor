@@ -1,10 +1,13 @@
 import {useEffect,useState} from "react";
 import type {MailRecord} from "../../shared/mail-model";
 import type {AIPreview} from "../../shared/ai-model";
-import {mailAIKey,type MailAIRef,type MailAIReview} from "../../shared/mail-ai";
+import {mailAIKey,MAIL_TRIAGE_IMPORTANCE,MAIL_TRIAGE_CATEGORY,MAIL_TRIAGE_SUMMARY_MAX,
+  type MailAIRef,type MailAIReview,type MailTriage} from "../../shared/mail-ai";
 
-type Props={messages:MailRecord[]};
-type Draft={title:string;dueDate:string};
+type Props={messages:MailRecord[];onLocate:(record:MailRecord)=>void};
+type Draft={title:string;dueDate:string;triage?:MailTriage};
+const importanceLabel={high:"优先查看",normal:"常规",unclear:"无法判断"} as const;
+const categoryLabel={course:"课程",administration:"校务",event:"活动／会议",personal:"个人",other:"其他／待核对"} as const;
 function reason(error:unknown):string{
   return error instanceof Error?error.message:"邮件 AI 本次操作未完成";
 }
@@ -15,7 +18,7 @@ const kindLabel={
 
 /** Explicitly selected headers or individually selected messages' consented plain text.
  * Attachments, HTML, and other messages never enter the preview. */
-export default function MailAIReviewPanel({messages}:Props){
+export default function MailAIReviewPanel({messages,onLocate}:Props){
   const [configured,setConfigured]=useState(false);
   const [chosen,setChosen]=useState<MailAIRef[]>([]);
   const [includeBodies,setIncludeBodies]=useState(false);
@@ -54,7 +57,7 @@ export default function MailAIReviewPanel({messages}:Props){
           "IMAP 可能传输邮件 MIME 片段，但只提取纯文本供 AI 使用；附件和 HTML 不会作为 AI 输入，正文不存入数据库。下一步还会展示完整外发文本，需再次确认。"+
           "\n• "+titles+"\n确认本次授权读取正文？"))return;
       }
-      setPreview(await window.desktop.mail.aiPrepare({sources:chosen,includeBodies}));
+      setPreview(await window.desktop.mail.aiPrepare({sources:chosen,includeBodies,includeTriage:true}));
     }catch(e){setError(reason(e));}
     finally{setBusy(false);}
   }
@@ -65,10 +68,10 @@ export default function MailAIReviewPanel({messages}:Props){
       const result=await window.desktop.mail.aiConfirm(preview.approvalId);
       setReview(result);
       setEdits(Object.fromEntries(result.items.map(item=>[mailAIKey(item),{
-        title:item.title,dueDate:item.dueDate??"",
+        title:item.title,dueDate:item.dueDate??"",triage:item.triage,
       }])));
       setAccepted([]);
-      setNotice("AI 结果仅作为待核对候选，没有创建任务。请核对标题、截止日期和来源后再决定。");
+      setNotice("请核对摘要、重要性和分类。没有创建任务或修改邮箱。");
     }catch(e){setError(reason(e));}
     finally{setPreview(null);setBusy(false);}
   }
@@ -103,7 +106,7 @@ export default function MailAIReviewPanel({messages}:Props){
   }
   return <section className="panel mail-ai-review" aria-label="邮件 AI 授权分析">
     <div className="eyebrow">OPTIONAL MAIL AI · TWO-STEP CONSENT</div>
-    <h2>邮件 AI 识别 · 人工确认建任务</h2>
+    <h2>邮件 AI 摘要与分类 · 人工确认</h2>
     <p className="privacy-note">
       默认只使用邮件基本信息，不会自动读取正文或附件。你最多选择 3 封当前已同步的邮件；
       选择“包含正文”并明确授权后，才会读取这几封邮件的纯文本正文（限长，不把附件或 HTML 作为 AI 输入）。所有待发送内容都先完整预览，再二次确认后发往所选 AI 服务商。
@@ -161,21 +164,52 @@ export default function MailAIReviewPanel({messages}:Props){
     {review&&<div role="region" aria-label="人工核对 AI 邮件候选">
       <h3>AI 候选 · {review.items.length} 封</h3>
       <p className="privacy-note">模型：{review.model}；结果只保留在当前运行内存。
-        可编辑建议标题及日期，所有内容仍需人工确认。
+        可更正摘要、重要性、分类、建议标题和日期。更正只在本轮保留，不向模型发送。
         本轮候选有效至 {new Date(review.expiresAt).toLocaleString("zh-CN")}。
-        模型建议的截止日期只允许来自主题中明确存在的 YYYY-MM-DD；
+        模型建议的截止日期只允许来自主题或已授权摘录中明确存在的 YYYY-MM-DD；
         也可以由你手动补充正确日期。</p>
       <ul className="mail-list mail-review-list">
         {review.items.map(item=>{
           const key=mailAIKey(item),edited=edits[key];
           const done=accepted.includes(key);
+          const linked=item.source ? messages.find(mail=>mailAIKey(mail)===key&&
+            mail.account===item.source?.account&&mail.receivedAt===item.source?.receivedAt&&mail.subject===item.subject) : undefined;
+          const patchTriage=(patch:Partial<MailTriage>)=>setEdits(values=>{
+            const previous=values[key];
+            if(!previous?.triage)return values;
+            return {...values,[key]:{...previous,triage:{...previous.triage,...patch}}};
+          });
           return <li key={key}>
             <strong>{item.subject}</strong>
             <div className="mail-meta">
               <span>{kindLabel[item.kind]}</span>
               <span>AI 理由：{item.reason||"未提供"}</span>
             </div>
-            {item.kind!=="none"&&edited&&<>
+            {item.source&&<div className="button-row">
+              <span>{item.source.basis==="headers"?"仅依据邮件头":"依据邮件头和本次授权的正文摘录"}</span>
+              <button type="button" className="secondary-button" disabled={!linked||busy}
+                onClick={()=>linked&&onLocate(linked)}>{linked?"定位原邮件":"原邮件已不在当前列表"}</button>
+            </div>}
+            {edited?.triage&&<>
+              <label>摘要（可更正）
+                <textarea maxLength={MAIL_TRIAGE_SUMMARY_MAX} rows={2} disabled={busy}
+                  value={edited.triage.summary} onChange={e=>patchTriage({summary:e.target.value})}/>
+              </label>
+              <label>重要性
+                <select value={edited.triage.importance} disabled={busy}
+                  onChange={e=>{const value=MAIL_TRIAGE_IMPORTANCE.find(x=>x===e.target.value);if(value)patchTriage({importance:value});}}>
+                  {MAIL_TRIAGE_IMPORTANCE.map(value=><option key={value} value={value}>{importanceLabel[value]}</option>)}
+                </select>
+              </label>
+              <label>分类
+                <select value={edited.triage.category} disabled={busy}
+                  onChange={e=>{const value=MAIL_TRIAGE_CATEGORY.find(x=>x===e.target.value);if(value)patchTriage({category:value});}}>
+                  {MAIL_TRIAGE_CATEGORY.map(value=><option key={value} value={value}>{categoryLabel[value]}</option>)}
+                </select>
+              </label>
+            </>}
+            {item.taskAvailable===false&&<p className="privacy-note">这封邮件的待办候选已经人工处理，可更正分类但不会重复创建任务。</p>}
+            {item.kind!=="none"&&item.taskAvailable!==false&&edited&&<>
               <label>个人任务标题
                 <input type="text" maxLength={120} required
                   disabled={busy||done} value={edited.title}
