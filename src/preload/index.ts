@@ -30,7 +30,7 @@ import type {
 import type { CanvasAssignment, CanvasConnectionStatus, CanvasCourse, CanvasPersonalTokenInput, CanvasImportResult, CanvasSyncResult, CanvasAutoSyncSummary, CanvasCourseSetting } from "../shared/canvas-model";
 
 import type {
-  CampusMailConnectInput, MailDraft, MailRecord, MailSendPreview, MailSyncState,
+  CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState,
   MailDraftSaveInput, MailSavedDraft,
 } from "../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../shared/mail-ai";
@@ -176,10 +176,16 @@ const desktopApi = Object.freeze({
     syncNow: () => ipcRenderer.invoke(IPC_CHANNELS.mailSyncNow) as Promise<MailSyncState>,
     disconnect: () =>
       ipcRenderer.invoke(IPC_CHANNELS.mailDisconnect) as Promise<{disconnected:true}>,
-    prepareSend: (draft: MailDraft) =>
+    pickAttachment: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.mailPickAttachment) as Promise<MailAttachment[]>,
+    removeAttachment: (id: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.mailRemoveAttachment, id) as Promise<MailAttachment[]>,
+    cancelCompose: (keepAttachments: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.mailCancelCompose, keepAttachments) as Promise<void>,
+    prepareSend: (draft: MailSendRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailPrepareSend, draft) as Promise<MailSendPreview>,
     confirmSend: (confirmationId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.mailConfirmSend, confirmationId) as Promise<{accepted:true}>,
+      ipcRenderer.invoke(IPC_CHANNELS.mailConfirmSend, confirmationId) as Promise<{accepted:boolean}>,
     onSyncUpdated: (listener: () => void) => {
       const handler = () => listener();
       ipcRenderer.on(IPC_CHANNELS.mailSyncUpdated, handler);

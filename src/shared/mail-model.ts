@@ -49,7 +49,22 @@ export interface MailSavedDraft extends MailDraft {
   updatedAt: string;
 }
 
+export const MAIL_ATTACHMENT_MAX_COUNT = 5;
+export const MAIL_ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
+export const MAIL_ATTACHMENT_TOTAL_BYTES = 10 * 1024 * 1024;
+
+export interface MailAttachment {
+  id: string;
+  name: string;
+  bytes: number;
+}
+
+export interface MailSendRequest extends MailDraft {
+  attachmentIds?: string[];
+}
+
 export interface MailSendPreview extends MailDraft {
+  attachments: MailAttachment[];
   confirmationId: string;
   expiresAt: string;
   from: string;
@@ -115,6 +130,24 @@ export function parseMailDraft(input: unknown): MailDraft {
     to, subject: data.subject.trim(), body: data.body,
     ...(data.replyMessageId === undefined ? {} : {replyMessageId: parseReplyMessageId(data.replyMessageId)}),
   };
+}
+
+export function parseMailAttachmentId(value: unknown): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) {
+    throw new Error("无效的邮件附件标识。");
+  }
+  return value;
+}
+
+export function parseMailSendRequest(input: unknown): {draft: MailDraft; attachmentIds: string[]} {
+  const data = object(input);
+  const {attachmentIds, ...draft} = data;
+  if (attachmentIds !== undefined && (!Array.isArray(attachmentIds) || attachmentIds.length > MAIL_ATTACHMENT_MAX_COUNT)) {
+    throw new Error("邮件附件数量无效。");
+  }
+  const ids = Array.isArray(attachmentIds) ? Array.from(attachmentIds, parseMailAttachmentId) : [];
+  if (new Set(ids).size !== ids.length) throw new Error("重复的邮件附件。");
+  return {draft: parseMailDraft(draft), attachmentIds: ids};
 }
 
 function parseReplyMessageId(value: unknown): string {

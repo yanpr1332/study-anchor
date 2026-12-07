@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { replyAddress, type MailRecord, type MailSendPreview, type MailSyncState, type MailSavedDraft } from "../../shared/mail-model";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { replyAddress, MAIL_ATTACHMENT_MAX_COUNT, type MailAttachment, type MailRecord, type MailSendPreview, type MailSyncState, type MailSavedDraft } from "../../shared/mail-model";
 import {suggestedTaskTitle,type MailCandidate,type MailCandidateAction,type ReviewedMailTask} from "../../shared/mail-candidates";
 import type {MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import MailCalendarCandidateForm from "./MailCalendarCandidateForm";
@@ -17,6 +17,9 @@ const initial: MailSyncState = {
 };
 function message(error:unknown):string {
   return error instanceof Error ? error.message : "操作失败，请检查邮箱服务器或授权设置";
+}
+function attachmentSize(bytes: number): string {
+  return `${bytes.toLocaleString("zh-CN")} 字节`;
 }
 function date(value:string|null):string {
   return value ? new Date(value).toLocaleString("zh-CN") : "尚无记录";
@@ -41,6 +44,8 @@ export default function CampusMail({searchHit}:{
   const [recipientText,setRecipientText] = useState("");
   const [subject,setSubject] = useState("");
   const [body,setBody] = useState("");
+  const [attachments,setAttachments] = useState<MailAttachment[]>([]);
+  const composeAccount = useRef<string|null>(null);
   const [preview,setPreview] = useState<MailSendPreview|null>(null);
   const [savedDrafts,setSavedDrafts] = useState<MailSavedDraft[]>([]);
   const [editingDraftId,setEditingDraftId] = useState<string|null>(null);
@@ -61,8 +66,44 @@ export default function CampusMail({searchHit}:{
     };
     const unsubscribe=window.desktop.mail.onSyncUpdated(update);
     update();
-    return () => {active=false;unsubscribe();};
+    return () => {
+      active=false;unsubscribe();
+      void window.desktop.mail.cancelCompose(false).catch(()=>{});
+    };
   },[]);
+
+  useEffect(() => {
+    if (composeAccount.current && composeAccount.current !== status.email) {
+      setAttachments([]);setPreview(null);setEditingDraftId(null);
+      setRecipientText("");setSubject("");setBody("");setReplyMessageId(undefined);
+      void window.desktop.mail.cancelCompose(false).catch(()=>{});
+    }
+    composeAccount.current = status.email;
+  },[status.email]);
+
+  async function chooseAttachment():Promise<void>{
+    if (busy || preview) return;
+    setBusy(true);setError("");
+    try {setAttachments(await window.desktop.mail.pickAttachment());}
+    catch(reason){setError(message(reason));}
+    finally{setBusy(false);}
+  }
+
+  async function removeAttachment(id:string):Promise<void>{
+    if (busy || preview) return;
+    setBusy(true);setError("");
+    try {setAttachments(await window.desktop.mail.removeAttachment(id));}
+    catch(reason){setError(message(reason));}
+    finally{setBusy(false);}
+  }
+
+  async function closePreview():Promise<void>{
+    if (busy) return;
+    setBusy(true);
+    try {await window.desktop.mail.cancelCompose(true);setPreview(null);}
+    catch(reason){setError(message(reason));}
+    finally{setBusy(false);}
+  }
 
   async function connect(event:FormEvent<HTMLFormElement>):Promise<void>{
     event.preventDefault();
@@ -105,7 +146,7 @@ export default function CampusMail({searchHit}:{
     setBusy(true);setError("");setPreview(null);setOpenedBody(null);
     try {
       await window.desktop.mail.disconnect();
-      setStatus(initial);setMessages([]);setCandidates([]);setCandidateEditor(null);setCalendarEditor(null);setSavedDrafts([]);setEditingDraftId(null);
+      setStatus(initial);setAttachments([]);setMessages([]);setCandidates([]);setCandidateEditor(null);setCalendarEditor(null);setSavedDrafts([]);setEditingDraftId(null);
       setReplyMessageId(undefined);setRecipientText("");setSubject("");setBody("");
       setEmail("");setUsername("");setPassword("");
       setNotice("已清理本机邮箱凭据、邮件头和加密草稿；学校邮箱中的邮件未发生改变。");
@@ -150,7 +191,7 @@ export default function CampusMail({searchHit}:{
     setBusy(true);setError("");setNotice("");
     try {
       const to=recipientText.split(/[;,]/).map(value=>value.trim()).filter(Boolean);
-      const response=await window.desktop.mail.prepareSend({to,subject,body,...(replyMessageId ? {replyMessageId} : {})});
+      const response=await window.desktop.mail.prepareSend({to,subject,body,attachmentIds:attachments.map(file=>file.id),...(replyMessageId ? {replyMessageId} : {})});
       setPreview(response);
     } catch(reason){setError(message(reason));}
     finally{setBusy(false);}
@@ -158,12 +199,12 @@ export default function CampusMail({searchHit}:{
 
   async function confirm():Promise<void>{
     if (!preview || busy) return;
-    const question=`确认立即发送给 ${preview.to.join("、")} 吗？发送后无法撤回。`;
-    if (!window.confirm(question)) return;
     setBusy(true);setError("");setNotice("");
     try {
-      await window.desktop.mail.confirmSend(preview.confirmationId);
-      setPreview(null);setRecipientText("");setSubject("");setBody("");setReplyMessageId(undefined);
+      const result=await window.desktop.mail.confirmSend(preview.confirmationId);
+      setPreview(null);
+      if (!result.accepted) {setNotice("已取消发送；草稿和所选附件仍在。");return;}
+      setAttachments([]);setRecipientText("");setSubject("");setBody("");setReplyMessageId(undefined);
       if (editingDraftId) {
         try {
           await window.desktop.mail.deleteDraft(editingDraftId);
@@ -191,13 +232,17 @@ export default function CampusMail({searchHit}:{
     finally {setBusy(false);}
   }
 
-  function startReply(record:MailRecord):void {
+  async function startReply(record:MailRecord):Promise<void> {
+    if (busy) return;
+    setBusy(true);
     try {
       const address=replyAddress(record.from);
+      await window.desktop.mail.cancelCompose(false);setAttachments([]);
       setEditingDraftId(null);setReplyMessageId(record.messageId ?? undefined);
       setRecipientText(address);setSubject(/^re:/i.test(record.subject)?record.subject:"Re: "+record.subject);
       setBody("");setPreview(null);setNotice("已准备回复草稿，请核对收件人并撰写正文；不会自动发送。");
-    } catch (reason) {setError("无法安全识别该发件人的邮箱地址，请手动填写："+message(reason));}
+    } catch (reason) {setError(message(reason));}
+    finally {setBusy(false);}
   }
 
   async function saveCurrentDraft():Promise<void>{
@@ -211,15 +256,23 @@ export default function CampusMail({searchHit}:{
       });
       setEditingDraftId(saved.id);
       setSavedDrafts(await window.desktop.mail.savedDrafts());
-      setNotice("草稿已在此设备通过系统安全存储加密保存；不会自动发送。");
+      setNotice(attachments.length
+        ? "文字草稿已加密保存。附件仅保留在当前编辑中，重新载入时需要再选择。"
+        : "草稿已在此设备通过系统安全存储加密保存；不会自动发送。");
     } catch(reason){setError(message(reason));}
     finally{setBusy(false);}
   }
 
-  function loadDraft(draft:MailSavedDraft):void {
-    setEditingDraftId(draft.id);setRecipientText(draft.to.join(", "));
-    setSubject(draft.subject);setBody(draft.body);setReplyMessageId(draft.replyMessageId);
-    setPreview(null);setNotice("已载入本机草稿；编辑后请再次保存。");
+  async function loadDraft(draft:MailSavedDraft):Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await window.desktop.mail.cancelCompose(false);setAttachments([]);
+      setEditingDraftId(draft.id);setRecipientText(draft.to.join(", "));
+      setSubject(draft.subject);setBody(draft.body);setReplyMessageId(draft.replyMessageId);
+      setPreview(null);setNotice("已载入本机文字草稿；如需附件，请重新选择。");
+    } catch(reason){setError(message(reason));}
+    finally{setBusy(false);}
   }
 
   async function removeDraft(draft:MailSavedDraft):Promise<void>{
@@ -303,7 +356,7 @@ export default function CampusMail({searchHit}:{
                 <button className="secondary-button" disabled={busy} onClick={()=>void openMessage(item)}>
                   {openedBody?.key===`${item.account}:${item.uidValidity}:${item.uid}`?"收起正文":"授权读取本封正文"}
                 </button>
-                <button className="secondary-button" disabled={busy} onClick={()=>startReply(item)}>回复此邮件</button>
+                <button className="secondary-button" disabled={busy} onClick={()=>void startReply(item)}>回复此邮件</button>
               </div>
               {openedBody?.key===`${item.account}:${item.uidValidity}:${item.uid}` &&
                 <div className="mail-preview-body" aria-label="本次授权阅读的纯文本正文">{openedBody.text}</div>}
@@ -384,7 +437,7 @@ export default function CampusMail({searchHit}:{
           <ul className="mail-list">{savedDrafts.map(item=><li key={item.id}>
             <strong>{item.subject||"（无主题）"}</strong>
             <div className="mail-meta"><span>{item.to.join("、")||"未填写收件人"}</span><span>{date(item.updatedAt)}</span></div>
-            <div className="button-row"><button className="secondary-button" disabled={busy} onClick={()=>loadDraft(item)}>载入编辑</button>
+            <div className="button-row"><button className="secondary-button" disabled={busy} onClick={()=>void loadDraft(item)}>载入编辑</button>
             <button className="secondary-button" disabled={busy} onClick={()=>void removeDraft(item)}>删除草稿</button></div>
           </li>)}</ul>
         </div>}
@@ -396,28 +449,43 @@ export default function CampusMail({searchHit}:{
             <p><strong>主题：</strong>{preview.subject}</p>
             {preview.replyMessageId&&<p><strong>回复邮件：</strong>{preview.replyMessageId}</p>}
             <div className="mail-preview-body">{preview.body}</div>
+            <strong>附件（{preview.attachments.length}）</strong>
+            {preview.attachments.length ? <ul className="mail-list">{preview.attachments.map(file=>
+              <li key={file.id}><bdi>{file.name}</bdi> · {attachmentSize(file.bytes)}</li>)}</ul> : <p>无附件</p>}
             <p className="privacy-note">此次确认有效至 {date(preview.expiresAt)}，且只能使用一次。请仔细核对所有收件人和内容。</p>
             <div className="button-row">
               <button className="primary-button" disabled={busy} onClick={()=>void confirm()}>
                 {busy ? "正在发送…" : "确认发送这封邮件"}
               </button>
-              <button className="secondary-button" disabled={busy} onClick={()=>setPreview(null)}>取消，返回编辑</button>
+              <button className="secondary-button" disabled={busy} onClick={()=>void closePreview()}>取消，返回编辑</button>
             </div>
           </div>
         ) : (
           <form className="mail-form" onSubmit={(event)=>void prepare(event)}>
             <label>收件人（最多 5 个，用英文逗号分隔）<input type="text" value={recipientText}
-              required placeholder="person@sjtu.edu.cn" onChange={event=>setRecipientText(event.target.value)} /></label>
-            <label>主题<input type="text" value={subject} required maxLength={180}
+              required disabled={busy} placeholder="person@sjtu.edu.cn" onChange={event=>setRecipientText(event.target.value)} /></label>
+            <label>主题<input type="text" value={subject} required disabled={busy} maxLength={180}
               onChange={event=>setSubject(event.target.value)} /></label>
-            <label>正文<textarea rows={8} value={body} required maxLength={10000}
+            <label>正文<textarea rows={8} value={body} required disabled={busy} maxLength={10000}
               onChange={event=>setBody(event.target.value)} /></label>
+            <div className="mail-drafts" aria-label="本次发送的本机附件">
+              <strong>本机附件（{attachments.length}/{MAIL_ATTACHMENT_MAX_COUNT}）</strong>
+              {attachments.length>0 && <ul className="mail-list">{attachments.map(file=>
+                <li key={file.id}>
+                  <bdi>{file.name}</bdi> · {attachmentSize(file.bytes)}
+                  <button type="button" className="secondary-button" disabled={busy}
+                    aria-label={`移除 ${file.name}`} onClick={()=>void removeAttachment(file.id)}>移除</button>
+                </li>)}</ul>}
+              <button type="button" className="secondary-button" disabled={busy||attachments.length>=MAIL_ATTACHMENT_MAX_COUNT}
+                onClick={()=>void chooseAttachment()}>选择本机附件</button>
+              <p className="privacy-note">支持常用文档和图片，每个 5 MiB、合计 10 MiB。仅发送本次手动选择的文件；附件不会随草稿保存。</p>
+            </div>
             <div className="button-row">
               <button className="primary-button" disabled={busy} type="submit">预览并请求发送确认</button>
               <button className="secondary-button" disabled={busy} type="button" onClick={()=>void saveCurrentDraft()}>{editingDraftId?"更新本机草稿":"保存本机草稿"}</button>
             </div>
             {replyMessageId&&<p className="privacy-note">正在回复邮件 {replyMessageId}。收件人由发件地址预填，仍须你亲自核对。</p>}
-            <p className="privacy-note">当前支持纯文本邮件；不支持附件、HTML、抄送或自动群发。SMTP 发送没有自动重试，出现不确定投递结果时先在学校邮箱「已发送」中核对。</p>
+            <p className="privacy-note">正文为纯文本。不支持 HTML、抄送或自动群发。SMTP 发送没有自动重试，出现不确定投递结果时先在学校邮箱「已发送」中核对。</p>
           </form>
         )}
       </section>}

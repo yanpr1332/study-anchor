@@ -1,28 +1,81 @@
 import { randomUUID } from "node:crypto";
-import { SJTU_MAIL_HOST, SJTU_SMTP_PORT, parseMailDraft, type CampusMailCredentials, type MailDraft } from "../../shared/mail-model";
+import {
+  SJTU_MAIL_HOST, SJTU_SMTP_PORT, normalizeAddress, parseMailDraft,
+  MAIL_ATTACHMENT_MAX_BYTES, MAIL_ATTACHMENT_MAX_COUNT, MAIL_ATTACHMENT_TOTAL_BYTES,
+  type CampusMailCredentials, type MailDraft,
+} from "../../shared/mail-model";
+import {validateTaskAttachmentName} from "../../shared/task-attachment-model";
 import { connectMailTls, type MailWire, type MailWireFactory } from "./mail-wire";
+import type {SmtpAttachment} from "./mail-attachments";
 
-function base64Lines(text: string): string {
-  return Buffer.from(text, "utf8").toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "";
+function base64Lines(content: string | Uint8Array): string {
+  const bytes = typeof content === "string" ? Buffer.from(content, "utf8") : Buffer.from(content);
+  return bytes.toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "";
 }
 
-/** A plain-text SMTP MIME message: no HTML execution or attachment support. */
-export function formatSmtpMessage(from: string, draft: MailDraft): string {
+function encodedSubject(subject: string): string {
+  // Fold RFC 2047 words at Unicode code point boundaries.
+  const words: string[] = [];
+  let chunk = "", size = 0;
+  for (const codePoint of subject) {
+    const bytes = Buffer.byteLength(codePoint);
+    if (size + bytes > 39) {
+      words.push(chunk);
+      chunk = ""; size = 0;
+    }
+    chunk += codePoint; size += bytes;
+  }
+  words.push(chunk);
+  return words.map(word => `=?UTF-8?B?${Buffer.from(word).toString("base64")}?=`).join("\r\n ");
+}
+
+function disposition(name: string): string {
+  validateTaskAttachmentName(name);
+  if (/^[A-Za-z0-9 ._-]{1,44}$/.test(name)) {
+    return `Content-Disposition: attachment; filename="${name}"`;
+  }
+  // RFC 2231 continuations preserve UTF-8 and punctuation. Do not include a
+  // second fallback filename: some clients prefer it over the real name.
+  const tokens = Array.from(Buffer.from(name, "utf8"), byte => `%${byte.toString(16).padStart(2, "0").toUpperCase()}`);
+  const parts: string[] = [];
+  for (let offset = 0; offset < tokens.length; offset += 14) {
+    parts.push(` filename*${offset / 14}*=${offset === 0 ? "UTF-8''" : ""}${tokens.slice(offset, offset + 14).join("")}`);
+  }
+  return `Content-Disposition: attachment;\r\n${parts.join(";\r\n")}`;
+}
+
+/** Plain-text body and explicitly reviewed attachments only. */
+export function formatSmtpMessage(from: string, draft: MailDraft, attachments: readonly SmtpAttachment[] = []): string {
   draft = parseMailDraft(draft);
-  const subject = Buffer.from(draft.subject, "utf8").toString("base64");
+  from = normalizeAddress(from);
+  if (attachments.length > MAIL_ATTACHMENT_MAX_COUNT ||
+      attachments.some(({content}) => !(content instanceof Uint8Array) || content.length === 0 || content.length > MAIL_ATTACHMENT_MAX_BYTES) ||
+      attachments.reduce((total, {content}) => total + content.length, 0) > MAIL_ATTACHMENT_TOTAL_BYTES) {
+    throw new Error("Invalid SMTP attachment size or count");
+  }
   const messageId = randomUUID();
-  return [
+  const headers = [
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: <${messageId}@study-anchor.local>`,
     `From: <${from}>`,
-    `To: ${draft.to.map(address => `<${address}>`).join(", ")}`,
-    `Subject: =?UTF-8?B?${subject}?=`,
+    `To: ${draft.to.map(address => `<${address}>`).join(",\r\n ")}`,
+    `Subject: ${encodedSubject(draft.subject)}`,
     ...(draft.replyMessageId ? [`In-Reply-To: ${draft.replyMessageId}`, `References: ${draft.replyMessageId}`] : []),
     "MIME-Version: 1.0",
-    'Content-Type: text/plain; charset="UTF-8"',
-    "Content-Transfer-Encoding: base64",
-    "",
-    base64Lines(draft.body),
+  ];
+  const plain = ['Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", base64Lines(draft.body)];
+  if (attachments.length === 0) return [...headers, ...plain].join("\r\n");
+  // '-' is not a base64 alphabet character, so neither body nor payload can
+  // inject a boundary or bare SMTP terminator.
+  const boundary = `study-anchor-${randomUUID()}`;
+  return [
+    ...headers, `Content-Type: multipart/mixed; boundary="${boundary}"`, "",
+    `--${boundary}`, ...plain,
+    ...attachments.flatMap(({name, content}) => [
+      `--${boundary}`, "Content-Type: application/octet-stream",
+      disposition(name), "Content-Transfer-Encoding: base64", "", base64Lines(content),
+    ]),
+    `--${boundary}--`,
   ].join("\r\n");
 }
 
@@ -52,7 +105,10 @@ export class SmtpSender {
     private readonly port: number = SJTU_SMTP_PORT,
   ) {}
 
-  async send(credentials: CampusMailCredentials, draft: MailDraft): Promise<void> {
+  async send(credentials: CampusMailCredentials, draft: MailDraft, attachments: readonly SmtpAttachment[] = []): Promise<void> {
+    draft = parseMailDraft(draft);
+    const email = normalizeAddress(credentials.email);
+    const payload = formatSmtpMessage(email, draft, attachments);
     const wire = await this.wireFactory(this.host, this.port);
     let dataStarted = false;
     try {
@@ -66,7 +122,7 @@ export class SmtpSender {
       await wire.write(`AUTH PLAIN ${auth}\r\n`);
       await smtpReply(wire, [235]);
 
-      await wire.write(`MAIL FROM:<${credentials.email}>\r\n`);
+      await wire.write(`MAIL FROM:<${email}>\r\n`);
       await smtpReply(wire, [250]);
       for (const recipient of draft.to) {
         await wire.write(`RCPT TO:<${recipient}>\r\n`);
@@ -76,7 +132,7 @@ export class SmtpSender {
       await smtpReply(wire, [354]);
       // After this point, delivery may be uncertain on connection failure.
       dataStarted = true;
-      await wire.write(`${formatSmtpMessage(credentials.email, draft)}\r\n.\r\n`);
+      await wire.write(`${payload}\r\n.\r\n`);
       await smtpReply(wire, [250]);
       dataStarted = false;
       // Once DATA is acknowledged, a failed QUIT must never turn a successful

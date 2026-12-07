@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CampusMailService } from "./mail-service";
@@ -22,11 +22,13 @@ function setup(){
   const imap={readRecent:vi.fn(async()=>({uidValidity:3,messages:[
     {uid:7,uidValidity:3,from:"Teacher",subject:"Homework",date:null,messageId:null},
   ]}))};
-  const smtp={send:vi.fn(async()=>undefined)};
+  const smtp={send:vi.fn<import("./mail-smtp").SmtpSender["send"]>(async()=>undefined)};
   const service=new CampusMailService(vault,store,imap,smtp);
   const credentials={email:"student@sjtu.edu.cn",username:"student",password:"secret"};
-  return {store,vault,imap,smtp,service,credentials};
+  return {dir,store,vault,imap,smtp,service,credentials};
 }
+
+const approve = async () => true;
 
 describe("mail read-sync versus explicit SMTP consent",()=>{
   it("connects, stores headers, syncs idempotently, never sends during polling",async()=>{
@@ -48,9 +50,9 @@ describe("mail read-sync versus explicit SMTP consent",()=>{
     const preview=await service.prepareSend(draft);
     expect(preview).toMatchObject({...draft,from:credentials.email});
     expect(smtp.send).not.toHaveBeenCalled();
-    expect(await service.confirmSend(preview.confirmationId)).toEqual({accepted:true});
+    expect(await service.confirmSend(preview.confirmationId, 0, approve)).toEqual({accepted:true});
     expect(smtp.send).toHaveBeenCalledTimes(1);
-    await expect(service.confirmSend(preview.confirmationId)).rejects.toThrow("expired");
+    await expect(service.confirmSend(preview.confirmationId, 0, approve)).rejects.toThrow("expired");
     expect(smtp.send).toHaveBeenCalledTimes(1);
     store.close();
   });
@@ -60,8 +62,8 @@ describe("mail read-sync versus explicit SMTP consent",()=>{
     await service.connect(credentials);
     const old=await service.prepareSend({to:["first@example.com"],subject:"A",body:"1"});
     const next=await service.prepareSend({to:["second@example.com"],subject:"B",body:"2"});
-    await expect(service.confirmSend(old.confirmationId)).rejects.toThrow("expired");
-    await expect(service.confirmSend(next.confirmationId)).rejects.toThrow("expired");
+    await expect(service.confirmSend(old.confirmationId, 0, approve)).rejects.toThrow("expired");
+    await expect(service.confirmSend(next.confirmationId, 0, approve)).rejects.toThrow("expired");
     expect(smtp.send).not.toHaveBeenCalled();
     store.close();
   });
@@ -73,7 +75,7 @@ describe("mail read-sync versus explicit SMTP consent",()=>{
     await service.disconnect();
     expect(await vault.load()).toBeNull();
     expect(store.list(credentials.email)).toHaveLength(0);
-    await expect(service.confirmSend(preview.confirmationId)).rejects.toThrow("expired");
+    await expect(service.confirmSend(preview.confirmationId, 0, approve)).rejects.toThrow("expired");
     store.close();
   });
 
@@ -143,5 +145,115 @@ describe("mail read-sync versus explicit SMTP consent",()=>{
     expect(store.list(credentials.email)).toHaveLength(1);
     expect(await vault.load()).not.toBeNull();
     store.close();
+  });
+});
+
+
+describe("outgoing local attachments and single-send review",()=>{
+  const draft={to:["recipient@example.org"],subject:"课程材料",body:"请查收"};
+  const owner=12;
+
+  it("binds exact picker selection to the owner and complete preview before transmitting bytes",async()=>{
+    const {dir,store,service,smtp,credentials}=setup();
+    try {
+      await service.connect(credentials);
+      const file=join(dir,"读书笔记.txt");
+      const content=Buffer.from("synthetic data");
+      writeFileSync(file,content);
+      const picked=await service.pickAttachment(owner,async()=>file);
+      expect(picked).toEqual([{id:expect.any(String),name:"读书笔记.txt",bytes:content.length}]);
+      await expect(service.prepareSend({...draft,attachmentIds:[picked[0].id]},owner+1)).rejects.toThrow("选择已变化");
+      await expect(service.prepareSend({...draft,attachmentIds:[],path:file},owner)).rejects.toThrow("Unexpected");
+      await expect(service.prepareSend(draft,owner)).rejects.toThrow("选择已变化");
+      const preview=await service.prepareSend({...draft,attachmentIds:[picked[0].id]},owner);
+      expect(preview).toMatchObject({...draft,from:credentials.email,attachments:picked});
+      expect(JSON.stringify(preview)).not.toContain(dir);
+      await expect(service.confirmSend(preview.confirmationId,owner+1,approve)).rejects.toThrow("expired");
+      const dialog=vi.fn(async review=>{
+        expect(review).toEqual(preview);
+        expect(smtp.send).not.toHaveBeenCalled();
+        return true;
+      });
+      expect(await service.confirmSend(preview.confirmationId,owner,dialog)).toEqual({accepted:true});
+      expect(smtp.send).toHaveBeenCalledExactlyOnceWith(credentials,draft,[{name:"读书笔记.txt",content}]);
+      await expect(service.confirmSend(preview.confirmationId,owner,approve)).rejects.toThrow("expired");
+      expect((await service.prepareSend(draft,owner)).attachments).toEqual([]);
+    } finally {store.close();}
+  });
+
+  it("rejects unsupported, empty, unsafe and over-limit picker entries atomically",async()=>{
+    const {dir,store,service,credentials}=setup();
+    try{
+      await service.connect(credentials);
+      for(const [name,data] of [["test.exe","MZ"],["empty.pdf",""]] as const){
+        const file=join(dir,name);writeFileSync(file,data);
+        await expect(service.pickAttachment(owner,async()=>file)).rejects.toThrow("普通文档");
+      }
+      const oversize=join(dir,"large.pdf");writeFileSync(oversize,Buffer.alloc(5*1024*1024+1));
+      await expect(service.pickAttachment(owner,async()=>oversize)).rejects.toThrow("5 MiB");
+      const files=Array.from({length:3},(_,i)=>join(dir,`part${i}.pdf`));
+      for(const file of files)writeFileSync(file,Buffer.alloc(4*1024*1024));
+      await service.pickAttachment(owner,async()=>files[0]);
+      const kept=await service.pickAttachment(owner,async()=>files[1]);
+      await expect(service.pickAttachment(owner,async()=>files[2])).rejects.toThrow("合计不能超过");
+      expect(await service.pickAttachment(owner,async()=>null)).toEqual(kept);
+      service.cancelCompose(owner);
+      for(let i=0;i<5;i++){
+        const part=join(dir,`short${i}.txt`);writeFileSync(part,String(i));
+        await service.pickAttachment(owner,async()=>part);
+      }
+      const picker=vi.fn(async()=>null);
+      await expect(service.pickAttachment(owner,picker)).rejects.toThrow("最多附上");
+      expect(picker).not.toHaveBeenCalled();
+    }finally{store.close();}
+  });
+
+  it("rejects changed bytes even with equal file size, and cancels a send on remove or reauthorization",async()=>{
+    const {dir,store,service,smtp,credentials}=setup();
+    try{
+      await service.connect(credentials);
+      const file=join(dir,"notes.txt");writeFileSync(file,"before");
+      let picked=await service.pickAttachment(owner,async()=>file);
+      let p=await service.prepareSend({...draft,attachmentIds:picked.map(f=>f.id)},owner);
+      await expect(service.confirmSend(p.confirmationId,owner,async()=>{
+        writeFileSync(file,"AFTER!");
+        return true;
+      })).rejects.toThrow("附件已更改");
+      service.removeAttachment(owner,picked[0].id);
+      picked=await service.pickAttachment(owner,async()=>file);
+      p=await service.prepareSend({...draft,attachmentIds:picked.map(f=>f.id)},owner);
+      await expect(service.confirmSend(p.confirmationId,owner,async()=>{
+        service.removeAttachment(owner,picked[0].id);
+        return true;
+      })).rejects.toThrow("已变化");
+      p=await service.prepareSend(draft,owner);
+      await expect(service.confirmSend(p.confirmationId,owner,async()=>{
+        await service.connect(credentials);
+        return true;
+      })).rejects.toThrow("已变化");
+      expect(smtp.send).not.toHaveBeenCalled();
+    }finally{store.close();}
+  });
+
+  it("keeps the selection on cancel or an uncertain SMTP error without enabling token reuse",async()=>{
+    const {dir,store,service,smtp,credentials}=setup();
+    try{
+      await service.connect(credentials);
+      const file=join(dir,"paper.md");writeFileSync(file,"safe");
+      const picked=await service.pickAttachment(owner,async()=>file);
+      const input={...draft,attachmentIds:[picked[0].id]};
+      const first=await service.prepareSend(input,owner);
+      expect(await service.confirmSend(first.confirmationId,owner,async()=>false)).toEqual({accepted:false});
+      await expect(service.confirmSend(first.confirmationId,owner,approve)).rejects.toThrow("expired");
+      expect(smtp.send).not.toHaveBeenCalled();
+      const next=await service.prepareSend(input,owner);
+      smtp.send.mockRejectedValueOnce(new Error("delivery status is uncertain"));
+      await expect(service.confirmSend(next.confirmationId,owner,approve)).rejects.toThrow("uncertain");
+      await expect(service.confirmSend(next.confirmationId,owner,approve)).rejects.toThrow("expired");
+      expect(smtp.send).toHaveBeenCalledTimes(1);
+      expect((await service.prepareSend(input,owner)).attachments).toEqual(picked);
+      service.cancelCompose(owner);
+      await expect(service.prepareSend(input,owner)).rejects.toThrow("选择已变化");
+    }finally{store.close();}
   });
 });

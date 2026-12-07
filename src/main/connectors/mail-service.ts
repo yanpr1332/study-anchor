@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
-  parseCampusMailCredentials, parseMailDraft,
+  parseCampusMailCredentials, parseMailAttachmentId, parseMailSendRequest,
+  MAIL_ATTACHMENT_MAX_COUNT, MAIL_ATTACHMENT_TOTAL_BYTES, type MailAttachment,
   type CampusMailCredentials, type MailDraft,
   type MailRecord, type MailSendPreview, type MailSyncState,
   type MailDraftSaveInput, type MailSavedDraft,
@@ -10,6 +11,7 @@ import { SmtpSender } from "./mail-smtp";
 import { CampusMailVault } from "./mail-vault";
 import { CampusMailStore } from "./mail-store";
 import { CampusMailDraftVault } from "./mail-drafts";
+import {recoverMailAttachment, stageMailAttachment, type StagedMailAttachment} from "./mail-attachments";
 
 const POLL_MINUTES = 10;
 const SEND_CONFIRM_WINDOW_MS = 2 * 60 * 1000;
@@ -20,7 +22,13 @@ const SEND_CONFIRM_WINDOW_MS = 2 * 60 * 1000;
  */
 export class CampusMailService {
   private pending: Promise<MailSyncState> | null = null;
-  private sendIntent: {id:string;from:string;draft:MailDraft;expires:number}|null = null;
+  private sendIntent: {
+    id: string; owner: number; revision: number; generation: number; from: string; draft: MailDraft;
+    expires: number; attachments: StagedMailAttachment[];
+  } | null = null;
+  private staged: {owner: number; account: string; files: StagedMailAttachment[]} | null = null;
+  private revision = 0;
+  private sending = false;
   private interval: ReturnType<typeof setInterval>|null = null;
   private generation = 0;
   private state: MailSyncState = {
@@ -64,17 +72,19 @@ export class CampusMailService {
   cancel(): void {
     this.generation++;
     this.pending=null;
-    this.sendIntent=null;
+    this.invalidateCompose();
   }
 
   async connect(input: unknown): Promise<MailSyncState> {
     const credentials = parseCampusMailCredentials(input);
+    // Replacing credentials must invalidate a concurrent compose approval even for the same email.
+    this.cancel();
     // First verify real IMAP access; wrong credentials are never persisted.
     const remote = await this.reader.readRecent(credentials);
     await this.vault.save(credentials);
     this.store.merge(credentials.email,remote.uidValidity,remote.messages);
     this.generation++;
-    this.sendIntent=null;
+    this.invalidateCompose();
     this.state={connected:true,email:credentials.email,running:false,
       lastAttempt:new Date().toISOString(),lastSuccess:new Date().toISOString(),
       lastError:null,messageCount:this.store.count(credentials.email)};
@@ -160,7 +170,7 @@ export class CampusMailService {
     const saved=await this.vault.load();
     this.generation++;
     this.pending=null;
-    this.sendIntent=null;
+    this.invalidateCompose();
     await this.vault.clear();
     // Draft bodies are separate from mail headers and must be purged explicitly.
     try { await this.drafts?.clear(); }
@@ -201,32 +211,114 @@ export class CampusMailService {
     if (generation !== this.generation) throw Error("Mailbox authorization changed");
   }
 
-  /** Preview is a required manual step before the confirmation nonce is valid. */
-  async prepareSend(input:unknown):Promise<MailSendPreview>{
-    const draft=parseMailDraft(input);
-    const saved=await this.vault.load();
-    if (!saved) throw new Error("Connect your campus email before composing mail");
-    const id=randomUUID();
-    const expires=Date.now()+SEND_CONFIRM_WINDOW_MS;
-    this.sendIntent={id,from:saved.email,draft,expires};
-    return {...draft,from:saved.email,confirmationId:id,
-      expiresAt:new Date(expires).toISOString()};
+  private invalidateCompose(): void {
+    this.revision++;
+    this.sendIntent = null;
+    this.staged = null;
   }
 
-  async confirmSend(id:unknown):Promise<{accepted:true}>{
-    if (typeof id!=="string" || !/^[0-9a-f-]{36}$/i.test(id)) {
-      throw new Error("Invalid email send confirmation");
+  cancelCompose(owner: number, keepFiles = false): void {
+    // Also invalidates a picker or confirmation that is still awaiting user interaction.
+    this.revision++;
+    if (this.sendIntent?.owner === owner) this.sendIntent = null;
+    if (!keepFiles && this.staged?.owner === owner) this.staged = null;
+  }
+
+  /** The picker is provided by Main. Never accept paths or bytes from the renderer. */
+  async pickAttachment(owner: number, pick: () => Promise<string | null>): Promise<MailAttachment[]> {
+    const generation = this.generation;
+    const account = this.state.email;
+    if (!account || !this.state.connected) throw new Error("请先连接邮箱。");
+    const revision = ++this.revision;
+    this.sendIntent = null;
+    const current = this.staged?.owner === owner && this.staged.account === account ? this.staged.files : [];
+    if (current.length >= MAIL_ATTACHMENT_MAX_COUNT) throw new Error("最多附上 5 个文件。");
+    const check = () => {
+      if (revision !== this.revision || generation !== this.generation || account !== this.state.email) {
+        throw new Error("草稿或邮箱已有变化，请重新选择附件。");
+      }
+    };
+    const path = await pick();
+    check();
+    if (!path) return current.map(({summary}) => ({...summary}));
+    const selected = await stageMailAttachment(path);
+    check();
+    if (current.some(file => file.path === path ||
+        (file.summary.name === selected.summary.name && file.sha256 === selected.sha256))) {
+      throw new Error("此文件已添加。");
     }
-    const intent=this.sendIntent;
-    this.sendIntent=null; // one-time even on SMTP errors, prevents accidental retry.
-    if (!intent || intent.id!==id || intent.expires<Date.now()) {
+    const files = [...current, selected];
+    if (files.reduce((sum, {summary}) => sum + summary.bytes, 0) > MAIL_ATTACHMENT_TOTAL_BYTES) {
+      throw new Error("附件合计不能超过 10 MiB。");
+    }
+    this.staged = {owner, account, files};
+    return files.map(({summary}) => ({...summary}));
+  }
+
+  removeAttachment(owner: number, input: unknown): MailAttachment[] {
+    const id = parseMailAttachmentId(input);
+    if (this.staged?.owner !== owner || !this.staged.files.some(file => file.summary.id === id)) {
+      throw new Error("此附件不属于当前草稿。");
+    }
+    this.cancelCompose(owner, true);
+    this.staged.files = this.staged.files.filter(file => file.summary.id !== id);
+    return this.staged.files.map(({summary}) => ({...summary}));
+  }
+
+  /** Snapshot the draft and its exact ordered selection; no file paths or hashes leave Main. */
+  async prepareSend(input: unknown, owner = 0): Promise<MailSendPreview> {
+    const revision = ++this.revision;
+    this.sendIntent = null;
+    if (this.sending) throw new Error("请先完成或取消正在处理的发送。");
+    const generation = this.generation;
+    const {draft, attachmentIds} = parseMailSendRequest(input);
+    const saved = await this.vault.load();
+    if (!saved || saved.email !== this.state.email || generation !== this.generation || revision !== this.revision) {
+      throw new Error("邮箱或草稿已变化，请重新预览。");
+    }
+    const files = this.staged?.owner === owner && this.staged.account === saved.email ? this.staged.files : [];
+    if (files.length !== attachmentIds.length || files.some((file, i) => file.summary.id !== attachmentIds[i])) {
+      throw new Error("附件选择已变化，请重新核对。");
+    }
+    const intent = {id: randomUUID(), owner, revision, generation, from: saved.email, draft,
+      expires: Date.now() + SEND_CONFIRM_WINDOW_MS, attachments: [...files]};
+    this.sendIntent = intent;
+    return this.preview(intent);
+  }
+
+  private preview(intent: NonNullable<CampusMailService["sendIntent"]>): MailSendPreview {
+    return {...intent.draft, to: [...intent.draft.to], from: intent.from, confirmationId: intent.id,
+      expiresAt: new Date(intent.expires).toISOString(),
+      attachments: intent.attachments.map(({summary}) => ({...summary}))};
+  }
+
+  async confirmSend(id: unknown, owner: number, approve: (preview: MailSendPreview) => Promise<boolean>):
+    Promise<{accepted: true} | {accepted: false}> {
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid email send confirmation");
+    const intent = this.sendIntent;
+    if (intent?.owner === owner) this.sendIntent = null; // one use, even on rejection or SMTP errors.
+    if (this.sending || !intent || intent.id !== id || intent.owner !== owner || intent.expires < Date.now()) {
       throw new Error("Mail confirmation expired. Preview and confirm the draft again");
     }
-    const credentials=await this.vault.load();
-    if (!credentials || credentials.email!==intent.from) {
-      throw new Error("Mailbox changed; compose the message again");
+    this.sending = true;
+    try {
+      if (!await approve(this.preview(intent))) return {accepted: false};
+      const check = () => {
+        if (intent.generation !== this.generation || intent.revision !== this.revision ||
+            intent.from !== this.state.email || intent.expires < Date.now()) {
+          throw new Error("邮箱、草稿或确认已变化，请重新预览。");
+        }
+      };
+      check();
+      const credentials = await this.vault.load();
+      if (!credentials || credentials.email !== intent.from) throw new Error("Mailbox changed; compose the message again");
+      const attachments = await Promise.all(intent.attachments.map(recoverMailAttachment));
+      check();
+      await this.sender.send(credentials, intent.draft, attachments);
+      if (this.staged?.owner === owner && this.revision === intent.revision) this.staged = null;
+      return {accepted: true};
+    } finally {
+      this.sending = false;
     }
-    await this.sender.send(credentials,intent.draft);
-    return {accepted:true};
   }
 }
