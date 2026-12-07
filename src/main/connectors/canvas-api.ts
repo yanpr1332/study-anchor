@@ -119,8 +119,12 @@ export class CanvasApi {
     baseUrl: string,
     private readonly token: string,
     private readonly fetcher: FetchLike = (url, init) => fetch(url, init),
+    private readonly authorizedUserId?: number,
   ) {
     this.origin = validateCanvasInstance(baseUrl);
+    if (authorizedUserId !== undefined && !safePositiveId(authorizedUserId)) {
+      throw new Error("Invalid authorized Canvas user identifier");
+    }
     if (!token || token.length > 4096 || /[\r\n]/.test(token)) {
       throw new Error("Invalid Canvas access token");
     }
@@ -143,10 +147,14 @@ export class CanvasApi {
 
   private async requestPages(path: string): Promise<unknown[]> {
     let next: string | null = this.validatePageUrl(new URL(path, this.origin).href);
+    const expectedPath = new URL(next).pathname;
     const visited = new Set<string>();
     const items: unknown[] = [];
 
     while (next && visited.size < MAX_PAGES) {
+      if (new URL(next).pathname !== expectedPath) {
+        throw new Error("Canvas returned an unsafe pagination URL");
+      }
       if (visited.has(next)) throw new Error("Canvas pagination loop detected");
       visited.add(next);
 
@@ -178,6 +186,7 @@ export class CanvasApi {
 
   /** Current Canvas user ID scopes local task provenance to a specific account. */
   async getCurrentUserId(): Promise<number> {
+    if (this.authorizedUserId !== undefined) return this.authorizedUserId;
     const url = this.validatePageUrl(new URL("/api/v1/users/self", this.origin).href);
     const response = await this.fetcher(url, {
       method: "GET",
