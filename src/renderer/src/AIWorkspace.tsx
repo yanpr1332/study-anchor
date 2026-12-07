@@ -15,6 +15,13 @@ import AIContextTaskCandidate from "./AIContextTaskCandidate";
 import { isActionableTask,type LocalTask } from "../../shared/local-model";
 import type {KnowledgeDocument} from "../../shared/knowledge-model";
 import {contextKey,type ContextSource,type ContextAccepted,type ContextTaskCreateInput} from "../../shared/ai-project-context-model";
+function projectSourceDate(source:ContextSource):string{
+  if(!source.calendarTime)return source.date??"无日期";
+  const minutes=(value:number)=>String(Math.floor(value/60)).padStart(2,"0")+":"+String(value%60).padStart(2,"0");
+  return (source.date??"")+" · "+minutes(source.calendarTime.startMinute)+"–"+
+    minutes(source.calendarTime.startMinute+source.calendarTime.durationMinutes)+"（本机时间）";
+}
+
 import type {AIProjectKnowledgeAccepted} from "../../shared/ai-project-knowledge-model";
 import {eligibleAIPlanTasks,type AIPlanSuggestion} from "../../shared/ai-planning";
 import type {AIProject,AIProjectSourceGrant,AIProjectActionGrant,AIProjectAuditEvent} from "../../shared/ai-project-model";
@@ -899,7 +906,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
           </div>}
 
           <h3>项目跨来源联合分析</h3>
-          <p className="privacy-note">可联合选择个人任务、当前账号 Canvas 作业、邮件头、按需读取的邮件纯文本正文和知识库检索片段。每项分别授权应用读取与模型外传；正文仅在点击预览时通过只读 IMAP 按需读取，不缓存、不读取附件；正文内容可能包含邮箱地址或签名等个人信息，须检查完整 Prompt。最多显示最近更新的 80 份知识文档；每轮最多 6 项来源、2 封正文、3 份知识文档和 6 条证据，并限制输入预算（估算输入不超过 5000 tokens）；不读取附件或整门课程，不自动联网获取其他资料。邮件日期是发送时间，不是截止时间。</p>
+          <p className="privacy-note">可联合选择个人任务、手动日历事项、当前账号 Canvas 作业、邮件头、按需读取的邮件纯文本正文和知识库检索片段。手动日历每项仅提供标题及时间，不读取备注、地点或其他日历。每项分别授权应用读取与模型外传；正文仅在点击预览时通过只读 IMAP 按需读取，不缓存、不读取附件；正文内容可能包含邮箱地址或签名等个人信息，须检查完整 Prompt。最多显示最近更新的 80 份知识文档；每轮最多 6 项来源、2 封正文、3 份知识文档和 6 条证据，并限制输入预算（估算输入不超过 5000 tokens）；不读取附件或整门课程，不自动联网获取其他资料。邮件日期是发送时间，不是截止时间。</p>
           <button type="button" disabled={busy||sending||!!preview} onClick={()=>void refreshContext()}>刷新可选本机来源</button>
           <label className="planner-select"><input type="checkbox" checked={!!contextAction?.enabled}
             disabled={busy||sending||!!preview} onChange={e=>void changeContextAction(e.target.checked)}/>
@@ -917,9 +924,9 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
               const sourceTypeLimitConflict=!contextSelected.includes(key)&&
                 ((source.sourceType==="mail-body"&&selectedBodyCount>=2)||
                  (source.sourceType==="knowledge-document"&&selectedDocumentCount>=3));
-              const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":source.sourceType==="mail-header"?"邮件头":source.sourceType==="mail-body"?"邮件正文（按需读取）":"知识库文档（本机检索）";
+              const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":source.sourceType==="mail-header"?"邮件头":source.sourceType==="mail-body"?"邮件正文（按需读取）":source.sourceType==="manual-calendar-event"?"本机手动日历事项":"知识库文档（本机检索）";
               return <div key={key} className="planner-select">
-                <div><strong>{kind} · {source.title}</strong><small>{source.date??"无日期"}</small></div>
+                <div><strong>{kind} · {source.title}</strong><small>{projectSourceDate(source)}</small></div>
                 <label><input type="checkbox" checked={!!grant?.canReadLocal} disabled={busy||sending||!!preview}
                   onChange={e=>void changeContextGrant(source,"local",e.target.checked)}/>{source.sourceType==="mail-body"?"允许应用读取正文（IMAP）":"允许本机读取"}</label>
                 <label><input type="checkbox" checked={!!grant?.canSendRemote} disabled={busy||sending||!!preview||!grant?.canReadLocal}
@@ -931,11 +938,11 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
               </div>;
             })}
           </div>
-          {projectGrants.filter(g=>(g.sourceType==="canvas-assignment"||g.sourceType==="mail-header"||g.sourceType==="mail-body"||g.sourceType==="knowledge-document")&&!g.revokedAt&&
+          {projectGrants.filter(g=>(g.sourceType==="canvas-assignment"||g.sourceType==="mail-header"||g.sourceType==="mail-body"||g.sourceType==="knowledge-document"||g.sourceType==="manual-calendar-event")&&!g.revokedAt&&
             !contextSources.some(s=>s.sourceType===g.sourceType&&s.sourceId===g.sourceId)).map(g=>
               <button key={g.sourceType+g.sourceId} type="button" disabled={busy||sending||!!preview}
                 onClick={()=>void changeContextGrant({sourceType:g.sourceType,sourceId:g.sourceId,title:"",date:null,priority:null},"local",false)}>
-                撤销未列出的 {g.sourceType==="knowledge-document"?"知识库":g.sourceType==="mail-body"?"邮件正文":g.sourceType==="mail-header"?"邮件头":"Canvas"} 来源授权 · {g.sourceId.slice(0,8)}
+                撤销未列出的 {g.sourceType==="knowledge-document"?"知识库":g.sourceType==="mail-body"?"邮件正文":g.sourceType==="mail-header"?"邮件头":g.sourceType==="manual-calendar-event"?"手动日历事项":"Canvas"} 来源授权 · {g.sourceId.slice(0,8)}
               </button>)}
           <form className="ai-config-form" onSubmit={e=>void prepareContext(e)}>
             <label>联合分析问题<textarea value={contextQuestion} maxLength={1500} required
@@ -950,7 +957,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
           {contextAnswer&&<div className="ai-answer">
             <h3>{contextAnswer.status==="answered"?"联合分析建议（非已执行事项）":"证据不足"}</h3>
             <p className="ai-answer-text">{contextAnswer.answer}</p>
-            <ol>{contextAnswer.citations.map(c=><li key={c.evidenceId}>[{c.evidenceId}] {c.sourceType} · {c.title} · {c.date??"无日期"}{c.pageNumber!==undefined&&c.pageNumber!==null?" · 第 "+c.pageNumber+" 页":""}{c.excerpt&&<p>{c.excerpt}</p>}</li>)}</ol>
+            <ol>{contextAnswer.citations.map(c=><li key={c.evidenceId}>[{c.evidenceId}] {c.sourceType} · {c.title} · {projectSourceDate(c)}{c.pageNumber!==undefined&&c.pageNumber!==null?" · 第 "+c.pageNumber+" 页":""}{c.excerpt&&<p>{c.excerpt}</p>}</li>)}</ol>
             <small>仅核验引用 ID 和本机摘要，不保证模型推理正确。模型：{contextAnswer.providerModel}</small>
             {activeProject&&contextAnswer.taskCandidates.length>0&&<section className="ai-context-tasks" aria-label="个人任务候选">
               <h4>个人任务候选</h4>

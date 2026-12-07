@@ -1,4 +1,8 @@
-export type AIProjectSourceType="task"|"knowledge-document"|"canvas-assignment"|"mail-header"|"mail-body";
+export const AI_PROJECT_SOURCE_TYPES=["task","knowledge-document","canvas-assignment","mail-header","mail-body","manual-calendar-event"] as const;
+export type AIProjectSourceType=(typeof AI_PROJECT_SOURCE_TYPES)[number];
+export function isAIProjectSourceType(value:unknown):value is AIProjectSourceType{
+  return AI_PROJECT_SOURCE_TYPES.some(type=>type===value);
+}
 export type AIProjectAction=
   "planning.propose"|"knowledge.answer"|"context.analyze"|"task.write"|"calendar.write"|"mail.send"|"file.write"|"external.tool";
 export type AIProjectDestination="local"|"configured-model";
@@ -80,7 +84,7 @@ export function parseAIProjectRename(raw:unknown):AIProjectRenameInput{
 }
 export function parseAIProjectSourceGrant(raw:unknown):AIProjectSourceGrantInput{
   const x=record(raw);exact(x,["projectId","sourceType","sourceId","canReadLocal","canSendRemote","expiresAt"]);
-  if((x.sourceType!=="task"&&x.sourceType!=="knowledge-document"&&x.sourceType!=="canvas-assignment"&&x.sourceType!=="mail-header"&&x.sourceType!=="mail-body")||
+  if(!isAIProjectSourceType(x.sourceType)||
     typeof x.canReadLocal!=="boolean"||typeof x.canSendRemote!=="boolean"||
     (!x.canReadLocal&&x.canSendRemote))
     throw Error("Invalid AI project source permissions");
@@ -92,7 +96,7 @@ export function parseAIProjectSourceGrant(raw:unknown):AIProjectSourceGrantInput
 }
 export function parseAIProjectSourceRevoke(raw:unknown):AIProjectSourceRevokeInput{
   const x=record(raw);exact(x,["projectId","sourceType","sourceId"]);
-  if(x.sourceType!=="task"&&x.sourceType!=="knowledge-document"&&x.sourceType!=="canvas-assignment"&&x.sourceType!=="mail-header"&&x.sourceType!=="mail-body")
+  if(!isAIProjectSourceType(x.sourceType))
     throw Error("Unsupported AI project source");
   const sourceType=x.sourceType;
   return {projectId:uuid(x.projectId,"project ID"),sourceType,

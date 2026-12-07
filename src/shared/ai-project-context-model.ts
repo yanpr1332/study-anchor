@@ -1,11 +1,12 @@
 import {parseAIApprovalId} from "./ai-model";
 import {parseAIProjectKnowledgeResponse} from "./ai-project-knowledge-model";
 import {parseCreateTask,type CreateTaskInput,type TaskPriority} from "./local-model";
-import type {AIProjectSourceType} from "./ai-project-model";
+import {isAIProjectSourceType,type AIProjectSourceType} from "./ai-project-model";
 export type ContextSourceType=AIProjectSourceType;
 export interface ContextSourceKey{sourceType:ContextSourceType;sourceId:string;}
 export interface ContextSource extends ContextSourceKey{
   title:string;date:string|null;priority:"low"|"normal"|"high"|null;
+  calendarTime?:{startMinute:number;durationMinutes:number};
 }
 export interface ContextPrepareInput{projectId:string;sources:ContextSourceKey[];question:string;includeTaskCandidates?:boolean;}
 export interface ContextCitation extends ContextSource{
@@ -22,7 +23,6 @@ export interface ContextAccepted{
 }
 const UNSAFE_TITLE=/[\x00-\x1f\x7f\u2028-\u202e\u2066-\u2069]/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const SOURCE_TYPES:readonly ContextSourceType[]=["task","canvas-assignment","mail-header","mail-body","knowledge-document"];
 export function contextKey(source:ContextSourceKey):string{return source.sourceType+":"+source.sourceId;}
 export function parseContextPrepare(input:unknown):ContextPrepareInput{
   if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid project context request");
@@ -39,9 +39,9 @@ export function parseContextPrepare(input:unknown):ContextPrepareInput{
     if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid context source");
     const s=raw as Record<string,unknown>;
     if(Object.keys(s).sort().join(",")!=="sourceId,sourceType"||
-      !SOURCE_TYPES.includes(s.sourceType as ContextSourceType)||
+      !isAIProjectSourceType(s.sourceType)||
       typeof s.sourceId!=="string"||!UUID.test(s.sourceId))throw Error("Invalid context source");
-    return {sourceType:s.sourceType as ContextSourceType,sourceId:s.sourceId.toLowerCase()};
+    return {sourceType:s.sourceType,sourceId:s.sourceId.toLowerCase()};
   });
   if(new Set(sources.map(contextKey)).size!==sources.length)throw Error("Duplicate context source");
   if(sources.filter(x=>x.sourceType==="mail-body").length>2)
