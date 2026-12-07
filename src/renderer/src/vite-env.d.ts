@@ -1,3 +1,4 @@
+import type {JAccountTimetableBridge} from "../../shared/jaccount-timetable";
 import type {MailReplyPrepareInput,MailReplySourceChoice,MailReplySourcePreview,MailReplySuggestion} from "../../shared/mail-ai-reply";
 import type {AIProjectFolderBridge,AIFolderQuestionBridge} from "../../shared/ai-project-folder-model";
 import type {NotionBridge} from "../../shared/notion-import-model";
@@ -230,6 +231,7 @@ declare global {
         resolvePersonalSyncConflict:(input:PersonalSyncResolutionRequest) =>
           Promise<{resolved:true;choice:"keep-local"|"use-remote"}>;
       };
+      jAccountTimetable:JAccountTimetableBridge;
       googleCalendar:GoogleCalendarBridge;
       outlookCalendar:GoogleCalendarBridge;
       notionImport:NotionBridge;
