@@ -10,7 +10,7 @@ export type AIProjectDestination="local"|"configured-model";
 export type AIProjectAuditKind=
   "project.created"|"project.renamed"|"project.archived"|
   "source.grant.updated"|"source.grant.revoked"|
-  "action.grant.updated"|"source.access"|"action.access";
+  "action.grant.updated"|"source.access"|"action.access"|"context.once";
 export interface AIProject{
   id:string;name:string;purpose:string;createdAt:string;updatedAt:string;
   archivedAt:string|null;

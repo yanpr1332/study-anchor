@@ -37,7 +37,7 @@ function setup(){
   let snapshots=contextSnapshots([task,canvas],scope,[mail],mail.account,documents);
   const snapshot=vi.fn(()=>snapshots);
   const prepare=vi.fn((prompt:string,_now?:Date,_scope?:AIApprovalScope)=>({approvalId,prompt,provider:"openai" as const,
-    model:"gpt-4.1-mini",endpointLabel:"openai",expiresAt:now.toISOString(),maxOutputTokens:512}));
+    model:"gpt-4.1-mini",endpointLabel:"openai",expiresAt:new Date((_now??now).getTime()+120_000).toISOString(),maxOutputTokens:512}));
   const response={text:JSON.stringify({status:"answered",answer:"Review the assignment",citations:["E1","E2"]}),
     model:"gpt-4.1-mini",usage:{inputTokens:10,outputTokens:10},createdAt:now.toISOString()};
   const confirm=vi.fn(async(_id:string,_now?:Date,verify?:()=>void,_scope?:AIApprovalScope)=>{verify?.();return response;});
@@ -293,6 +293,73 @@ describe("explicit manual calendar scope",()=>{
     await f.coordinator.prepare(request);
     f.projects.revokeSourceGrant({projectId:f.project.id,sourceType,sourceId},now);
     await expect(f.coordinator.confirm(approvalId)).rejects.toThrow();
+    expect(f.confirm).not.toHaveBeenCalled();
+  });
+
+  it("permits one confirmation from the original window without creating or extending grants",async()=>{
+    const f=setup();f.replace(contextSnapshots([task],null,[],null,[],[event]));
+    f.grant(0,false);
+    const old=f.projects.listSourceGrants(f.project.id);
+    const request={...f.request,sources:[f.keys[0],make()[0]].map(({sourceType,sourceId})=>({sourceType,sourceId})),
+      singleRequest:true};
+    const approve=vi.fn(async()=>true);
+    const p=await f.coordinator.prepare(request,{owner:7,current:()=>true,approve});
+    expect(approve).toHaveBeenCalledWith(f.project.id,[expect.objectContaining({title:task.title}),expect.objectContaining({title:event.title})]);
+    expect(p.prompt).toContain(event.title);
+    for(const value of [task.description,"PRIVATE_ROOM","PRIVATE_NOTES","PRIVATE_ID",task.id,event.id,mail.subject])
+      expect(p.prompt).not.toContain(value);
+    await expect(f.coordinator.confirm(approvalId,8)).rejects.toThrow("expired or was replaced");
+    expect(f.confirm).not.toHaveBeenCalled();
+    const result=await f.coordinator.confirm(approvalId,7);
+    expect(result.citations).toHaveLength(2);
+    expect(result.taskCandidates).toEqual([]);
+    await expect(f.coordinator.confirm(approvalId,7)).rejects.toThrow("expired or was replaced");
+    expect(f.confirm).toHaveBeenCalledTimes(1);
+    expect(f.projects.listSourceGrants(f.project.id)).toEqual(old);
+    expect(f.projects.listActionGrants(f.project.id).find(x=>x.action==="context.analyze")?.enabled).toBe(false);
+    const entries=f.projects.auditEvents(f.project.id).filter(x=>x.kind==="context.once");
+    expect(entries.map(x=>x.destination).sort()).toEqual(["configured-model","local"]);
+    expect(entries.every(x=>x.sourceId===null&&x.sourceType===null)).toBe(true);
+    await expect(f.coordinator.prepare({...request,singleRequest:undefined})).rejects.toThrow();
+    const {singleRequest:_single,...ordinary}=request;
+    await expect(f.coordinator.prepare(ordinary)).rejects.toThrow("context.analyze");
+  });
+
+  it("does not read connectors or open permission UI for invalid one-off sources or actions",async()=>{
+    const f=setup(),approve=vi.fn(async()=>true);
+    const consent={owner:7,current:()=>true,approve};
+    const request={...f.request, singleRequest:true};
+    await expect(f.coordinator.prepare(request,consent)).rejects.toThrow("只支持个人任务");
+    await expect(f.coordinator.prepare({...request,sources:[f.keys[0]],includeTaskCandidates:true},consent))
+      .rejects.toThrow("不生成任务候选");
+    await expect(f.coordinator.prepare({...request,sources:[f.keys[0]]})).rejects.toThrow("系统确认");
+    expect(approve).not.toHaveBeenCalled();
+    expect(f.readMailBody).not.toHaveBeenCalled();
+    expect(f.search).not.toHaveBeenCalled();
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
+
+  it("fails closed on consent denial, changing selected evidence, expiry and archive",async()=>{
+    const f=setup(),{sourceType,sourceId}=make()[0];
+    const request={...f.request, sources:[{sourceType,sourceId}],singleRequest:true};
+    f.replace(make());
+    await expect(f.coordinator.prepare(request,{owner:7,current:()=>true,approve:async()=>false})).rejects.toThrow("取消");
+    await expect(f.coordinator.prepare(request,{owner:7,current:()=>true,approve:async()=>{
+      f.replace(make({...event,startMinute:event.startMinute+5}));return true;
+    }})).rejects.toThrow("changed");
+    expect(f.prepare).not.toHaveBeenCalled();
+    let open=true;
+    const consent={owner:7,current:()=>open,approve:async()=>true};
+    await f.coordinator.prepare(request,consent);
+    open=false;
+    await expect(f.coordinator.confirm(approvalId,7)).rejects.toThrow("已失效");
+    open=true;
+    await f.coordinator.prepare(request,consent);
+    f.advance(120_001);
+    await expect(f.coordinator.confirm(approvalId,7)).rejects.toThrow("已失效");
+    await f.coordinator.prepare(request,consent);
+    f.projects.archiveProject(f.project.id,now);
+    await expect(f.coordinator.confirm(approvalId,7)).rejects.toThrow("已失效");
     expect(f.confirm).not.toHaveBeenCalled();
   });
 });
