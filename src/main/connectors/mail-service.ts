@@ -3,7 +3,7 @@ import {
   parseCampusMailCredentials, parseMailAttachmentId, parseMailSendRequest,
   MAIL_ATTACHMENT_MAX_COUNT, MAIL_ATTACHMENT_TOTAL_BYTES, type MailAttachment,
   type CampusMailCredentials, type MailDraft,
-  type MailRecord, type MailSendPreview, type MailSyncState, type MailFolderChoice, type MailFolderHeader, type MailInboxAIStatus,
+  type MailRecord, type MailIncomingAttachment, type MailSendPreview, type MailSyncState, type MailFolderChoice, type MailFolderHeader, type MailInboxAIStatus,
   type MailDraftSaveInput, type MailSavedDraft, type MailConfirmResult,
   type MailSubmission, type MailReconcileChoice, type MailTransportOutcome,
 } from "../../shared/mail-model";
@@ -37,6 +37,7 @@ export class CampusMailService {
   private aiScopeRevision = 0;
   private folderChoices = new Map<string, string>();
   private folderReadRunning = false;
+  private attachmentReadRunning = false;
   private state: MailSyncState = {
     connected:false,email:null,running:false,lastAttempt:null,
     lastSuccess:null,lastError:null,messageCount:0,
@@ -45,7 +46,7 @@ export class CampusMailService {
   constructor(
     private readonly vault: CampusMailVault,
     private readonly store: CampusMailStore,
-    private readonly reader: Pick<ImapInboxReader,"readRecent"> & Partial<Pick<ImapInboxReader,"readBody"|"readReplyHeaders"|"listFolders">> = new ImapInboxReader(),
+    private readonly reader: Pick<ImapInboxReader,"readRecent"> & Partial<Pick<ImapInboxReader,"readBody"|"readReplyHeaders"|"listFolders"|"readAttachmentMetadata">> = new ImapInboxReader(),
     private readonly sender: Pick<SmtpSender,"send"> = new SmtpSender(),
     private readonly notify: () => void = () => {},
     private readonly drafts: CampusMailDraftVault | null = null,
@@ -222,6 +223,36 @@ export class CampusMailService {
 
   async readApprovedBody(record:MailRecord):Promise<string>{
     return (await this.readSelectedText(record)).body;
+  }
+
+  async previewIncomingAttachments(
+    record: MailRecord, approve: (subject: string) => Promise<boolean>,
+  ): Promise<MailIncomingAttachment[] | null> {
+    if (this.attachmentReadRunning) throw Error("已有附件清单请求正在处理。");
+    if (!this.reader.readAttachmentMetadata) throw Error("当前无法读取附件清单。");
+    this.attachmentReadRunning = true;
+    try {
+      const generation = this.generation;
+      const credentials = await this.vault.load();
+      if (!record || !credentials || credentials.email !== record.account ||
+          !Number.isSafeInteger(record.uid) || !Number.isSafeInteger(record.uidValidity) ||
+          this.generation !== generation) throw Error("邮箱连接已变化，请重新选择邮件。");
+      const check = () => {
+        if (this.generation !== generation) throw Error("邮箱连接已变化，请重新选择邮件。");
+        const source = this.store.list(credentials.email).find(item =>
+          item.uid === record.uid && item.uidValidity === record.uidValidity);
+        if (!source || source.receivedAt !== record.receivedAt || source.messageId !== record.messageId ||
+            source.subject !== record.subject || source.from !== record.from || source.date !== record.date)
+          throw Error("所选邮件已变化，请重新选择。");
+        return source;
+      };
+      const source = check();
+      if (!await approve(source.subject)) return null;
+      check();
+      const metadata = await this.reader.readAttachmentMetadata(credentials,source.uid,source.uidValidity);
+      check();
+      return metadata;
+    } finally { this.attachmentReadRunning = false; }
   }
 
   /** Called only after the native, per-message consent dialog. Does not send or save. */

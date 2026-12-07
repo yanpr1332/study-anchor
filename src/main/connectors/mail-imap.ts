@@ -1,8 +1,9 @@
-import { SJTU_IMAP_PORT, SJTU_MAIL_HOST, type CampusMailCredentials, type MailEnvelope } from "../../shared/mail-model";
+import { SJTU_IMAP_PORT, SJTU_MAIL_HOST, type CampusMailCredentials, type MailEnvelope, type MailIncomingAttachment } from "../../shared/mail-model";
 import { connectMailTls, type MailWire, type MailWireFactory } from "./mail-wire";
 import type {VisibleMailAddresses} from "./mail-derived-draft";
 import { parseImapFolder, validMailFolderName, type ImapSelectableFolder } from "./mail-folders";
 import { mailThreadReferences } from "../../shared/mail-threads";
+import { MAX_STRUCTURE_LENGTH, parseMailBodyStructure } from "./mail-body-structure";
 import {extractApprovedMailText} from "./mail-body-text";
 
 const MAX_MESSAGES_PER_SYNC = 50;
@@ -176,6 +177,48 @@ export class ImapInboxReader {
       }
       throw Error("IMAP body fetch exceeded response safety limits");
     }finally{wire.close();}
+  }
+
+  /** BODYSTRUCTURE carries metadata only; never fetch MIME payloads or mark a message read. */
+  async readAttachmentMetadata(credentials: CampusMailCredentials, uid: number, expectedValidity: number):
+    Promise<MailIncomingAttachment[]> {
+    if (!Number.isSafeInteger(uid) || uid < 1 ||
+        !Number.isSafeInteger(expectedValidity) || expectedValidity < 1)
+      throw Error("Invalid selected IMAP message identity");
+    const wire = await this.wireFactory(this.host, this.port);
+    try {
+      const hello = await wire.readLine();
+      if (!/^\* (OK|PREAUTH)\b/i.test(hello)) throw Error("IMAP greeting was not accepted");
+      if (!/^\* PREAUTH\b/i.test(hello))
+        await this.tagged(wire, "A0001", "LOGIN " + quoted(credentials.username) + " " + quoted(credentials.password));
+      const examined = await this.tagged(wire, "A0002", 'EXAMINE "INBOX"');
+      const validities = examined.flatMap(line => [...line.matchAll(/\[UIDVALIDITY (\d+)\]/gi)].map(m => Number(m[1])));
+      if (!validities.length || validities.some(value => value !== expectedValidity))
+        throw Error("IMAP UIDVALIDITY changed; synchronize the inbox again");
+      await wire.write("A0003 UID FETCH " + uid + " (UID BODYSTRUCTURE)\r\n");
+      let metadata: MailIncomingAttachment[] | null = null;
+      for (let step = 0; step < 24; step++) {
+        const line = await wire.readLine();
+        if (line.length > MAX_STRUCTURE_LENGTH + 128 || /\{\d+\+?\}$/.test(line))
+          throw Error("附件结构超过安全限制或使用了不支持的格式。");
+        if (line.startsWith("A0003 ")) {
+          if (!/^A0003 OK(?:\s|$)/i.test(line) || metadata === null)
+            throw Error("无法读取所选邮件的附件清单。");
+          return metadata;
+        }
+        // Accept either order of the requested attributes. No embedded FETCH literals.
+        const start = /^\* \d+ FETCH \(UID (\d+) BODYSTRUCTURE (.+)\)$/i.exec(line);
+        const end = /^\* \d+ FETCH \(BODYSTRUCTURE (.+) UID (\d+)\)$/i.exec(line);
+        if (!start && !end) {
+          if (/\bBODYSTRUCTURE\b/i.test(line)) throw Error("无法安全识别服务器返回的附件结构。");
+          continue;
+        }
+        if (Number(start?.[1] ?? end?.[2]) !== uid || metadata !== null)
+          throw Error("附件清单与所选邮件不匹配。");
+        metadata = parseMailBodyStructure(start?.[2] ?? end![1]);
+      }
+      throw Error("附件清单响应超过安全限制。");
+    } finally { wire.close(); }
   }
 
   /** List selectable folders without fetching headers or changing flags. */

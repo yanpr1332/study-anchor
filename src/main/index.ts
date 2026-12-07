@@ -1863,6 +1863,20 @@ function registerIpcHandlers(): void {
     if (!window || window.isDestroyed()) throw Error("Email composition requires a trusted window");
     return window;
   };
+  handle(IPC_CHANNELS.mailPreviewIncomingAttachments,async(event,record:unknown)=>{
+    const window=mailComposeWindow(event);
+    const result=await campusMail().previewIncomingAttachments(
+      record as import("../shared/mail-model").MailRecord, async subject=>{
+        const choice=await dialog.showMessageBox(window,{
+          type:"question",title:"仅预览来信附件清单",
+          message:"读取这封邮件的附件名称、类型和大小？",
+          detail:"主题："+subject+"\n不会下载文件、读取正文、标记已读或把数据交给 AI。",
+          buttons:["取消","查看附件清单"],defaultId:0,cancelId:0,noLink:true,
+        });
+        return choice.response===1&&!window.isDestroyed()&&!event.sender.isDestroyed();
+      });
+    return window.isDestroyed()||event.sender.isDestroyed()?null:result;
+  });
   handle(IPC_CHANNELS.mailDeriveDraft,async(event,mode:unknown,record:unknown)=>{
     const window=mailComposeWindow(event);
     if(mode!=="reply-all"&&mode!=="forward")throw Error("Invalid derived mail draft mode");

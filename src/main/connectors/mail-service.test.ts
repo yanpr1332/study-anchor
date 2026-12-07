@@ -423,3 +423,49 @@ describe("device-local inbox AI policy",()=>{
     } finally {store.close();}
   });
 });
+
+describe("per-message attachment metadata authorization",()=>{
+  it("checks original and account before approval, and performs no read if declined",async()=>{
+    const f=setup();
+    try {
+      const metadata=[{name:"handout.pdf",mediaType:"application/pdf",encodedBytes:1000}];
+      const read=vi.fn(async()=>metadata);
+      const service=new CampusMailService(f.vault,f.store,{...f.imap,readAttachmentMetadata:read},f.smtp);
+      await service.connect(f.credentials);
+      const [record]=await service.list();
+      const consent=vi.fn(async()=>false);
+      await expect(service.previewIncomingAttachments({...record,account:"other@sjtu.edu.cn"},consent)).rejects.toThrow();
+      await expect(service.previewIncomingAttachments({...record,subject:"Forged"},consent)).rejects.toThrow();
+      expect(consent).not.toHaveBeenCalled();
+      await expect(service.previewIncomingAttachments(record,consent)).resolves.toBeNull();
+      expect(read).not.toHaveBeenCalled();
+      consent.mockResolvedValueOnce(true);
+      await expect(service.previewIncomingAttachments(record,consent)).resolves.toEqual(metadata);
+      expect(consent).toHaveBeenLastCalledWith("Homework");
+      expect(read).toHaveBeenCalledExactlyOnceWith(f.credentials,7,3);
+      expect(f.smtp.send).not.toHaveBeenCalled();
+      expect(f.store.list(f.credentials.email)[0]).toEqual(record);
+    } finally { f.store.close(); }
+  });
+
+  it("rejects a stale inbox after either approval or the read and releases the in-flight guard",async()=>{
+    const f=setup();
+    try {
+      const read=vi.fn(async()=>[]);
+      const service=new CampusMailService(f.vault,f.store,{...f.imap,readAttachmentMetadata:read},f.smtp);
+      await service.connect(f.credentials);
+      const [record]=await service.list();
+      await expect(service.previewIncomingAttachments(record,async()=>{
+        await expect(service.previewIncomingAttachments(record,approve)).rejects.toThrow("正在处理");
+        f.store.merge(f.credentials.email,4,[]);
+        return true;
+      })).rejects.toThrow("已变化");
+      expect(read).not.toHaveBeenCalled();
+      await service.sync();
+      const [current]=await service.list();
+      read.mockImplementationOnce(async()=>{await service.disconnect();return [];});
+      await expect(service.previewIncomingAttachments(current,approve)).rejects.toThrow("已变化");
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally { f.store.close(); }
+  });
+});

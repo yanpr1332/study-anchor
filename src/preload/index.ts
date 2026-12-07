@@ -34,7 +34,7 @@ import type {
 import type { CanvasAssignment, CanvasConnectionStatus, CanvasCourse, CanvasPersonalTokenInput, CanvasImportResult, CanvasSyncResult, CanvasAutoSyncSummary, CanvasCourseSetting } from "../shared/canvas-model";
 
 import type {
-  CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState, MailFolderChoice, MailFolderHeader, MailInboxAIStatus,
+  CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState, MailFolderChoice, MailFolderHeader, MailInboxAIStatus, MailIncomingAttachment,
   MailDraftSaveInput, MailSavedDraft, MailConfirmResult, MailSubmission, MailReconcileChoice,
 } from "../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../shared/mail-ai";
@@ -164,6 +164,8 @@ const desktopApi = Object.freeze({
     previewFolder: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.mailFolderPreview, id) as Promise<MailFolderHeader[]>,
     readBody: (record: MailRecord) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailReadBody, record) as Promise<string>,
+    previewIncomingAttachments: (record: MailRecord) =>
+      ipcRenderer.invoke(IPC_CHANNELS.mailPreviewIncomingAttachments, record) as Promise<MailIncomingAttachment[] | null>,
     deriveDraft: (mode:"reply-all"|"forward",record:MailRecord) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailDeriveDraft,mode,record) as Promise<import("../shared/mail-model").MailDraft|null>,
     savedDrafts: () => ipcRenderer.invoke(IPC_CHANNELS.mailSavedDrafts) as Promise<MailSavedDraft[]>,
