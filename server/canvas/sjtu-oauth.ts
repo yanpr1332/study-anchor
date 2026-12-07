@@ -83,7 +83,7 @@ export function createSjtuCanvasOAuth(
     throw new CanvasOAuthError("not_configured");
   }
 
-  const pending = new Map<string, { state: string; expiresAt: number }>();
+  const pending = new Map<string, { state: string; binding: string; expiresAt: number }>();
 
   async function request(method: "POST" | "DELETE", options: RequestInit): Promise<Response> {
     try {
@@ -137,13 +137,13 @@ export function createSjtuCanvasOAuth(
   }
 
   return {
-    begin(sessionId: string): string {
-      if (!nonempty(sessionId)) throw new CanvasOAuthError("invalid_callback");
+    begin(sessionId: string, binding = sessionId): string {
+      if (!nonempty(sessionId) || !nonempty(binding)) throw new CanvasOAuthError("invalid_callback");
       const time = now();
       for (const [id, entry] of pending) if (entry.expiresAt <= time) pending.delete(id);
       if (!pending.has(sessionId) && pending.size >= MAX_PENDING) throw new CanvasOAuthError("busy");
       const state = randomBytes(32).toString("base64url");
-      pending.set(sessionId, { state, expiresAt: time + STATE_TTL_MS });
+      pending.set(sessionId, { state, binding, expiresAt: time + STATE_TTL_MS });
       const url = new URL(AUTH);
       url.search = new URLSearchParams({
         client_id: clientId, response_type: "code", redirect_uri: redirectUri,
@@ -152,7 +152,9 @@ export function createSjtuCanvasOAuth(
       return url.href;
     },
 
-    async complete(sessionId: string, callbackUrl: string): Promise<CanvasGrant> {
+    cancel(sessionId: string): void { pending.delete(sessionId); },
+
+    async complete(sessionId: string, callbackUrl: string, binding = sessionId): Promise<CanvasGrant> {
       let url: URL;
       try { url = httpsCallback(callbackUrl); }
       catch { throw new CanvasOAuthError("invalid_callback"); }
@@ -162,7 +164,7 @@ export function createSjtuCanvasOAuth(
       }
       const states = url.searchParams.getAll("state");
       const entry = pending.get(sessionId);
-      if (!entry || entry.expiresAt <= now() || states.length !== 1
+      if (!entry || entry.binding !== binding || entry.expiresAt <= now() || states.length !== 1
           || !/^[A-Za-z0-9_-]{43}$/.test(states[0])
           || !timingSafeEqual(Buffer.from(entry.state), Buffer.from(states[0]))) {
         throw new CanvasOAuthError("invalid_callback");
