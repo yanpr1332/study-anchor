@@ -56,6 +56,40 @@ describe("SMTP explicit single-message transport",()=>{
     })).rejects.toThrow("uncertain");
   });
 
+  it("sends one multipart DATA frame with exact binary bytes and a recoverable Unicode filename",async()=>{
+    const wire=new SmtpTranscript([
+      "220 ready","250-hello","250 AUTH PLAIN","235 ok",
+      "250 sender","250 recipient","354 enter data","250 queued","221 goodbye",
+    ]);
+    const body=".\r\n纯文本";
+    const name="一份很长的课程作业('第四周')☀.pdf";
+    const content=Buffer.concat([Buffer.from([0x00,0xff,0x12]),Buffer.alloc(200,0x9c)]);
+    await new SmtpSender(async()=>wire).send(auth,{to:["one@example.org"],subject:"主题",body},[{name,content}]);
+    const data=wire.writes.find(line=>line.startsWith("Date:"))!;
+    const boundary=/boundary="([^"]+)"/.exec(data)![1];
+    const [header,text,attachment,ending]=data.split(`--${boundary}`);
+    expect(header).toContain("multipart/mixed");
+    expect(ending).toBe("--\r\n.\r\n");
+    const [fileHeaders,encoded]=attachment.split("\r\n\r\n");
+    expect(fileHeaders).toContain("Content-Disposition: attachment");
+    expect(fileHeaders).not.toContain(name);
+    const continued=[...fileHeaders.matchAll(/filename\*(\d+)\*=([^;\r\n]+)/g)];
+    expect(continued.length).toBeGreaterThan(1);
+    expect(decodeURIComponent(continued.map(segment=>segment[2]).join("").replace(/^UTF-8''/,""))).toBe(name);
+    expect(Buffer.from(encoded,"base64")).toEqual(content);
+    expect(Buffer.from(text.split("\r\n\r\n")[1],"base64").toString()).toBe(body);
+    expect(data.match(/\r\n\.\r\n/g)).toHaveLength(1);
+  });
+
+  it("validates filenames and message headers before connecting the SMTP transport",async()=>{
+    const sender=new SmtpSender(async()=>{throw new Error("must not connect");});
+    const draft={to:["one@example.org"],subject:"Hi",body:"Test"};
+    for (const name of ["other\r\nBcc: copy@example.org.txt","C:\\home\\secret.txt","隐藏\u202E.txt","test.exe"]){
+      await expect(sender.send(auth,draft,[{name,content:Buffer.from("data")}])).rejects.not.toThrow("must not connect");
+    }
+    await expect(sender.send({...auth,email:"missing\r\n"},draft)).rejects.toThrow("Invalid email address");
+  });
+
   it("does not include raw Chinese subject or body in MIME headers",()=>{
     const formatted=formatSmtpMessage("student@sjtu.edu.cn",{
       to:["t@example.org"],subject:"中文",body:"中文正文",

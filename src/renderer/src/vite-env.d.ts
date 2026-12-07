@@ -28,7 +28,7 @@ import type {
 import type { CanvasAssignment, CanvasConnectionStatus, CanvasCourse, CanvasPersonalTokenInput, CanvasImportResult, CanvasSyncResult, CanvasAutoSyncSummary, CanvasCourseSetting } from "../../shared/canvas-model";
 
 import type {
-  CampusMailConnectInput, MailDraft, MailRecord, MailSendPreview, MailSyncState,
+  CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState,
   MailDraftSaveInput, MailSavedDraft,
 } from "../../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../../shared/mail-ai";
@@ -141,8 +141,11 @@ declare global {
         reviewCandidate: (choice: MailCandidateChoice) => Promise<MailCandidateChoiceResult>;
         syncNow: () => Promise<MailSyncState>;
         disconnect: () => Promise<{disconnected:true}>;
-        prepareSend: (draft: MailDraft) => Promise<MailSendPreview>;
-        confirmSend: (confirmationId: string) => Promise<{accepted:true}>;
+        pickAttachment: () => Promise<MailAttachment[]>;
+        removeAttachment: (id: string) => Promise<MailAttachment[]>;
+        cancelCompose: (keepAttachments: boolean) => Promise<void>;
+        prepareSend: (draft: MailSendRequest) => Promise<MailSendPreview>;
+        confirmSend: (confirmationId: string) => Promise<{accepted:boolean}>;
         onSyncUpdated: (listener: () => void) => () => void;
       };
       cloud: {

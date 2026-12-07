@@ -1707,13 +1707,49 @@ function registerIpcHandlers(): void {
     }
     return { disconnected: true as const };
   });
-  handle(IPC_CHANNELS.mailPrepareSend, async (event, input: unknown) => {
+  const mailComposeWindow = (event: IpcMainInvokeEvent) => {
     requireTrustedSender(event);
-    return campusMail().prepareSend(input);
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window || window.isDestroyed()) throw Error("Email composition requires a trusted window");
+    return window;
+  };
+  handle(IPC_CHANNELS.mailPickAttachment, async event => {
+    const window = mailComposeWindow(event);
+    return campusMail().pickAttachment(event.sender.id, async () => {
+      const selected = await dialog.showOpenDialog(window, {
+        title: "选择要发送的本机邮件附件（单个最多 5 MiB）",
+        properties: ["openFile"],
+        filters: [{name: "常用文档和图片", extensions: [...TASK_ATTACHMENT_EXTENSIONS]}],
+      });
+      return selected.canceled || selected.filePaths.length !== 1 || window.isDestroyed() ? null : selected.filePaths[0];
+    });
+  });
+  handle(IPC_CHANNELS.mailRemoveAttachment, (event, id: unknown) => {
+    mailComposeWindow(event);
+    return campusMail().removeAttachment(event.sender.id, id);
+  });
+  handle(IPC_CHANNELS.mailCancelCompose, (event, keepAttachments: unknown) => {
+    mailComposeWindow(event);
+    if (typeof keepAttachments !== "boolean") throw Error("Invalid compose cancellation");
+    campusMail().cancelCompose(event.sender.id, keepAttachments);
+  });
+  handle(IPC_CHANNELS.mailPrepareSend, async (event, input: unknown) => {
+    mailComposeWindow(event);
+    return campusMail().prepareSend(input, event.sender.id);
   });
   handle(IPC_CHANNELS.mailConfirmSend, async (event, confirmationId: unknown) => {
-    requireTrustedSender(event);
-    return campusMail().confirmSend(confirmationId);
+    const window = mailComposeWindow(event);
+    return campusMail().confirmSend(confirmationId, event.sender.id, async preview => {
+      const files = preview.attachments.map(file => `${file.name}（${file.bytes.toLocaleString("zh-CN")} 字节）`);
+      const choice = await dialog.showMessageBox(window, {
+        type: "question", title: "确认发送校园邮件",
+        message: "发送后无法撤回。确认发送已核对的邮件？",
+        detail: [`发件人：${preview.from}`, `收件人：${preview.to.join("、")}`, `主题：${preview.subject}`,
+          files.length ? `附件（${files.length}）：\n${files.join("\n")}` : "附件：无"].join("\n"),
+        buttons: ["取消", "确认发送"], defaultId: 0, cancelId: 0, noLink: true,
+      });
+      return !window.isDestroyed() && choice.response === 1;
+    });
   });
   const notion=()=>{
     if(!notionImportService)throw Error("Notion 导入暂不可用。");
@@ -2437,6 +2473,7 @@ function createWindow(): void {
   const windowOwner=mainWindow.webContents.id;
   mainWindow.webContents.once("destroyed",()=>{
     aiProjectFolders.clearOwner(windowOwner);aiFolderQuestion?.cancel(windowOwner);
+    mailService?.cancelCompose(windowOwner);
   });
   mainWindow.once("ready-to-show", () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
