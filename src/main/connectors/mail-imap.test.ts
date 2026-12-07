@@ -23,7 +23,7 @@ const credentials={email:"student@sjtu.edu.cn",username:"student",password:"secr
 
 describe("IMAP read-only inbox",()=>{
   it("fetches only recent header fields and preserves UIDVALIDITY",async()=>{
-    const first=Buffer.from("From: Teacher <t@sjtu.edu.cn>\r\nSubject: =?UTF-8?B?5L2g5aW9?=\r\nDate: Tue, 10 Nov 2026 09:00:00 +0800\r\nMessage-ID: <x@sjtu.edu.cn>\r\n\r\n","utf8");
+    const first=Buffer.from("From: Teacher <t@sjtu.edu.cn>\r\nSubject: =?UTF-8?B?5L2g5aW9?=\r\nDate: Tue, 10 Nov 2026 09:00:00 +0800\r\nMessage-ID: <x@sjtu.edu.cn>\r\nIn-Reply-To: <parent@example.edu>\r\nReferences: <root@example.edu>\r\n <parent@example.edu>\r\n\r\n","utf8");
     const second=Buffer.from("From: Another <a@sjtu.edu.cn>\r\nSubject: Exam\r\n\r\n");
     const wire=new TranscriptWire([
       "* OK IMAP4 ready",
@@ -33,9 +33,9 @@ describe("IMAP read-only inbox",()=>{
       "A0002 OK EXAMINE completed",
       "* SEARCH 3 5",
       "A0003 OK SEARCH completed",
-      `* 2 FETCH (UID 5 BODY[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)] {${first.length}}`,
+      `* 2 FETCH (UID 5 BODY[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES)] {${first.length}}`,
       ")",
-      `* 1 FETCH (UID 3 BODY[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)] {${second.length}}`,
+      `* 1 FETCH (UID 3 BODY[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES)] {${second.length}}`,
       ")",
       "A0004 OK UID FETCH completed",
     ],[first,second]);
@@ -43,7 +43,8 @@ describe("IMAP read-only inbox",()=>{
     const response=await client.readRecent(credentials);
     expect(response.uidValidity).toBe(128);
     expect(response.messages).toHaveLength(2);
-    expect(response.messages[0]).toMatchObject({uid:5,uidValidity:128,subject:"你好"});
+    expect(response.messages[0]).toMatchObject({uid:5,uidValidity:128,subject:"你好",
+      threadReferences:["<parent@example.edu>","<root@example.edu>"]});
     expect(wire.writes.join("")).toContain('EXAMINE "INBOX"');
     expect(wire.writes.join("")).toContain("BODY.PEEK[HEADER.FIELDS");
     expect(wire.writes.join("")).not.toContain("STORE");
@@ -159,6 +160,7 @@ describe("IMAP folder previews", () => {
       .toMatchObject({ messages: [{ subject: "Archive entry" }] });
     expect(wire.writes[1]).toBe('A0002 EXAMINE "Archive/\\"Course\\""\r\n');
     expect(wire.writes[3]).toContain("BODY.PEEK[HEADER.FIELDS");
+    expect(wire.writes[3]).not.toContain("REFERENCES");
     expect(wire.writes.join("")).not.toContain("STORE");
     await expect(reader.readRecent(credentials, "bad\r\nfolder")).rejects.toThrow("Invalid selected");
   });
