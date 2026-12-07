@@ -37,6 +37,7 @@ import type {
 } from "../../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../../shared/mail-ai";
 import type {MailTriageMutation,MailTriageNote,MailTriageSource} from "../../shared/mail-triage-note";
+import type {MailFolderAIResult} from "../../shared/mail-folder-ai";
 import type {RecoveryPreview,RecoveryResult,RecoveryConfirmation} from "../../shared/recovery-model";
 import type { MailCandidate, MailCandidateChoice, MailCandidateChoiceResult } from "../../shared/mail-candidates";
 
@@ -139,6 +140,9 @@ declare global {
         list: () => Promise<MailRecord[]>;
         folders: () => Promise<MailFolderChoice[]>;
         previewFolder: (id: string) => Promise<MailFolderHeader[]>;
+        folderAIPrepare:(ids:string[])=>Promise<AIPreview>;
+        folderAIConfirm:(id:string)=>Promise<MailFolderAIResult>;
+        folderAICancel:(clear?:boolean)=>Promise<void>;
         readBody: (record: MailRecord) => Promise<string>;
         saveIncomingAttachment: (id: string) => Promise<boolean>;
         previewIncomingAttachments: (record: MailRecord) => Promise<MailIncomingAttachment[] | null>;

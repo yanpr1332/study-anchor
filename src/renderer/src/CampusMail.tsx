@@ -464,7 +464,7 @@ export default function CampusMail({searchHit}:{
           <div className="panel-heading"><h2>最近收件</h2><span className="muted-tag">{messages.length} 条</span></div>
           {status.connected && <div className="privacy-note">
             <p>AI 范围：收件箱 {inboxAI?.account!==status.email || !inboxAI ? "设置不可用，暂停使用" : aiAllowed ? "仅在逐次授权后参与" : "已排除"}。
-              其他文件夹始终排除。设置仅保存在本机。</p>
+              其他文件夹默认排除；仅可在下方单独选择邮件头并逐次确认。收件箱设置仅保存在本机。</p>
             <button type="button" className="secondary-button"
               disabled={busy||!inboxAI||inboxAI.account!==status.email} onClick={()=>void changeInboxAI()}>
               {aiAllowed?"关闭收件箱 AI 分析":"允许收件箱 AI 分析"}
