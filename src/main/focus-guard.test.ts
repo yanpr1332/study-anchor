@@ -29,12 +29,12 @@ const request=(mode:"monitor"|"shield"="shield")=>({
   sessionId:randomUUID(),durationSeconds:60,mode,
   listMode:"block" as const,appNames:["Safari"],
 });
-afterEach(()=>{time=0;exit=()=>{};registrations=0;unregistrations=0;});
+afterEach(()=>{vi.useRealTimers();time=0;exit=()=>{};registrations=0;unregistrations=0;});
 describe("FOC-003/004 opt-in fail-open application guard",()=>{
   it("rejects arbitrary paths and malformed lists, never starts without explicit UI intent",()=>{
     const valid=request();
     for(const bad of [
-      {...valid,appNames:["Safari","safari"]},{...valid,appNames:[""]},
+      {...valid,appNames:["Safari","safari"]},{...valid,appNames:["C:/Apps/Chrome"]},{...valid,appNames:[""]},
       {...valid,appNames:["Safari\nSystem Events"]},
       {...valid,durationSeconds:10801},{...valid,durationSeconds:0},
       {...valid,mode:"root-kill"},{...valid,sourcePath:"/private"},
@@ -47,8 +47,9 @@ describe("FOC-003/004 opt-in fail-open application guard",()=>{
     owner.full=false;owner.top=false;
     const state=guard.start(request(),owner);
     expect(state).toMatchObject({active:true,mode:"shield"});
+    expect(owner).toMatchObject({full:false,top:false});
+    await Promise.resolve();
     expect(owner).toMatchObject({full:true,top:true});
-    await guard.checkForeground();
     expect(guard.status()).toMatchObject({
       monitor:"available",distraction:true,foregroundApp:"Safari",
     });
@@ -77,14 +78,17 @@ describe("FOC-003/004 opt-in fail-open application guard",()=>{
     expect(guard.status().active).toBe(false);
     expect(owner).toMatchObject({top:true,full:true});
   });
-  it("does not trap when native shortcut or fullscreen permissions fail",()=>{
+  it("does not trap when native shortcut or fullscreen permissions fail",async()=>{
     const a=fixture(async()=>null,false);
     expect(()=>a.guard.start(request(),a.owner)).toThrow("Emergency");
     expect(a.owner.full).toBe(false);
     const b=fixture();
     b.owner.fails=true;
-    expect(()=>b.guard.start(request(),b.owner)).toThrow("could not start safely");
-    expect(b.guard.status().active).toBe(false);
+    b.guard.start(request(),b.owner);
+    await Promise.resolve();
+    expect(b.guard.status()).toMatchObject({active:false,lastRelease:{reason:"unavailable"}});
+    expect(b.owner.top).toBe(false);
+    expect(unregistrations).toBe(1);
   });
   it("advisory blacklist/allowlist excludes recovery facilities",()=>{
     expect(isFocusDistraction("Safari",["Safari"],"block")).toBe(true);
@@ -106,5 +110,59 @@ describe("FOC-003/004 opt-in fail-open application guard",()=>{
     await Promise.resolve();
     expect(guard.status().distraction).toBe(false);
     guard.close();
+  });
+  it("releases an elevated window if a later probe loses permission",async()=>{
+    const probe=vi.fn<()=>Promise<string|null>>().mockResolvedValueOnce("Safari").mockResolvedValueOnce(null);
+    const {guard,owner}=fixture(probe);
+    const input=request();
+    guard.start(input,owner);
+    await Promise.resolve();
+    expect(owner).toMatchObject({full:true,top:true});
+    time=30_000;
+    await guard.checkForeground();
+    expect(guard.status()).toMatchObject({active:false,foregroundApp:null,lastRelease:{
+      reason:"unavailable",sessionId:input.sessionId,at:new Date(1_700_000_030_000).toISOString(),
+    }});
+    expect(owner).toMatchObject({full:false,top:false});
+    guard.stop();
+    expect(guard.status().lastRelease?.reason).toBe("unavailable");
+    expect(unregistrations).toBe(1);
+  });
+  it("never elevates when the initial probe is denied or hangs; does not stack probes",async()=>{
+    vi.useFakeTimers();
+    const deny=fixture(async()=>null);
+    deny.guard.start(request(),deny.owner);
+    await Promise.resolve();
+    expect(deny.guard.status()).toMatchObject({active:false,lastRelease:{reason:"unavailable"}});
+    expect(deny.owner).toMatchObject({full:false,top:false});
+    const hanging=vi.fn(()=>new Promise<string>(()=>{}));
+    const {guard,owner}=fixture(hanging);
+    guard.start(request(),owner);
+    void guard.checkForeground();
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(hanging).toHaveBeenCalledTimes(1);
+    expect(guard.status()).toMatchObject({active:false,lastRelease:{reason:"unavailable"}});
+    expect(owner).toMatchObject({full:false,top:false});
+  });
+  it("releases on system events and window loss without reviving from a stale shortcut or probe",async()=>{
+    const {guard,owner}=fixture();
+    const first=request();
+    guard.start(first,owner);
+    await Promise.resolve();
+    const staleExit=exit;
+    time=12_000;
+    guard.stop("system");
+    expect(guard.status().lastRelease).toEqual({sessionId:first.sessionId,reason:"system",
+      at:new Date(1_700_000_012_000).toISOString()});
+    expect(owner.full).toBe(false);
+    const next=request();
+    guard.start(next,owner);
+    staleExit();
+    expect(guard.status().active).toBe(true);
+    guard.close();
+    await Promise.resolve();
+    expect(guard.status()).toMatchObject({active:false,lastRelease:{sessionId:next.sessionId,reason:"window"}});
+    expect(owner).toMatchObject({full:false,top:false});
+    expect(unregistrations).toBe(2);
   });
 });

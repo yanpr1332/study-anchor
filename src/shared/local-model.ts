@@ -132,6 +132,12 @@ export interface FocusGuardStartInput {
   listMode:FocusGuardListMode;
   appNames:string[];
 }
+export type FocusGuardReleaseReason = "manual" | "emergency" | "expired" | "system" | "window" | "unavailable";
+export interface FocusGuardRelease {
+  sessionId: string;
+  reason: FocusGuardReleaseReason;
+  at: string;
+}
 export interface FocusGuardStatus {
   active:boolean;
   mode:FocusGuardMode;
@@ -141,6 +147,7 @@ export interface FocusGuardStatus {
   foregroundApp:string|null;
   warning:string|null;
   safeExitShortcut:string;
+  lastRelease: FocusGuardRelease | null;
 }
 export interface FocusSession {
   id: string;

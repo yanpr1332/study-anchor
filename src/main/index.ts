@@ -29,7 +29,7 @@ import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task
 import {readPickedTaskAttachment,saveTaskAttachmentCopy} from "./task-attachment-files";
 import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
 import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, globalShortcut, Menu, Tray, nativeImage, Notification, type IpcMainInvokeEvent, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, globalShortcut, Menu, Tray, nativeImage, Notification, powerMonitor, type IpcMainInvokeEvent, type WebContents } from "electron";
 import { join,basename,extname } from "node:path";
 import { configureUserDataOverride } from "./user-data-override";
 import {migrateStudyAnchorProfile} from "./profile-migration";
@@ -75,7 +75,7 @@ import { KnowledgeStore } from "./knowledge-store";
 import {confirmReviewTask} from "./review-task";
 import {KnowledgeOfflineModels} from "./knowledge-offline-models";
 import {inspectNeuralRuntime} from "./knowledge-neural-runtime";
-import {FocusGuardController} from "./focus-guard";
+import {FocusGuardController,parseFocusGuardStart} from "./focus-guard";
 import {getForegroundApplication} from "./focus-foreground";
 import { PlanningStore } from "./planning-store";
 import { readSelectedKnowledgeFile } from "./knowledge-import";
@@ -198,6 +198,13 @@ const focusGuard=new FocusGuardController({
   unregisterEmergencyShortcut:()=>
     globalShortcut.unregister("CommandOrControl+Shift+F12"),
 },getForegroundApplication);
+let focusApprovalEpoch=0;
+let focusApprovalPending=false;
+function releaseFocus(reason:"window"|"system"|"manual") {
+  focusApprovalEpoch++;
+  return focusGuard.stop(reason);
+}
+
 let store: LocalStore | null = null;
 let knowledgeStore: KnowledgeStore | null = null;
 let offlineModels:KnowledgeOfflineModels|null=null;
@@ -1544,12 +1551,27 @@ function registerIpcHandlers(): void {
       {name:"calendar",store:fixedCalendar()},
     ]);
   });
-  handle(IPC_CHANNELS.focusGuardStart,(event,input:unknown)=>{
+  handle(IPC_CHANNELS.focusGuardStart,async(event,input:unknown)=>{
     requireTrustedSender(event);
     const window=BrowserWindow.fromWebContents(event.sender);
-    if(!window||window!==mainWindow||window.isDestroyed())
+    if(!window||window!==mainWindow||window.isDestroyed()||quitting)
       throw Error("Focus protection requires the active desktop window");
-    return focusGuard.start(input,window);
+    const requested=parseFocusGuardStart(input);
+    if(requested.mode!=="shield")return focusGuard.start(requested,window);
+    if(focusApprovalPending||focusGuard.status().active)throw Error("已有专注保护在等待确认或运行中。");
+    const epoch=focusApprovalEpoch;
+    focusApprovalPending=true;
+    try{
+      const answer=await dialog.showMessageBox(window,{
+        type:"question",title:"启用本次全屏专注保护",
+        message:"只将 Study Anchor 设置为全屏和置顶，不封锁其他程序。",
+        detail:`本次最多 ${Math.ceil(requested.durationSeconds/60)} 分钟。权限失效、锁屏、休眠或窗口异常会自动解除。Ctrl/Cmd+Shift+F12 可随时退出。`,
+        buttons:["取消","启用本次保护"],defaultId:0,cancelId:0,noLink:true,
+      });
+      if(answer.response!==1||epoch!==focusApprovalEpoch||window.isDestroyed()||window!==mainWindow||quitting)
+        throw Error("未启用全屏专注保护，可以改用仅计时。");
+      return focusGuard.start(requested,window);
+    }finally{focusApprovalPending=false;}
   });
   handle(IPC_CHANNELS.focusGuardStatus,(event)=>{
     requireTrustedSender(event);
@@ -1557,7 +1579,7 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.focusGuardStop,(event)=>{
     requireTrustedSender(event);
-    return focusGuard.stop();
+    return releaseFocus("manual");
   });
   handle(IPC_CHANNELS.focusList, (event) => {
     requireTrustedSender(event);
@@ -2470,8 +2492,16 @@ function createWindow(): void {
     },
   });
 
+  const focusWindow=mainWindow;
+  const releaseOwnedFocus=()=>{if(mainWindow===focusWindow)releaseFocus("window");};
+  focusWindow.on("unresponsive",releaseOwnedFocus);
+  focusWindow.webContents.on("render-process-gone",releaseOwnedFocus);
+  focusWindow.webContents.on("did-start-navigation",details=>{
+    if(details.isMainFrame&&!details.isSameDocument)releaseOwnedFocus();
+  });
   const windowOwner=mainWindow.webContents.id;
   mainWindow.webContents.once("destroyed",()=>{
+    releaseOwnedFocus();
     aiProjectFolders.clearOwner(windowOwner);aiFolderQuestion?.cancel(windowOwner);
     mailService?.cancelCompose(windowOwner);
   });
@@ -2486,7 +2516,7 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
   }
-  mainWindow.on("closed", () => { focusGuard.close(); mainWindow = null; });
+  mainWindow.on("closed", () => { releaseOwnedFocus(); if(mainWindow===focusWindow)mainWindow = null; });
 }
 
 app.whenReady().then(async () => {
@@ -2639,6 +2669,8 @@ app.whenReady().then(async () => {
   }
   if(process.platform==="win32"&&app.isPackaged)app.setAppUserModelId("org.studyanchor.desktop");
   registerIpcHandlers();
+  powerMonitor.on("suspend",()=>releaseFocus("system"));
+  powerMonitor.on("lock-screen",()=>releaseFocus("system"));
   createWindow();
   desktopReminderTimer=setInterval(()=>{desktopReminder.tick();personalDesktopReminder.tick();},DESKTOP_REMINDER_POLL_MS);
   desktopReminderTimer.unref();
@@ -2668,7 +2700,7 @@ app.on("before-quit", (event) => {
   personalDesktopReminder.close();
   desktopTray.close();
   // Always relinquish focus-window elevation even if sync shutdown waits.
-  focusGuard.close();
+  releaseFocus("window");
   const activePersonalSync=personalSync;
   if(activePersonalSync?.hasInFlightRun()){
     event.preventDefault();

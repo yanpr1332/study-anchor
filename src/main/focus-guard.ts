@@ -1,5 +1,5 @@
 import {performance} from "node:perf_hooks";
-import type {FocusGuardStartInput,FocusGuardStatus,FocusGuardListMode}
+import type {FocusGuardStartInput,FocusGuardStatus,FocusGuardListMode,FocusGuardRelease,FocusGuardReleaseReason}
   from "../shared/local-model";
 import {parseTaskId} from "../shared/local-model";
 
@@ -20,6 +20,7 @@ export interface FocusGuardPlatform {
 }
 const EXIT_SHORTCUT="CommandOrControl+Shift+F12";
 const MAX_NAMES=20;
+const PROBE_TIMEOUT_MS=3_000;
 const BANNED_CONTROL=/[\u0000-\u001f\u007f]/;
 export function parseFocusGuardStart(raw:unknown):FocusGuardStartInput {
   if(!raw||typeof raw!=="object"||Array.isArray(raw))
@@ -33,7 +34,7 @@ export function parseFocusGuardStart(raw:unknown):FocusGuardStartInput {
     !["block","allow"].includes(r.listMode as string)||
     !Array.isArray(r.appNames)||r.appNames.length>MAX_NAMES||
     r.appNames.some((n:unknown)=>typeof n!=="string"||n.length<1||
-      n.length>80||BANNED_CONTROL.test(n)||n.trim()!==n)||
+      n.length>80||BANNED_CONTROL.test(n)||/[\\/:]/.test(n)||n.trim()!==n)||
     new Set((r.appNames as string[]).map(x=>x.toLocaleLowerCase())).size!==r.appNames.length)
     throw Error("Invalid focus protection options");
   return {sessionId:parseTaskId(r.sessionId),
@@ -68,10 +69,15 @@ export class FocusGuardController {
   private timer:ReturnType<typeof setTimeout>|null=null;
   private poller:ReturnType<typeof setInterval>|null=null;
   private generation=0;
+  private shortcutHeld=false;
+  private elevated=false;
+  private probeGeneration:number|null=null;
+  private probeTimer:ReturnType<typeof setTimeout>|null=null;
   private monitor:FocusGuardStatus["monitor"]="idle";
   private foregroundApp:string|null=null;
   private distraction=false;
   private warning:string|null=null;
+  private lastRelease:FocusGuardRelease|null=null;
 
   constructor(private readonly platform:FocusGuardPlatform,
     private readonly foreground:ForegroundAppProbe,
@@ -83,62 +89,88 @@ export class FocusGuardController {
     if(requested.mode==="off")throw Error("Disabled protection cannot start");
     if(this.current)throw Error("Another focus protection session is active");
     if(owner.isDestroyed())throw Error("The focus window is no longer available");
-    if(!this.platform.registerEmergencyShortcut(()=>this.stop())){
+    // Snapshot before acquiring the hotkey. A failing snapshot cannot leave it registered.
+    const before=requested.mode==="shield"?{full:owner.isFullScreen(),top:owner.isAlwaysOnTop()}:null;
+    const generation=++this.generation;
+    if(!this.platform.registerEmergencyShortcut(()=>{
+      if(this.generation===generation)this.stop("emergency");
+    })){
       throw Error("Emergency exit shortcut is unavailable; protection was not enabled");
     }
-    this.current=requested;this.owner=owner;
-    this.before={full:owner.isFullScreen(),top:owner.isAlwaysOnTop()};
+    this.shortcutHeld=true;
+    this.current=requested;this.owner=owner;this.before=before;
+    this.lastRelease=null;
     this.monitor="checking";this.foregroundApp=null;this.distraction=false;
-    this.warning="监测仅提醒，不能保证阻止其他程序。可随时紧急退出。";
+    this.warning=requested.mode==="shield"?"正在检测前台应用，尚未进入全屏。":null;
     this.until=this.monotonic()+requested.durationSeconds*1000;
     this.expiresAt=this.clock()+requested.durationSeconds*1000;
-    this.generation++;
+    this.timer=setTimeout(()=>this.stop("expired"),requested.durationSeconds*1000);
+    this.poller=setInterval(()=>{void this.checkForeground();},4000);
+    void this.checkForeground();
+    return this.status();
+  }
+
+  async checkForeground():Promise<void>{
+    if(!this.validateLease())return;
+    if(this.monitor==="unavailable" || this.probeGeneration!==null)return;
+    const generation=this.generation;
+    this.probeGeneration=generation;
+    this.probeTimer=setTimeout(()=>this.probeFailed(generation),PROBE_TIMEOUT_MS);
     try{
-      if(requested.mode==="shield"){
-        // No kiosk, no accessibility hijack, no OS hotkey interception.
+      const name=await this.foreground();
+      if(generation!==this.generation||this.probeGeneration!==generation||!this.validateLease()||!this.current)return;
+      if(!name?.trim()){
+        this.probeFailed(generation);
+        return;
+      }
+      this.monitor="available";this.foregroundApp=name.slice(0,80);
+      this.distraction=isFocusDistraction(name,this.current.appNames,this.current.listMode);
+      this.warning=this.distraction?"检测到偏离应用名单，仅提醒，不会阻断程序。":null;
+      const owner=this.owner;
+      if(this.current.mode==="shield"&&!this.elevated&&owner){
+        // Can only change this app's own window after a healthy native observation.
+        // Set the rollback flag before any operation that could partially succeed.
+        this.elevated=true;
         owner.setFullScreen(true);
         owner.setAlwaysOnTop(true);
         owner.focus();
       }
-      this.timer=setTimeout(()=>this.stop(),requested.durationSeconds*1000);
-      this.poller=setInterval(()=>{void this.checkForeground();},4000);
-      void this.checkForeground();
-      return this.status();
     }catch{
-      this.stop();
-      throw Error("Focus window protection could not start safely");
+      this.probeFailed(generation);
+    }finally{
+      if(this.probeGeneration===generation)this.clearProbe();
     }
   }
-  async checkForeground():Promise<void>{
-    if(!this.current||this.monotonic()>=this.until){this.stop();return;}
-    // Once native app observation fails, avoid repeatedly triggering macOS
-    // automation permission prompts or spawning broken Windows helpers.
-    if(this.monitor==="unavailable")return;
-    const generation=this.generation;
-    try{
-      const name=await this.foreground();
-      if(generation!==this.generation||!this.current)return;
-      if(name===null||name.trim()===""){
-        this.monitor="unavailable";this.foregroundApp=null;
-        this.distraction=false;
-        this.warning="当前系统未授权或不支持前台程序检测；没有实施程序拦截。";
-      }else{
-        this.monitor="available";this.foregroundApp=name.slice(0,80);
-        this.distraction=isFocusDistraction(name,
-          this.current.appNames,this.current.listMode);
-        this.warning=this.distraction
-          ?"检测到名单内的非专注程序。这里只提醒，不会强制结束或阻断程序。"
-          :null;
-      }
-    }catch{
-      if(generation!==this.generation)return;
-      this.monitor="unavailable";this.distraction=false;
-      this.foregroundApp=null;
-      this.warning="前台程序检测失败或权限不足；没有实施程序拦截。";
-    }
+
+  private clearProbe():void{
+    if(this.probeTimer)clearTimeout(this.probeTimer);
+    this.probeTimer=null;this.probeGeneration=null;
   }
+
+  private probeFailed(generation:number):void{
+    if(!this.current||generation!==this.generation||this.probeGeneration!==generation)return;
+    this.clearProbe();
+    if(this.current.mode==="shield"){
+      this.stop("unavailable");
+      return;
+    }
+    this.monitor="unavailable";this.foregroundApp=null;this.distraction=false;
+    this.warning="前台应用检测不可用。仅计时，不会阻断程序。";
+  }
+
+  private validateLease():boolean{
+    if(!this.current)return false;
+    if(!this.owner||this.owner.isDestroyed()){
+      this.stop("window");return false;
+    }
+    if(this.monotonic()>=this.until||this.clock()>=this.expiresAt){
+      this.stop("expired");return false;
+    }
+    return true;
+  }
+
   status():FocusGuardStatus{
-    if(this.current&&this.monotonic()>=this.until)this.stop();
+    this.validateLease();
     return {active:this.current!==null,
       mode:this.current?.mode??"off",
       endsAt:this.current?new Date(this.expiresAt).toISOString():null,
@@ -146,27 +178,41 @@ export class FocusGuardController {
       foregroundApp:this.current?this.foregroundApp:null,
       distraction:this.current&&this.distraction||false,
       warning:this.current?this.warning:null,
-      safeExitShortcut:EXIT_SHORTCUT};
+      safeExitShortcut:EXIT_SHORTCUT,
+      lastRelease:this.lastRelease?{...this.lastRelease}:null};
   }
-  stop():FocusGuardStatus{
+
+  stop(reason:FocusGuardReleaseReason="manual"):FocusGuardStatus{
+    if(reason==="manual"&&this.current&&(this.monotonic()>=this.until||this.clock()>=this.expiresAt))reason="expired";
     this.generation++;
     if(this.timer)clearTimeout(this.timer);
     if(this.poller)clearInterval(this.poller);
-    this.timer=null;this.poller=null;
-    const owner=this.owner,before=this.before;
-    this.owner=null;this.current=null;this.before=null;
+    this.timer=null;this.poller=null;this.clearProbe();
+    const owner=this.owner,before=this.before,elevated=this.elevated;
+    if(this.current){
+      this.lastRelease={
+        sessionId:this.current.sessionId,reason,
+        at:new Date(reason==="expired"?Math.min(this.expiresAt,this.clock()):this.clock()).toISOString(),
+      };
+    }
+    this.owner=null;this.current=null;this.before=null;this.elevated=false;
     this.until=0;this.expiresAt=0;
     this.monitor="idle";this.distraction=false;
     this.foregroundApp=null;this.warning=null;
     try{
-      if(owner&&!owner.isDestroyed()&&before){
-        // Independent best-effort restoration: a failing always-on-top API
-        // must not prevent the fullscreen release attempt.
+      if(owner&&!owner.isDestroyed()&&before&&elevated){
+        // Independent best-effort restoration even if one native call fails.
         try{owner.setAlwaysOnTop(before.top);}catch{/* OS may be closing */}
         try{owner.setFullScreen(before.full);}catch{/* OS may be closing */}
       }
-    }finally{this.platform.unregisterEmergencyShortcut();}
+    }finally{
+      if(this.shortcutHeld){
+        this.shortcutHeld=false;
+        try{this.platform.unregisterEmergencyShortcut();}catch{/* App may be quitting */}
+      }
+    }
     return this.status();
   }
-  close():void{this.stop();}
+
+  close():void{this.stop("window");}
 }
