@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {basename} from "node:path";
 import {SaxesParser} from "saxes";
 import {OFFICE_TEXT_MAX,readPickedOfficeArchive,withOfficeParts} from "./office-package";
@@ -48,7 +49,7 @@ function extractDocxText(xml:string):string{
 export async function readSelectedKnowledgeDocx(path:string){
   const {sourcePath,archive}=await readPickedOfficeArchive(path,".docx");
   try{
-    return {sourcePath,title:basename(sourcePath).slice(0,255),format:"docx" as const,
+    return {sourcePath,title:basename(sourcePath).slice(0,255),format:"docx" as const,originalFileHash:createHash("sha256").update(archive).digest("hex"),
       text:await withOfficeParts(archive,name=>name==="word/document.xml",
         async read=>extractDocxText(await read("word/document.xml")))};
   }catch{

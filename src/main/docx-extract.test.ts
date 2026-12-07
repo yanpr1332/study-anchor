@@ -1,5 +1,6 @@
 import {afterEach,describe,expect,it} from "vitest";
-import {mkdtemp,rm,writeFile} from "node:fs/promises";
+import {mkdtemp,readFile,rename,rm,writeFile} from "node:fs/promises";
+import {DatabaseSync} from "node:sqlite";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {readSelectedKnowledgeFile} from "./knowledge-import";
@@ -36,10 +37,60 @@ describe("Word DOCX knowledge import",()=>{
     const id=result.items[0].documentId!;
     expect(store.getDocument(id)).toMatchObject({format:"docx",revision:1});
     expect(store.search("光合作用")[0]).toMatchObject({documentId:id,documentRevision:1});
+    expect((await auditKnowledgeSources(store,[id]))[0]).toMatchObject({status:"unchanged"});
+    expect((await auditKnowledgeSources(store,[id]))[0].relinkUnsupported).toBeUndefined();
+    expect(await relinkPickedKnowledgeSource(store,{documentId:id,expectedRevision:1},async()=>path)).toBe("unchanged");
+  });
+
+  it("relinks only byte-identical archives and preserves cards and source version",async()=>{
+    const {path,write,store}=await fixture();
+    await write(FIRST);
+    const id=(await importPickedKnowledgeFiles(store,[path])).items[0].documentId!;
+    const original=store.getDocument(id);
+    const card=store.createCard({documentId:id,sourceOrdinal:0,question:"What pigment?",answer:"Chlorophyll"});
+    const moved=path.replace(/\.docx$/,"-moved.docx"),changed=path.replace(/\.docx$/,"-different.docx");
+    const prefix=Buffer.from(FIRST,"base64");
+    // A real distinct ZIP with the exact same Word body and a ZIP comment.
+    const comment=Buffer.from("different archive");
+    prefix.writeUInt16LE(comment.length,prefix.length-2);
+    await writeFile(changed,Buffer.concat([prefix,comment]));
+    expect(await readSelectedKnowledgeFile(changed)).toMatchObject({format:"docx",text:original.text});
+    const expected={documentId:id,expectedRevision:1};
+    await rename(path,moved);
+    expect((await auditKnowledgeSources(store,[id]))[0]).toMatchObject({status:"missing"});
+    await expect(relinkPickedKnowledgeSource(store,expected,async()=>changed)).rejects.toThrow("不一致");
+    const duplicate=moved.replace(/\.docx$/,"-already-imported.docx");
+    await writeFile(duplicate,await readFile(moved));
+    await importPickedKnowledgeFiles(store,[duplicate]);
+    await expect(relinkPickedKnowledgeSource(store,expected,async()=>duplicate)).rejects.toThrow("已被知识库");
+    expect(await relinkPickedKnowledgeSource(store,expected,async()=>moved)).toBe("relinked");
+    expect(store.getDocument(id)).toMatchObject({revision:1,contentHash:original.contentHash});
+    expect(store.getDocument(id).sourcePath).toContain("-moved.docx");
+    expect(store.listCards().find(c=>c.id===card.id)).toMatchObject({needsReview:false});
+    expect(store.search("Chlorophyll").some(hit=>hit.documentId===id)).toBe(true);
+  },20_000);
+
+  it("migrates legacy DOCX rows without pretending their original bytes are known",async()=>{
+    const {path,write}=await fixture();
+    await write(FIRST);
+    const database=path.replace(/\.docx$/,".sqlite");
+    const before=new KnowledgeStore(database);
+    const source=await readSelectedKnowledgeFile(path);
+    if(source.format!=="docx")throw Error("expected docx fixture");
+    const id=before.importText({sourcePath:source.sourcePath,format:"docx",title:source.title,text:source.text}).document.id;
+    before.close();
+    const raw=new DatabaseSync(database);
+    try{raw.exec("ALTER TABLE knowledge_documents DROP COLUMN original_file_hash; PRAGMA user_version=11;");}
+    finally{raw.close();}
+    const store=new KnowledgeStore(database);stores.push(store);
+    expect(store.docxOriginalFileHash(id)).toBeNull();
     expect((await auditKnowledgeSources(store,[id]))[0]).toMatchObject({status:"unchanged",relinkUnsupported:true});
     await expect(relinkPickedKnowledgeSource(store,{documentId:id,expectedRevision:1},async()=>path))
-      .rejects.toThrow("不能校验原文件");
-  });
+      .rejects.toThrow("没有原件指纹");
+    expect((await importPickedKnowledgeFiles(store,[path])).items[0]).toMatchObject({documentId:id,status:"unchanged"});
+    expect(store.getDocument(id).revision).toBe(1);
+    expect(store.docxOriginalFileHash(id)).toBe(source.originalFileHash);
+  },20_000);
 
   it("refreshes changed Word text in place and preserves old evidence for review",async()=>{
     const {path,write,store}=await fixture();

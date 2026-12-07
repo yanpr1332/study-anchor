@@ -36,7 +36,11 @@ function safeReason(error:unknown):string{
   if(code==="EPERM"||code==="EACCES")return "无法读取源文件（权限不足）";
   return "源文件不可安全读取或格式/大小不符合要求";
 }
-function sourceDigest(source:Source):string{
+function sourceDigest(source:Source|Awaited<ReturnType<typeof readOcrImage>>|Awaited<ReturnType<typeof readOcrPdf>>):string{
+  if(source.format==="docx")return source.originalFileHash;
+  return indexedDigest(source);
+}
+function indexedDigest(source:{fileHash:string}|{text:string}):string{
   return "fileHash" in source?source.fileHash:
     createHash("sha256").update(source.text.replace(/\r\n/g,"\n")).digest("hex");
 }
@@ -96,7 +100,9 @@ export async function relinkPickedKnowledgeSource(
   if(doc.sourceKind==="web-excerpt")throw Error("网页摘录没有外部文件，不会访问网页。");
   if(isOwnedNoteSource(doc.sourcePath))throw Error("本机笔记没有外部源文件。");
   if(doc.format==="ocr-image"||doc.format==="ocr-pdf")throw Error("扫描件已移动。请从新位置重新进行本机识别。");
-  if(doc.format==="docx")throw Error("Word 快照仅包含抽取正文，不能校验原文件完全一致。请从新位置另行导入。");
+  const originalHash=doc.format==="docx"?store.docxOriginalFileHash(doc.id):null;
+  if(doc.format==="docx"&&!originalHash)
+    throw Error("这份旧 Word 资料没有原件指纹，不能校验原文件。请在原位置重新导入，或在新位置另行导入。");
   if(doc.revision!==raw.expectedRevision)throw Error("资料已有新版本，请重新检查。");
   const path=await pick();
   if(!path)return "cancelled";
@@ -104,12 +110,13 @@ export async function relinkPickedKnowledgeSource(
   let replacement:Source;
   try{replacement=await reader(selected);}
   catch(error){throw Error(safeReason(error));}
-  if(replacement.format!==doc.format||sourceDigest(replacement)!==doc.contentHash)
+  if(replacement.format!==doc.format||indexedDigest(replacement)!==doc.contentHash||
+    (originalHash!==null&&sourceDigest(replacement)!==originalHash))
     throw Error("所选文件的格式或内容与当前快照不一致，原有资料未更改。");
   const current=store.getDocument(doc.id);
   if(current.sourcePath!==doc.sourcePath||current.revision!==doc.revision||current.contentHash!==doc.contentHash)
     throw Error("资料在定位期间已变化，请重新检查后再试。");
-  return store.relinkVerifiedSource(doc,replacement.sourcePath);
+  return store.relinkVerifiedSource(doc,replacement.sourcePath,originalHash);
 }
 
 /** Only explicitly selected previously imported document IDs can be scanned.
@@ -121,9 +128,10 @@ export async function auditKnowledgeSources(
   const results:KnowledgeSourceAuditEntry[]=[];
   for(const id of ids){
     const doc=store.getDocument(id); // An arbitrary path cannot be provided.
+    const originalHash=doc.format==="docx"?store.docxOriginalFileHash(doc.id):null;
     const entry:KnowledgeSourceAuditEntry={
       documentId:doc.id,title:doc.title,revision:doc.revision,status:"unreadable",
-      ...(doc.format==="docx"||doc.format==="ocr-image"||doc.format==="ocr-pdf"?{relinkUnsupported:true}:{}),
+      ...((doc.format==="docx"&&!originalHash)||doc.format==="ocr-image"||doc.format==="ocr-pdf"?{relinkUnsupported:true}:{}),
       ...(doc.format==="ocr-image"||doc.format==="ocr-pdf"?{refreshUnsupported:true}:{}),
     };
     if(doc.sourceKind==="web-excerpt"){
@@ -139,11 +147,13 @@ export async function auditKnowledgeSources(
         doc.format==="ocr-pdf"?await readOcrPdf(doc.sourcePath):await reader(doc.sourcePath);
       validateExistingSource(source,doc);
       const latest=store.getDocument(id);
-      if(latest.sourcePath!==doc.sourcePath||latest.revision!==doc.revision||latest.contentHash!==doc.contentHash){
+      if(latest.sourcePath!==doc.sourcePath||latest.revision!==doc.revision||latest.contentHash!==doc.contentHash||
+        (doc.format==="docx"&&store.docxOriginalFileHash(doc.id)!==originalHash)){
         entry.status="stale";
       }else{
-        const hash="fileHash" in source?source.fileHash:sourceDigest(source);
-        entry.status=hash===doc.contentHash?"unchanged":"changed";
+        const hash=sourceDigest(source);
+        entry.status=(originalHash===null?indexedDigest(source)===doc.contentHash
+          :hash===originalHash&&indexedDigest(source)===doc.contentHash)?"unchanged":"changed";
         if(entry.status==="changed"&&!entry.refreshUnsupported)entry.observedHash=hash;
       }
     }catch(error){
@@ -203,13 +213,15 @@ export async function refreshAuditedKnowledgeSources(
       }
       if(doc.revision!==request.expectedRevision)
         throw Error("Document changed after audit");
+      const originalHash=doc.format==="docx"?store.docxOriginalFileHash(doc.id):null;
       const source=await reader(doc.sourcePath);
       validateExistingSource(source,doc);
       if(sourceDigest(source)!==request.observedHash)
         throw Error("Source changed after audit");
       const current=store.getDocument(request.documentId);
       if(current.sourcePath!==doc.sourcePath||current.revision!==request.expectedRevision||
-        current.contentHash!==doc.contentHash)
+        current.contentHash!==doc.contentHash||
+        (doc.format==="docx"&&store.docxOriginalFileHash(doc.id)!==originalHash))
         throw Error("Document changed during refresh");
       const result=importSource(store,source);
       items.push({documentId:doc.id,title:result.document.title,
