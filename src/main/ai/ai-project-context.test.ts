@@ -8,6 +8,7 @@ import type {KnowledgeDocument,KnowledgePassage,KnowledgeSearchHit} from "../../
 import {parseContextPrepare} from "../../shared/ai-project-context-model";
 import type {AIApprovalScope} from "./ai-service";
 import {ProjectCalendarBlocks} from "./project-calendar-blocks";
+import {ProjectTeamTasks} from "./project-team-tasks";
 const now=new Date("2026-11-30T00:00:00.000Z");
 const approvalId="a42e9abc-42e9-4a2e-8b7c-a42e9a42e9a4";
 const task:LocalTask={id:"ec926d48-ac41-46a1-8a4c-e9308b32b302",title:"Personal revision",
@@ -28,7 +29,7 @@ const hit:KnowledgeSearchHit={documentId:document.id,documentTitle:document.titl
 const stores:Array<AIProjectStore|LocalStore>=[];
 const coordinators:AIProjectContextCoordinator[]=[];
 afterEach(()=>{while(coordinators.length)coordinators.pop()!.cancel();while(stores.length)stores.pop()!.close();});
-function setup(externalBlocks?:()=>ReturnType<ProjectCalendarBlocks["list"]>){
+function setup(externalBlocks?:()=>ReturnType<ProjectCalendarBlocks["list"]>,team?:ProjectTeamTasks){
   const projects=new AIProjectStore(":memory:"),local=new LocalStore(":memory:");stores.push(projects,local);
   let clock=now;
   const createLocalTask=vi.fn((input:unknown)=>local.createTask(input));
@@ -46,7 +47,8 @@ function setup(externalBlocks?:()=>ReturnType<ProjectCalendarBlocks["list"]>){
   const knowledge={listDocuments:vi.fn(()=>documents),getPassage:vi.fn((_id:unknown,_ordinal:unknown)=>passage)};
   const search=vi.fn(async(_query:string,ids:readonly string[])=>ids.includes(document.id)?[hit]:[]);
   const coordinator=new AIProjectContextCoordinator({prepare,confirm},projects,snapshot,()=>clock,
-    {readMailBody,knowledge,search,createLocalTask,externalBlocks});
+    {readMailBody,knowledge,search,createLocalTask,externalBlocks,teamTasks:()=>team?.list()??[],
+      verifyTeamTasks:team?(ids=>team.verify(ids)):undefined});
   coordinators.push(coordinator);
   const keys=snapshots.map(({sourceType,sourceId})=>({sourceType,sourceId}));
   const enable=()=>projects.setActionGrant({projectId:project.id,action:"context.analyze",enabled:true,expiresAt:null},now);
@@ -222,6 +224,49 @@ describe("anonymous external calendar ranges for one-time context analysis",()=>
     expect(shelf.list()).toEqual([]);
     await shelf.load([async()=>value]);
     expect(shelf.list()[0].sourceId).not.toBe(id);
+  });
+});
+
+describe("one-time assigned team task status",()=>{
+  async function fixture(){
+    const row={id:"a1ccf905-1bbb-4fb2-9eeb-d3781a46c29a",title:"PRIVATE_TEAM_TITLE",dueDate:"2026-12-09",completed:false};
+    const excluded={...row,id:"a1ccf905-1bbb-4fb2-9eeb-d3781a46c29b",title:"Excluded task",dueDate:"2026-12-19"};
+    let live=true,modified=false;
+    const read=vi.fn(async()=>live?[{...row,completed:modified}]:[]);
+    const team=new ProjectTeamTasks({aiAssignedTaskScope:async()=>({rows:[row,excluded],read,isCurrent:()=>true})});
+    await team.load("fixture");
+    const f=setup(undefined,team),{sourceType,sourceId}=team.list()[0];
+    const req={projectId:f.project.id,question:"Plan the coming week.",sources:[{sourceType,sourceId}],singleRequest:true};
+    const consent={owner:7,current:()=>true,approve:vi.fn(async()=>true)};
+    const preview=await f.coordinator.prepare(req,consent);
+    return {f,team,preview,consent,read,row,deny:()=>{live=false;},modify:()=>{modified=true;}};
+  }
+  it("omits titles and IDs from the prompt and rechecks only selected IDs before dispatch",async()=>{
+    const {f,preview,consent,read,row}=await fixture();
+    expect(preview.prompt).toContain('"title":"小组任务","dueDate":"2026-12-09","completed":false');
+    expect(preview.prompt).not.toMatch(/PRIVATE_TEAM_TITLE|2026-12-19|d3781a46c29a/);
+    expect(f.coordinator.catalog().some(x=>x.sourceType==="team-task-window")).toBe(false);
+    expect(consent.approve).toHaveBeenCalledWith(f.project.id,[expect.objectContaining({title:row.title})]);
+    let shipped=false;
+    f.confirm.mockImplementationOnce(async(_id,_now,validate)=>{
+      await validate?.();shipped=true;
+      return {...f.response,text:'{"status":"answered","answer":"Prioritize by the date","citations":["E1"]}'};
+    });
+    const answer=await f.coordinator.confirm(approvalId,7);
+    expect(shipped).toBe(true);
+    expect(read.mock.calls).toEqual([[[row.id]],[[row.id]],[[row.id]]]);
+    expect(answer.citations[0].title).toBe(row.title);
+  });
+  it("fails closed if the selected task or membership changes between preview and provider dispatch",async()=>{
+    for(const change of ["deny","modify"] as const){
+      const fixtureData=await fixture(),{f,team}=fixtureData;
+      let shipped=false;
+      f.confirm.mockImplementationOnce(async(_id,_now,validate)=>{await validate?.();shipped=true;return f.response;});
+      fixtureData[change]();
+      await expect(f.coordinator.confirm(approvalId,7)).rejects.toThrow("不再有权访问");
+      expect(shipped).toBe(false);
+      expect(team.list()).toEqual([]);
+    }
   });
 });
 

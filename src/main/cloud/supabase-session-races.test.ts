@@ -186,3 +186,39 @@ describe("cloud session generation isolation under concurrent network responses"
     expect(protectedTokens).toEqual(["Bearer jwt-a-renewed","Bearer jwt-a-renewed"]);
   });
 });
+
+describe("AI assigned-task projection",()=>{
+  const task="bcacd1ba-db99-4c87-9f6d-daea45b3f014";
+  it("reads only the scoped columns with the signed-in user's token and rejects rows from another team or account",async()=>{
+    let wrong:"assignee"|"workspace"|null=null;
+    const record={id:task,workspace_id:W,assigned_to:A,title:"Synthetic task",due_date:"2026-12-09",completed:false,
+      private_note:"never forwarded"};
+    const calls:Array<{method:string|undefined;authorization:string|null;url:URL}>=[];
+    const cloud=configured(async(url,init)=>{
+      if(url.includes("/auth/v1/token"))return auth(A,"a");
+      calls.push({method:init.method,authorization:new Headers(init.headers).get("Authorization"),url:new globalThis.URL(url)});
+      return Response.json([{...record,...(wrong==="workspace"?{workspace_id:B}:wrong==="assignee"?{assigned_to:B}:{})}]);
+    });
+    await cloud.login({email:"a@example.edu",password:"valid-password"});
+    const scope=await cloud.aiAssignedTaskScope(W);
+    expect(scope.rows).toEqual([{id:task,title:record.title,dueDate:record.due_date,completed:false}]);
+    expect(await scope.read([task])).toEqual(scope.rows);
+    expect(calls).toHaveLength(2);
+    for(const [index,call] of calls.entries()){
+      expect(call.method).toBe("GET");
+      expect(call.authorization).toBe("Bearer jwt-a");
+      expect(call.url.pathname).toBe("/rest/v1/ate_workspace_tasks");
+      expect(call.url.searchParams.get("workspace_id")).toBe("eq."+W);
+      expect(call.url.searchParams.get("assigned_to")).toBe("eq."+A);
+      expect(call.url.searchParams.get("select")).toBe("id,workspace_id,assigned_to,title,due_date,completed");
+      expect(call.url.searchParams.get("id")).toBe(index?"in.("+task+")":null);
+    }
+    for(const mismatch of ["workspace","assignee"] as const){
+      wrong=mismatch;
+      await expect(scope.read([task])).rejects.toThrow("范围");
+    }
+    cloud.signOut();
+    expect(scope.isCurrent()).toBe(false);
+    await expect(scope.read([task])).rejects.toThrow("会话");
+  });
+});
