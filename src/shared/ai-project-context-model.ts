@@ -2,15 +2,16 @@ import {parseAIApprovalId} from "./ai-model";
 import {parseAIProjectKnowledgeResponse} from "./ai-project-knowledge-model";
 import {parseCreateTask,type CreateTaskInput,type TaskPriority} from "./local-model";
 import {isAIProjectSourceType,type AIProjectSourceType} from "./ai-project-model";
-export type ContextSourceType=AIProjectSourceType;
+export type ContextSourceType=AIProjectSourceType|"external-calendar-block";
 export interface ContextSourceKey{sourceType:ContextSourceType;sourceId:string;}
 export interface ContextSource extends ContextSourceKey{
   title:string;date:string|null;priority:"low"|"normal"|"high"|null;
   calendarTime?:{startMinute:number;durationMinutes:number};
+  externalTime?:{start:string;end:string;allDay:boolean};
 }
 export interface ContextPrepareInput{projectId:string;sources:ContextSourceKey[];question:string;includeTaskCandidates?:boolean;singleRequest?:true;}
 export function eligibleForSingleContext(type:ContextSourceType):boolean{
-  return type==="task"||type==="manual-calendar-event";
+  return type==="task"||type==="manual-calendar-event"||type==="external-calendar-block";
 }
 export interface ContextCitation extends ContextSource{
   evidenceId:string;excerpt?:string;pageNumber?:number|null;documentRevision?:number;ordinal?:number;
@@ -42,13 +43,13 @@ export function parseContextPrepare(input:unknown):ContextPrepareInput{
     if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Invalid context source");
     const s=raw as Record<string,unknown>;
     if(Object.keys(s).sort().join(",")!=="sourceId,sourceType"||
-      !isAIProjectSourceType(s.sourceType)||
+      !(isAIProjectSourceType(s.sourceType)||(x.singleRequest===true&&s.sourceType==="external-calendar-block"))||
       typeof s.sourceId!=="string"||!UUID.test(s.sourceId))throw Error("Invalid context source");
     return {sourceType:s.sourceType,sourceId:s.sourceId.toLowerCase()};
   });
   if(new Set(sources.map(contextKey)).size!==sources.length)throw Error("Duplicate context source");
   if(x.singleRequest===true&&(x.includeTaskCandidates===true||sources.some(s=>!eligibleForSingleContext(s.sourceType))))
-    throw Error("仅本次授权只支持个人任务和手动日历事项的只读分析，不生成任务候选。");
+    throw Error("仅本次授权只支持个人任务和已选的日历事项的只读分析，不生成任务候选。");
   if(sources.filter(x=>x.sourceType==="mail-body").length>2)
     throw Error("Choose at most 2 email bodies per analysis");
   if(sources.filter(x=>x.sourceType==="knowledge-document").length>3)

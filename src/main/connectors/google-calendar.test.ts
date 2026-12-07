@@ -127,6 +127,36 @@ describe("Google desktop calendar read-only connector",()=>{
     expect(repeating).toHaveBeenCalledTimes(2);
   });
 
+  it("exposes only nearby time ranges from an authorized local cache, never more network reads",async()=>{
+    const {vault}=await vaultFixture();
+    let clock=now;
+    const distant={id:"distant",summary:"Private distant title",start:{date:"2026-12-23"},end:{date:"2026-12-25"}};
+    const transport=vi.fn<typeof fetch>(async input=>String(input).includes("oauth2.googleapis.com")?
+      Response.json(token):Response.json({items:[future,holiday,distant]}));
+    const auth=vi.fn(async()=>({code:"mock-code",verifier:"mock-verifier",redirectUri:"http://127.0.0.1:11223/oauth2/callback"}));
+    const service=new GoogleCalendarService(client,vault,async()=>undefined,transport,auth,()=>clock);
+    expect(await service.projectBusySnapshot()).toBeNull();
+    expect(transport).not.toHaveBeenCalled();
+    await service.connect();
+    const snapshot=(await service.projectBusySnapshot())!;
+    expect(snapshot.events).toEqual([
+      {start:"2026-12-02",end:"2026-12-04",allDay:true},
+      {start:"2026-12-02T13:00:00.000Z",end:"2026-12-02T14:30:00.000Z",allDay:false},
+    ]);
+    expect(snapshot.isCurrent()).toBe(true);
+    expect(JSON.stringify(snapshot)).not.toMatch(/Synthetic title|fixture day|fake-refresh-token|meeting-a/i);
+    expect(transport).toHaveBeenCalledTimes(2);
+    clock=new Date(now.getTime()+86_400_000);
+    expect(snapshot.isCurrent()).toBe(false);
+    expect(await service.projectBusySnapshot()).toBeNull();
+    clock=now;
+    const beforeDisconnect=(await service.projectBusySnapshot())!;
+    await service.disconnect();
+    expect(beforeDisconnect.isCurrent()).toBe(false);
+    expect(await service.projectBusySnapshot()).toBeNull();
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
   it("cancels an in-flight consent and prevents an old request from repopulating a disconnected vault",async()=>{
     const {file,vault}=await vaultFixture();
     const transport=vi.fn(async()=>Response.json(token));

@@ -7,6 +7,7 @@ import type {MailRecord} from "../../shared/mail-model";
 import type {KnowledgeDocument,KnowledgePassage,KnowledgeSearchHit} from "../../shared/knowledge-model";
 import {parseContextPrepare} from "../../shared/ai-project-context-model";
 import type {AIApprovalScope} from "./ai-service";
+import {ProjectCalendarBlocks} from "./project-calendar-blocks";
 const now=new Date("2026-11-30T00:00:00.000Z");
 const approvalId="a42e9abc-42e9-4a2e-8b7c-a42e9a42e9a4";
 const task:LocalTask={id:"ec926d48-ac41-46a1-8a4c-e9308b32b302",title:"Personal revision",
@@ -27,7 +28,7 @@ const hit:KnowledgeSearchHit={documentId:document.id,documentTitle:document.titl
 const stores:Array<AIProjectStore|LocalStore>=[];
 const coordinators:AIProjectContextCoordinator[]=[];
 afterEach(()=>{while(coordinators.length)coordinators.pop()!.cancel();while(stores.length)stores.pop()!.close();});
-function setup(){
+function setup(externalBlocks?:()=>ReturnType<ProjectCalendarBlocks["list"]>){
   const projects=new AIProjectStore(":memory:"),local=new LocalStore(":memory:");stores.push(projects,local);
   let clock=now;
   const createLocalTask=vi.fn((input:unknown)=>local.createTask(input));
@@ -45,7 +46,7 @@ function setup(){
   const knowledge={listDocuments:vi.fn(()=>documents),getPassage:vi.fn((_id:unknown,_ordinal:unknown)=>passage)};
   const search=vi.fn(async(_query:string,ids:readonly string[])=>ids.includes(document.id)?[hit]:[]);
   const coordinator=new AIProjectContextCoordinator({prepare,confirm},projects,snapshot,()=>clock,
-    {readMailBody,knowledge,search,createLocalTask});
+    {readMailBody,knowledge,search,createLocalTask,externalBlocks});
   coordinators.push(coordinator);
   const keys=snapshots.map(({sourceType,sourceId})=>({sourceType,sourceId}));
   const enable=()=>projects.setActionGrant({projectId:project.id,action:"context.analyze",enabled:true,expiresAt:null},now);
@@ -176,6 +177,51 @@ describe("project context analysis",()=>{
     f.confirm.mockResolvedValueOnce({...f.response,text:JSON.stringify({status:"answered",answer:"Fake",citations:["E6"]})});
     await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("citation validation failed");
     await expect(f.coordinator.confirm(approvalId)).rejects.toThrow("expired");
+  });
+});
+
+describe("anonymous external calendar ranges for one-time context analysis",()=>{
+  it("keeps external events out of normal grants and prompt contents except the selected ranges",async()=>{
+    const shelf=new ProjectCalendarBlocks(),fixture=setup(()=>shelf.list());
+    let active=true;
+    await shelf.load([async()=>({provider:"Outlook",isCurrent:()=>active,events:[
+      {start:"2026-12-02",end:"2026-12-03",allDay:true},
+      {start:"2026-12-07T10:00:00.000Z",end:"2026-12-07T11:00:00.000Z",allDay:false},
+    ]})]);
+    const [selected]=shelf.list();
+    const {sourceType,sourceId}=selected;
+    expect(fixture.coordinator.catalog().some(x=>x.sourceType==="external-calendar-block")).toBe(false);
+    expect(fixture.coordinator.catalog(true)).toContainEqual(expect.objectContaining({sourceType,sourceId}));
+    const ordinary={projectId:fixture.project.id,sources:[{sourceType,sourceId}],question:"How should I plan?"};
+    await expect(fixture.coordinator.prepare(ordinary)).rejects.toThrow("Invalid context source");
+    const permit={owner:7,current:()=>true,approve:async()=>true};
+    const preview=await fixture.coordinator.prepare({...ordinary,singleRequest:true},permit);
+    expect(preview.prompt).toContain('"start":"2026-12-02","end":"2026-12-03","allDay":true');
+    for(const other of ["2026-12-07T10:00","Office hours update","Linear algebra notes",sourceId])
+      expect(preview.prompt).not.toContain(other);
+    active=false;
+    await expect(fixture.coordinator.confirm(approvalId,7)).rejects.toThrow("no longer available");
+    expect(fixture.confirm).not.toHaveBeenCalled();
+    expect(fixture.projects.listSourceGrants(fixture.project.id)).toEqual([]);
+  });
+
+  it("fails closed when a pending load is cleared, and retires all opaque IDs after expiry",async()=>{
+    let ms=0;
+    const shelf=new ProjectCalendarBlocks(()=>ms);
+    const types=[{start:"2026-12-02",end:"2026-12-03",allDay:true}];
+    const value={provider:"Google" as const,events:types,isCurrent:()=>true};
+    let resolve!:(v:typeof value)=>void;
+    const reading=shelf.load([()=>new Promise(r=>{resolve=r;})]);
+    const rejected=expect(reading).rejects.toThrow("过期或权限变化");
+    shelf.clear();resolve(value);
+    await rejected;
+    expect(shelf.list()).toEqual([]);
+    await shelf.load([async()=>value]);
+    const id=shelf.list()[0].sourceId;
+    ms=5*60_000;
+    expect(shelf.list()).toEqual([]);
+    await shelf.load([async()=>value]);
+    expect(shelf.list()[0].sourceId).not.toBe(id);
   });
 });
 
