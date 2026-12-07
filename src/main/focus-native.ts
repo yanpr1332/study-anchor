@@ -1,5 +1,5 @@
 import {execFile} from "node:child_process";
-import {join, win32} from "node:path";
+import {win32} from "node:path";
 import {promisify} from "node:util";
 import {NATIVE_FOCUS_TARGETS,type NativeFocusTarget} from "../shared/focus-native-model";
 const exec=promisify(execFile);
@@ -91,7 +91,7 @@ export function createNativeFocusAdapter(platform=process.platform,
             STUDY_ANCHOR_FOCUS_LEASE_END:String(deadline),STUDY_ANCHOR_FOCUS_LEASE_TARGETS:selected},
         });
     }else{
-      result=await run(join("/usr/bin","osascript"),["-l","JavaScript","-e",MAC_SCRIPT,String(deadline),selected],common);
+      result=await run("/usr/bin/osascript",["-l","JavaScript","-e",MAC_SCRIPT,String(deadline),selected],common);
     }
     if(signal.aborted||deadline<=now())throw Error("Expired native focus lease");
     const value=result.stdout.trim();
