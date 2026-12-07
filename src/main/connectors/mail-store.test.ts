@@ -44,4 +44,21 @@ describe("local mail metadata SQLite",()=>{
     expect(db.list("second@sjtu.edu.cn")).toHaveLength(1);
     db.close();
   });
+  it("persists exclusions across reopen and cache deletion without changing another inbox",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"ate-mail-policy-"));
+    directories.push(dir);
+    const path=join(dir,"mail.sqlite");
+    const db=new CampusMailStore(path);
+    expect(db.inboxAIAllowed(account)).toBe(true);
+    db.setInboxAIAllowed(account,false);
+    db.clear(account);
+    db.close();
+    const reopened=new CampusMailStore(path);
+    try {
+      expect(reopened.inboxAIAllowed(account)).toBe(false);
+      expect(reopened.inboxAIAllowed("second@sjtu.edu.cn")).toBe(true);
+      reopened.setInboxAIAllowed(account,true);
+      expect(reopened.inboxAIAllowed(account)).toBe(true);
+    } finally {reopened.close();}
+  });
 });

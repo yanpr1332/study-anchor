@@ -3,7 +3,7 @@ import {
   parseCampusMailCredentials, parseMailAttachmentId, parseMailSendRequest,
   MAIL_ATTACHMENT_MAX_COUNT, MAIL_ATTACHMENT_TOTAL_BYTES, type MailAttachment,
   type CampusMailCredentials, type MailDraft,
-  type MailRecord, type MailSendPreview, type MailSyncState, type MailFolderChoice, type MailFolderHeader,
+  type MailRecord, type MailSendPreview, type MailSyncState, type MailFolderChoice, type MailFolderHeader, type MailInboxAIStatus,
   type MailDraftSaveInput, type MailSavedDraft, type MailConfirmResult,
   type MailSubmission, type MailReconcileChoice, type MailTransportOutcome,
 } from "../../shared/mail-model";
@@ -34,6 +34,7 @@ export class CampusMailService {
   private sending = false;
   private interval: ReturnType<typeof setInterval>|null = null;
   private generation = 0;
+  private aiScopeRevision = 0;
   private folderChoices = new Map<string, string>();
   private folderReadRunning = false;
   private state: MailSyncState = {
@@ -232,6 +233,46 @@ export class CampusMailService {
     if(!this.reader.readReplyHeaders)throw Error("Read-only message address access is unavailable");
     const {response,source}=await this.readSelected(record,this.reader.readReplyHeaders.bind(this.reader));
     return deriveReplyAll(source,response.headers);
+  }
+
+  inboxAIStatus(): MailInboxAIStatus | null {
+    const account = this.state.connected ? this.state.email : null;
+    return account ? {account, enabled:this.store.inboxAIAllowed(account)} : null;
+  }
+
+  setInboxAI(input: unknown): MailInboxAIStatus {
+    const value = input as Partial<MailInboxAIStatus> | null;
+    const account = this.inboxAIStatus()?.account;
+    if (!account || !value || typeof value !== "object" || Array.isArray(value) ||
+        Object.keys(value).length !== 2 || value.account !== account || typeof value.enabled !== "boolean")
+      throw Error("邮箱连接已变化或 AI 范围设置无效，请刷新后重试。");
+    this.store.setInboxAIAllowed(account, value.enabled);
+    this.aiScopeRevision++;
+    return {account, enabled:value.enabled};
+  }
+
+  private requireAIInbox(account?: string) {
+    const policy = this.inboxAIStatus();
+    if (!policy?.enabled || (account !== undefined && account !== policy.account))
+      throw Error("当前收件箱不允许参与 AI 分析。");
+    return policy.account;
+  }
+
+  async listAIInbox(): Promise<MailRecord[]> {
+    const account = this.requireAIInbox(), generation = this.generation, revision = this.aiScopeRevision;
+    const saved = await this.vault.load();
+    if (saved?.email !== account || generation !== this.generation || revision !== this.aiScopeRevision)
+      throw Error("邮箱或收件箱 AI 范围已变化，请重新选择。");
+    this.requireAIInbox(account);
+    return this.store.list(account);
+  }
+
+  async readAIInboxBody(record: MailRecord): Promise<string> {
+    const account = this.requireAIInbox(record.account), revision = this.aiScopeRevision;
+    const text = await this.readApprovedBody(record);
+    if (revision !== this.aiScopeRevision) throw Error("收件箱 AI 范围已变化，请重新选择。");
+    this.requireAIInbox(account);
+    return text;
   }
 
   async list(): Promise<MailRecord[]> {

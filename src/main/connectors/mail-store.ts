@@ -1,7 +1,11 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import type { MailEnvelope, MailRecord } from "../../shared/mail-model";
+
+const inboxPolicyKey = (account: string) =>
+  createHash("sha256").update(JSON.stringify(["mail-inbox-ai",account])).digest("hex");
 
 /**
  * Separate SQLite database for bounded local IMAP metadata. No message body,
@@ -31,6 +35,9 @@ export class CampusMailStore {
       CREATE TABLE IF NOT EXISTS mail_accounts (
         account TEXT PRIMARY KEY,
         uid_validity INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mail_inbox_ai_exclusions (
+        account_key TEXT NOT NULL PRIMARY KEY
       );
     `);
   }
@@ -82,6 +89,18 @@ export class CampusMailStore {
       account,uidValidity:row.uid_validity,uid:row.uid,from:row.sender,
       subject:row.subject,date:row.sent_at,messageId:row.message_id,receivedAt:row.received_at,
     }));
+  }
+
+  inboxAIAllowed(account: string): boolean {
+    return this.db.prepare("SELECT 1 FROM mail_inbox_ai_exclusions WHERE account_key=?")
+      .get(inboxPolicyKey(account)) === undefined;
+  }
+
+  setInboxAIAllowed(account: string, enabled: boolean): void {
+    const sql = enabled
+      ? "DELETE FROM mail_inbox_ai_exclusions WHERE account_key=?"
+      : "INSERT OR IGNORE INTO mail_inbox_ai_exclusions(account_key) VALUES (?)";
+    this.db.prepare(sql).run(inboxPolicyKey(account));
   }
 
   count(account: string): number {
