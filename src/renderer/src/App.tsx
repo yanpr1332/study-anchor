@@ -1,3 +1,4 @@
+import {NATIVE_FOCUS_TARGETS,type NativeFocusTarget} from "../../shared/focus-native-model";
 import JAccountTimetablePanel from "./JAccountTimetablePanel";
 import NotionImportPanel from "./NotionImportPanel";
 import GoogleCalendarPanel from "./GoogleCalendarPanel";
@@ -84,6 +85,8 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
   const [guardMode,setGuardMode]=useState<FocusGuardMode>("off");
   const [listMode,setListMode]=useState<FocusGuardListMode>("block");
   const [appNames,setAppNames]=useState("");
+  const [nativeTargets,setNativeTargets]=useState<NativeFocusTarget[]>([]);
+  const [nativePreview,setNativePreview]=useState(false);
   const [guardStatus,setGuardStatus]=useState<FocusGuardStatus|null>(null);
   const [error, setError] = useState("");
   const deadline = useRef(0);
@@ -119,8 +122,8 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
         protectedPause.current=true;
         setPhase("paused");
         setError(release?.reason==="unavailable"
-          ?"前台检测不可用，已解除全屏保护并暂停计时。"
-          :"专注窗口保护已退出，计时已暂停，可结束并记录。");
+          ?"前台操作不可用，已解除本次保护并暂停计时。"
+          :"专注保护已退出，计时已暂停，可结束并记录。");
       }catch{
         if(active){
           setGuardStatus(null);
@@ -146,7 +149,13 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
     return ()=>{active=false;clearInterval(handle);if(poll)clearInterval(poll);};
   }, [phase,guardMode,plannedMinutes]);
 
-  useEffect(()=>()=>{void window.desktop.focus.guardStop().catch(()=>{});},[]);
+  useEffect(()=>{
+    let active=true;
+    void window.desktop.focus.guardStatus().then(status=>{
+      if(active)setNativePreview(status.nativePreviewAvailable);
+    }).catch(()=>{});
+    return ()=>{active=false;void window.desktop.focus.guardStop().catch(()=>{});};
+  },[]);
 
   function reset(): void {
     void window.desktop.focus.guardStop().then(setGuardStatus)
@@ -175,7 +184,7 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
       const id=sessionId.current??crypto.randomUUID();
       let nativeEnd:number|undefined;
       if(guardMode!=="off"){
-        const names=appNames.split(/[,\n]/).map(x=>x.trim()).filter(Boolean);
+        const names=guardMode==="native"?nativeTargets:appNames.split(/[,\n]/).map(x=>x.trim()).filter(Boolean);
         const status=await window.desktop.focus.guardStart({
           sessionId:id,durationSeconds:phase==="idle"?plannedMinutes*60:remaining,
           mode:guardMode,listMode,appNames:names,
@@ -284,33 +293,42 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
             <option value="off">不限制（仅计时）</option>
             <option value="monitor">前台应用名单提醒（不拦截）</option>
             <option value="shield">全屏专注窗口 + 前台应用提醒（可紧急退出）</option>
+            {nativePreview && <option value="native">指定应用自动最小化或隐藏（预览）</option>}
           </select>
         </label>
         {guardMode!=="off"&&<>
           <label>名单规则
             <select value={listMode}
               onChange={e=>setListMode(e.target.value as FocusGuardListMode)}>
-              <option value="block">黑名单：提醒所列应用</option>
-              <option value="allow">白名单：提醒非所列应用</option>
+              <option value="block">{guardMode==="native"?"黑名单：限制勾选的应用":"黑名单：提醒所列应用"}</option>
+              <option value="allow">{guardMode==="native"?"白名单：仅在下列应用中，限制未勾选的应用":"白名单：提醒非所列应用"}</option>
             </select>
           </label>
-          <label>应用进程名（每行或逗号分隔，最多 20 项）
+          {guardMode==="native" ? <fieldset><legend>仅支持以下默认路径安装的应用</legend>
+            {NATIVE_FOCUS_TARGETS.map(target=><label key={target.id}>
+              <input type="checkbox" checked={nativeTargets.includes(target.id)} onChange={e=>{
+                const checked=e.target.checked;
+                setNativeTargets(list=>checked?[...list,target.id]:list.filter(id=>id!==target.id));
+              }}/>{target.label}
+            </label>)}
+          </fieldset> : <label>应用进程名（每行或逗号分隔，最多 20 项）
             <textarea rows={2} maxLength={1200} value={appNames}
               onChange={e=>setAppNames(e.target.value)}
               placeholder="例如 Safari, Chrome, Discord"/>
-          </label>
+          </label>}
         </>}
       </fieldset>
       {guardMode!=="off"&&<p className="privacy-note">
         这是可随时退出的本机辅助保护，不会结束别的程序或阻止系统设置/恢复。
         全屏模式不是不可绕过的系统封锁。紧急退出：Ctrl/Cmd+Shift+F12，或下方按钮。
-        全屏保护需要逐次确认。若缺少检测权限则不会进入或继续全屏；提醒模式仍可仅计时。
+        全屏和原生预览需要逐次确认。原生预览只在会话期间处理名单内的前台窗口，不阻止启动，也不处理浏览器、系统或通信应用。
       </p>}
       {guardStatus?.active&&<div role="status" className="connector-notice">
         专注保护请求 · 前台检测：{guardStatus.monitor==="available"?"可用":
         guardStatus.monitor==="unavailable"?"不可用":"检测中"}。
         {guardStatus.foregroundApp&&<span>当前应用：{guardStatus.foregroundApp}。</span>}
-        {guardStatus.distraction?" 检测到名单偏离。":""}
+        {guardStatus.nativeState==="watching"?" 正在检查名单应用的前台状态。":""}
+        {guardStatus.distraction&&guardStatus.mode!=="native"?" 检测到名单偏离。":""}
         {guardStatus.warning&&<span>{guardStatus.warning}</span>}
       </div>}
       {guardStatus?.active&&<button type="button" className="secondary-button"

@@ -1,3 +1,5 @@
+import {NATIVE_FOCUS_TARGETS,selectNativeFocusTargets,type NativeFocusTarget} from "../shared/focus-native-model";
+import type {NativeFocusAdapter} from "./focus-native";
 import {performance} from "node:perf_hooks";
 import type {FocusGuardStartInput,FocusGuardStatus,FocusGuardListMode,FocusGuardRelease,FocusGuardReleaseReason}
   from "../shared/local-model";
@@ -30,13 +32,14 @@ export function parseFocusGuardStart(raw:unknown):FocusGuardStartInput {
     "appNames,durationSeconds,listMode,mode,sessionId"||
     !Number.isSafeInteger(r.durationSeconds)||(r.durationSeconds as number)<1||
     (r.durationSeconds as number)>180*60||
-    !["off","monitor","shield"].includes(r.mode as string)||
+    !["off","monitor","shield","native"].includes(r.mode as string)||
     !["block","allow"].includes(r.listMode as string)||
     !Array.isArray(r.appNames)||r.appNames.length>MAX_NAMES||
     r.appNames.some((n:unknown)=>typeof n!=="string"||n.length<1||
       n.length>80||BANNED_CONTROL.test(n)||/[\\/:]/.test(n)||n.trim()!==n)||
     new Set((r.appNames as string[]).map(x=>x.toLocaleLowerCase())).size!==r.appNames.length)
     throw Error("Invalid focus protection options");
+  if(r.mode==="native")selectNativeFocusTargets(r.listMode as FocusGuardListMode,r.appNames as string[]);
   return {sessionId:parseTaskId(r.sessionId),
     durationSeconds:r.durationSeconds as number,
     mode:r.mode as FocusGuardStartInput["mode"],
@@ -78,17 +81,23 @@ export class FocusGuardController {
   private distraction=false;
   private warning:string|null=null;
   private lastRelease:FocusGuardRelease|null=null;
+  private appliedNative:NativeFocusTarget[]=[];
+  private nativeAbort:AbortController|null=null;
+  private nativeState:FocusGuardStatus["nativeState"]="idle";
 
   constructor(private readonly platform:FocusGuardPlatform,
     private readonly foreground:ForegroundAppProbe,
     private readonly clock:()=>number=()=>Date.now(),
-    private readonly monotonic:()=>number=()=>performance.now()){}
+    private readonly monotonic:()=>number=()=>performance.now(),
+    private readonly native:NativeFocusAdapter|null=null){}
 
   start(raw:unknown,owner:FocusWindowControl):FocusGuardStatus{
     const requested=parseFocusGuardStart(raw);
     if(requested.mode==="off")throw Error("Disabled protection cannot start");
     if(this.current)throw Error("Another focus protection session is active");
     if(owner.isDestroyed())throw Error("The focus window is no longer available");
+    if(requested.mode==="native"&&!this.native)throw Error("当前系统或构建未启用原生专注预览。");
+    const nativeTargets=requested.mode==="native"?selectNativeFocusTargets(requested.listMode,requested.appNames):[];
     // Snapshot before acquiring the hotkey. A failing snapshot cannot leave it registered.
     const before=requested.mode==="shield"?{full:owner.isFullScreen(),top:owner.isAlwaysOnTop()}:null;
     const generation=++this.generation;
@@ -98,6 +107,8 @@ export class FocusGuardController {
       throw Error("Emergency exit shortcut is unavailable; protection was not enabled");
     }
     this.shortcutHeld=true;
+    this.appliedNative=nativeTargets;
+    this.nativeState=requested.mode==="native"?"checking":"idle";
     this.current=requested;this.owner=owner;this.before=before;
     this.lastRelease=null;
     this.monitor="checking";this.foregroundApp=null;this.distraction=false;
@@ -105,7 +116,7 @@ export class FocusGuardController {
     this.until=this.monotonic()+requested.durationSeconds*1000;
     this.expiresAt=this.clock()+requested.durationSeconds*1000;
     this.timer=setTimeout(()=>this.stop("expired"),requested.durationSeconds*1000);
-    this.poller=setInterval(()=>{void this.checkForeground();},4000);
+    this.poller=setInterval(()=>{void this.checkForeground();},requested.mode==="native"?2000:4000);
     void this.checkForeground();
     return this.status();
   }
@@ -117,6 +128,18 @@ export class FocusGuardController {
     this.probeGeneration=generation;
     this.probeTimer=setTimeout(()=>this.probeFailed(generation),PROBE_TIMEOUT_MS);
     try{
+      if(this.current?.mode==="native"){
+        const abort=new AbortController();
+        this.nativeAbort=abort;
+        const result=await this.native!(this.appliedNative,Math.min(this.expiresAt,this.clock()+PROBE_TIMEOUT_MS),abort.signal);
+        if(generation!==this.generation||this.probeGeneration!==generation||!this.validateLease())return;
+        this.monitor="available";
+        this.distraction=result.kind==="interrupted";
+        this.nativeState=this.distraction?"interrupted":"watching";
+        this.foregroundApp=result.kind==="interrupted"?NATIVE_FOCUS_TARGETS.find(x=>x.id===result.target)?.label??null:null;
+        this.warning=this.distraction?"已请求系统最小化或隐藏该应用；不会阻止启动。":null;
+        return;
+      }
       const name=await this.foreground();
       if(generation!==this.generation||this.probeGeneration!==generation||!this.validateLease()||!this.current)return;
       if(!name?.trim()){
@@ -145,12 +168,13 @@ export class FocusGuardController {
   private clearProbe():void{
     if(this.probeTimer)clearTimeout(this.probeTimer);
     this.probeTimer=null;this.probeGeneration=null;
+    this.nativeAbort?.abort();this.nativeAbort=null;
   }
 
   private probeFailed(generation:number):void{
     if(!this.current||generation!==this.generation||this.probeGeneration!==generation)return;
     this.clearProbe();
-    if(this.current.mode==="shield"){
+    if(this.current.mode==="shield"||this.current.mode==="native"){
       this.stop("unavailable");
       return;
     }
@@ -179,7 +203,8 @@ export class FocusGuardController {
       distraction:this.current&&this.distraction||false,
       warning:this.current?this.warning:null,
       safeExitShortcut:EXIT_SHORTCUT,
-      lastRelease:this.lastRelease?{...this.lastRelease}:null};
+      lastRelease:this.lastRelease?{...this.lastRelease}:null,
+      nativePreviewAvailable:this.native!==null,nativeState:this.nativeState};
   }
 
   stop(reason:FocusGuardReleaseReason="manual"):FocusGuardStatus{
@@ -198,6 +223,7 @@ export class FocusGuardController {
     this.owner=null;this.current=null;this.before=null;this.elevated=false;
     this.until=0;this.expiresAt=0;
     this.monitor="idle";this.distraction=false;
+    this.appliedNative=[];this.nativeState="idle";
     this.foregroundApp=null;this.warning=null;
     try{
       if(owner&&!owner.isDestroyed()&&before&&elevated){
