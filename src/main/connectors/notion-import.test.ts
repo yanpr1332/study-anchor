@@ -230,3 +230,75 @@ describe("Notion explicit local task refresh",()=>{
     }finally{db.close();}
   });
 });
+
+describe("Notion explicit local note refresh",()=>{
+  it("reopens a tracked note, updates only after a fresh same-window review, and reindexes the same document",async()=>{
+    let body="Old keywordalpha",name="Original title",denied=false;
+    const transport:typeof fetch=vi.fn(async(input,init)=>{
+      const {pathname}=new URL(String(input));
+      expect(init?.method).toBe("GET");
+      if(pathname==="/v1/users/me")return bot();
+      if(pathname==="/v1/pages/"+note)return denied?new Response(null,{status:403}):Response.json({
+        ...page(),properties:{Name:{type:"title",title:rich(name)}},
+      });
+      expect(pathname).toBe("/v1/blocks/"+note+"/children");
+      return okList([block(body)]);
+    });
+    const {store}=await fixture(transport),dir=await mkdtemp(join(tmpdir(),"sa-notion-note-refresh-"));
+    dirs.push(dir);
+    const file=join(dir,"notes.sqlite"),id=notionLocalId("note",note);
+    let kb=new KnowledgeStore(file);
+    const preview=()=>store.preview("window",{kind:"note",sourceId:note},undefined,(read,sourceId)=>
+      kb.planNotionNote(notionLocalId("note",sourceId),read.title,read.text));
+    const write:Parameters<NotionImportService["commit"]>[3]=(read,request,_selected,reviewed)=>{
+      if(read.kind!=="note"||reviewed.kind!=="note"||!reviewed.plan)throw Error("fixture");
+      return kb.applyNotionNoteRefresh(notionLocalId("note",request.sourceId),read.title,read.text,reviewed.plan);
+    };
+    try{
+      let p=await preview();
+      expect(p).toMatchObject({kind:"note",plan:{action:"create"}});
+      expect(kb.listDocuments()).toEqual([]);
+      expect(await store.commit("window",p.id,undefined,write)).toEqual({created:1,updated:0,skipped:0});
+      const doc=kb.listDocuments()[0];
+      kb.close();kb=new KnowledgeStore(file);
+      expect(await preview()).toMatchObject({plan:{action:"unchanged"}});
+      name="Title-only change";
+      p=await preview();
+      expect(p).toMatchObject({title:name,plan:{action:"update",before:{title:"Original title",text:body,revision:doc.revision}}});
+      await expect(store.commit("other-window",p.id,undefined,write)).rejects.toThrow("预览已失效");
+      expect(await store.commit("window",p.id,undefined,write)).toEqual({created:0,updated:1,skipped:0});
+      expect(kb.getDocument(doc.id)).toMatchObject({title:name,revision:doc.revision+1,text:body});
+      body="New keywordbeta";
+      p=await preview();denied=true;
+      await expect(store.commit("window",p.id,undefined,write)).rejects.toThrow("读取权限");
+      denied=false;p=await preview();
+      body="Changed again keywordgamma";
+      await expect(store.commit("window",p.id,undefined,write)).rejects.toThrow("已变化");
+      expect(kb.getDocument(doc.id).text).toBe("Old keywordalpha");
+      p=await preview();
+      await store.commit("window",p.id,undefined,write);
+      expect(kb.getDocument(doc.id)).toMatchObject({revision:doc.revision+2,text:body});
+      expect(kb.search("keywordalpha")).toEqual([]);
+      expect(kb.search("keywordgamma")).toMatchObject([{documentId:doc.id,documentRevision:doc.revision+2}]);
+      expect(kb.deleteDocument(doc.id)).toBe(true);
+      expect(kb.planNotionNote(id,name,body)).toEqual({action:"removed"});
+      expect(kb.listDocuments()).toEqual([]);
+    }finally{kb.close();}
+  });
+
+  it("does not adopt legacy notes or overwrite a local edit made after preview",()=>{
+    const kb=new KnowledgeStore(":memory:"),id=notionLocalId("note",note),legacy=notionLocalId("note",row);
+    try{
+      kb.importNotionNote(legacy,"Legacy","Imported before receipts");
+      expect(kb.planNotionNote(legacy,"Update","A new heading")).toEqual({action:"protected"});
+      kb.applyNotionNoteRefresh(id,"Imported","Original body",{action:"create"});
+      const doc=kb.listDocuments().find(d=>d.title==="Imported")!;
+      const plan=kb.planNotionNote(id,"Upstream","Changed upstream body");
+      kb.editLocalNote({id:doc.id,expectedRevision:doc.revision,title:"Imported",text:"Independent edit"});
+      kb.editLocalNote({id:doc.id,expectedRevision:doc.revision+1,title:"Imported",text:"Original body"});
+      expect(()=>kb.applyNotionNoteRefresh(id,"Upstream","Changed upstream body",plan)).toThrow("未写入");
+      expect(kb.planNotionNote(id,"Upstream","Changed upstream body")).toEqual({action:"protected"});
+      expect(kb.getDocument(doc.id)).toMatchObject({title:"Imported",text:"Original body",revision:doc.revision+2});
+    }finally{kb.close();}
+  });
+});
