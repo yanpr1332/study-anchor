@@ -1,3 +1,4 @@
+import type {MailReplyPrepareInput,MailReplySourceChoice,MailReplySourcePreview,MailReplySuggestion} from "../shared/mail-ai-reply";
 import type {AIProjectFolderBridge,AIFolderQuestionBridge} from "../shared/ai-project-folder-model";
 import type {NotionBridge} from "../shared/notion-import-model";
 import type {GoogleCalendarBridge} from "../shared/google-calendar-model";
@@ -163,6 +164,15 @@ const desktopApi = Object.freeze({
     confirmCalendarCandidate:(input:MailCalendarRequest)=>
       ipcRenderer.invoke(IPC_CHANNELS.mailCalendarConfirm,input) as Promise<MailCalendarAcceptance>,
     candidates: () => ipcRenderer.invoke(IPC_CHANNELS.mailCandidates) as Promise<MailCandidate[]>,
+    replyAI: Object.freeze({
+      load: (source: MailReplySourceChoice) =>
+        ipcRenderer.invoke(IPC_CHANNELS.mailReplyLoad,source) as Promise<MailReplySourcePreview|null>,
+      prepare: (request: MailReplyPrepareInput) =>
+        ipcRenderer.invoke(IPC_CHANNELS.mailReplyPrepare,request) as Promise<AIPreview>,
+      confirm: (id: string) =>
+        ipcRenderer.invoke(IPC_CHANNELS.mailReplyConfirm,id) as Promise<MailReplySuggestion|null>,
+      cancel: () => ipcRenderer.invoke(IPC_CHANNELS.mailReplyCancel) as Promise<void>,
+    }),
     aiPrepare: (selection:MailAISelection) =>
       ipcRenderer.invoke(IPC_CHANNELS.mailAIPrepare,selection) as Promise<AIPreview>,
     aiConfirm: (approvalId:string) =>
