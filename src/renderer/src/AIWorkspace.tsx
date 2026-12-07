@@ -14,6 +14,7 @@ import type {GoalDraft,GoalMilestone} from "../../shared/ai-goal-model";
 import AIContextTaskCandidate from "./AIContextTaskCandidate";
 import { isActionableTask,type LocalTask } from "../../shared/local-model";
 import type {KnowledgeDocument} from "../../shared/knowledge-model";
+import type {SharedWorkspace} from "../../shared/cloud-model";
 import {contextKey,eligibleForSingleContext,type ContextSource,type ContextAccepted,type ContextTaskCreateInput} from "../../shared/ai-project-context-model";
 function projectSourceDate(source:ContextSource):string{
   if(source.externalTime){
@@ -71,9 +72,12 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
   const [contextQuestion,setContextQuestion]=useState("");
   const [includeTaskCandidates,setIncludeTaskCandidates]=useState(false);
   const [singleContext,setSingleContext]=useState(false);
+  const [contextTeams,setContextTeams]=useState<SharedWorkspace[]>([]);
+  const [contextTeamId,setContextTeamId]=useState("");
   const [contextAnswer,setContextAnswer]=useState<ContextAccepted|null>(null);
   const [projects,setProjects]=useState<AIProject[]>([]);
   const [activeProjectId,setActiveProjectId]=useState("");
+  useEffect(()=>{setContextTeams([]);setContextTeamId("");},[activeProjectId]);
   const [projectGrants,setProjectGrants]=useState<AIProjectSourceGrant[]>([]);
   const [projectActions,setProjectActions]=useState<AIProjectActionGrant[]>([]);
   const [projectAudit,setProjectAudit]=useState<AIProjectAuditEvent[]>([]);
@@ -358,20 +362,35 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
     return projectGrants.find(g=>g.sourceType===source.sourceType&&g.sourceId===source.sourceId&&
       !g.revokedAt&&(!g.expiresAt||Date.parse(g.expiresAt)>Date.now()));
   }
-  async function refreshContext(external=false):Promise<void>{
+  async function refreshContext(external=false,team:string|null=null):Promise<void>{
     if(busy||sending||preview)return;
     setBusy(true);setError("");setNotice("");setContextAnswer(null);setContextSelected([]);
     try{
-      const sources=await window.desktop.ai.context.catalog(external);
+      const sources=await window.desktop.ai.context.catalog(external,team);
       setContextSources(sources);
       if(external&&!sources.some(x=>x.sourceType==="external-calendar-block"))
         setNotice("没有可用的外部日历时段。请先在日历页连接并同步；这里不会自动联网。");
+      else if(team&&!sources.some(x=>x.sourceType==="team-task-window"))
+        setNotice("该小组没有当前账号作为主负责人的任务，或已失去访问权。");
     }
     catch(e){setContextSources([]);setError(describeError(e));}
     finally{setBusy(false);}
   }
+  async function listContextTeams():Promise<void>{
+    if(busy||sending||preview||!singleContext)return;
+    setBusy(true);setError("");setNotice("");setContextTeamId("");setContextSelected([]);
+    setContextSources(rows=>rows.filter(x=>x.sourceType!=="team-task-window"));
+    try{
+      await window.desktop.ai.context.cancel();
+      const teams=await window.desktop.cloud.workspaces();
+      setContextTeams(teams);
+      if(!teams.length)setNotice("当前云账号没有可访问的小组。");
+    }catch(e){setContextTeams([]);setError(describeError(e));}
+    finally{setBusy(false);}
+  }
   async function changeContextGrant(source:ContextSource,permission:"local"|"remote",enabled:boolean):Promise<void>{
-    if(!activeProject||busy||sending||preview||source.sourceType==="external-calendar-block")return;
+    if(!activeProject||busy||sending||preview||
+      source.sourceType==="external-calendar-block"||source.sourceType==="team-task-window")return;
     setBusy(true);setError("");setContextAnswer(null);
     try{
       await window.desktop.ai.context.cancel();
@@ -934,12 +953,31 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
           <label className="planner-select"><input type="checkbox" checked={singleContext}
             disabled={busy||sending||!!preview} onChange={e=>{
               setSingleContext(e.target.checked);setContextSelected([]);setContextAnswer(null);setIncludeTaskCandidates(false);
+              if(!e.target.checked)void window.desktop.ai.context.cancel().catch(()=>undefined);
             }}/>
             仅授权本次分析</label>
           {singleContext&&<>
             <p className="privacy-note">可选个人任务、手动日历、或单独加载已同步的 Google/Outlook 日历时段。外部日历只提供日期与时间，不读取原始标题，不联网。先通过系统弹窗授权所选资料，再核对外发内容。不会更改长期授权或提出任务候选。</p>
             <button type="button" className="secondary-button" disabled={busy||sending||!!preview}
               onClick={()=>void refreshContext(true)}>加载外部日历本机时段（5 分钟）</button>
+            <button type="button" className="secondary-button" disabled={busy||sending||!!preview}
+              onClick={()=>void listContextTeams()}>查找当前云账号的小组</button>
+            {contextTeams.length>0&&<>
+              <label>选择一个小组
+                <select disabled={busy||sending||!!preview} value={contextTeamId} onChange={e=>{
+                  void window.desktop.ai.context.cancel().catch(()=>undefined);
+                  setContextTeamId(e.target.value);
+                  setContextSelected([]);
+                  setContextSources(rows=>rows.filter(x=>x.sourceType!=="team-task-window"));
+                }}>
+                  <option value="">请选择</option>
+                  {contextTeams.map(team=><option key={team.id} value={team.id}>{team.name}</option>)}
+                </select>
+              </label>
+              <button type="button" className="secondary-button" disabled={busy||sending||!!preview||!contextTeamId}
+                onClick={()=>void refreshContext(false,contextTeamId)}>从所选小组读取我主负责的任务</button>
+              <p className="privacy-note">小组任务需联网复核权限。只向模型提供你选中的任务截止日和完成状态，任务及小组名称仅在本机显示，不读取小组聊天或文件。</p>
+            </>}
           </>}
           <label className="planner-select"><input type="checkbox" checked={!!contextAction?.enabled}
             disabled={busy||sending||!!preview||singleContext} onChange={e=>void changeContextAction(e.target.checked)}/>
@@ -948,7 +986,7 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
           {contextSources.length===0&&<p className="privacy-note">尚无可选来源，或未刷新；请先连接并完成现有模块同步。</p>}
           <div className="planner-candidates">
             {contextSources.filter(source=>singleContext?eligibleForSingleContext(source.sourceType):
-              source.sourceType!=="external-calendar-block").map(source=>{
+              source.sourceType!=="external-calendar-block"&&source.sourceType!=="team-task-window").map(source=>{
               const key=contextKey(source),grant=contextGrant(source);
               const counterpart=contextSources.find(candidate=>candidate.sourceId===source.sourceId&&
                 ((source.sourceType==="mail-header"&&candidate.sourceType==="mail-body")||
@@ -959,9 +997,9 @@ export default function AIWorkspace({onTaskCreated}:{onTaskCreated:(task:LocalTa
               const sourceTypeLimitConflict=!contextSelected.includes(key)&&
                 ((source.sourceType==="mail-body"&&selectedBodyCount>=2)||
                  (source.sourceType==="knowledge-document"&&selectedDocumentCount>=3));
-              const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":source.sourceType==="mail-header"?"邮件头":source.sourceType==="mail-body"?"邮件正文（按需读取）":source.sourceType==="manual-calendar-event"?"本机手动日历事项":source.sourceType==="external-calendar-block"?"外部日历（仅时段）":"知识库文档（本机检索）";
+              const kind=source.sourceType==="task"?"个人任务":source.sourceType==="canvas-assignment"?"Canvas 作业":source.sourceType==="mail-header"?"邮件头":source.sourceType==="mail-body"?"邮件正文（按需读取）":source.sourceType==="manual-calendar-event"?"本机手动日历事项":source.sourceType==="external-calendar-block"?"外部日历（仅时段）":source.sourceType==="team-task-window"?"小组任务（不外发名称）":"知识库文档（本机检索）";
               return <div key={key} className="planner-select">
-                <div><strong>{kind} · {source.title}</strong><small>{projectSourceDate(source)}</small>{grant?.canReadLocal&&<small>{grantTimeLabel(grant)}</small>}</div>
+                <div><strong>{kind} · {source.title}</strong><small>{projectSourceDate(source)}{source.sourceType==="team-task-window"?" · "+(source.teamCompleted?"已完成":"未完成"):""}</small>{grant?.canReadLocal&&<small>{grantTimeLabel(grant)}</small>}</div>
                 {!singleContext&&<><label><input type="checkbox" checked={!!grant?.canReadLocal} disabled={busy||sending||!!preview}
                   onChange={e=>void changeContextGrant(source,"local",e.target.checked)}/>{source.sourceType==="mail-body"?"允许应用读取正文（IMAP）":"允许本机读取"}</label>
                 <label><input type="checkbox" checked={!!grant?.canSendRemote} disabled={busy||sending||!!preview||!grant?.canReadLocal}

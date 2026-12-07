@@ -18,6 +18,8 @@ export interface ContextDependencies{
   createLocalTask?:(draft:CreateTaskInput)=>LocalTask;
   search?:(query:string,documentIds:readonly string[])=>Promise<KnowledgeSearchHit[]>;
   externalBlocks?:()=>ContextSnapshot[];
+  teamTasks?:()=>ContextSnapshot[];
+  verifyTeamTasks?:(ids:readonly string[])=>Promise<void>;
 }
 function hash(value:unknown):string{return createHash("sha256").update(JSON.stringify(value)).digest("hex");}
 function sourceId(value:unknown):string{
@@ -100,8 +102,9 @@ export class AIProjectContextCoordinator{
     this.draftTimer=null;
   }
   cancel():void{this.generation++;this.pending=null;this.clearDrafts();}
-  catalog(includeExternal=false):ContextSource[]{
-    return [...this.snapshot(),...(includeExternal?this.dependencies.externalBlocks?.()??[]:[])].map(publicSource);
+  catalog(includeExternal=false,includeTeam=false):ContextSource[]{
+    return [...this.snapshot(),...(includeExternal?this.dependencies.externalBlocks?.()??[]:[]),
+      ...(includeTeam?this.dependencies.teamTasks?.()??[]:[])].map(publicSource);
   }
   private authorize(projectId:string,keys:ContextSourceKey[]):void{
     const now=this.now();
@@ -116,12 +119,21 @@ export class AIProjectContextCoordinator{
   }
   private resolve(keys:ContextSourceKey[]):ContextSnapshot[]{
     const external=keys.some(key=>key.sourceType==="external-calendar-block");
-    const current=new Map([...this.snapshot(),...(external?this.dependencies.externalBlocks?.()??[]:[])].map(x=>[contextKey(x),x]));
+    const team=keys.some(key=>key.sourceType==="team-task-window");
+    const current=new Map([...this.snapshot(),...(external?this.dependencies.externalBlocks?.()??[]:[]),
+      ...(team?this.dependencies.teamTasks?.()??[]:[])].map(x=>[contextKey(x),x]));
     return keys.map(key=>{
       const item=current.get(contextKey(key));
       if(!item)throw Error("Selected context source is no longer available in the current authorized local account");
       return item;
     });
+  }
+  private async verifyTeam(p:Pending):Promise<void>{
+    const ids=p.items.filter(x=>x.sourceType==="team-task-window").map(x=>x.sourceId);
+    if(!ids.length)return;
+    if(!this.dependencies.verifyTeamTasks)throw Error("无法核对小组任务权限。");
+    await this.dependencies.verifyTeamTasks(ids);
+    this.verify(p);
   }
   private verify(p:Pending):void{
     if(p.generation!==this.generation)throw Error("Project context approval was canceled or replaced");
@@ -177,6 +189,7 @@ export class AIProjectContextCoordinator{
         throw Error("已取消本次分析，未发送任何资料。");
       p.once={owner:consent.owner,current:consent.current,expires:deadline};
       this.verify(p);
+      if(items.some(x=>x.sourceType==="team-task-window"))await this.verifyTeam(p);
       this.projects.recordSingleContextAccess(p.projectId,"local",this.now());
     }
     const verify=()=>this.verify(p);
@@ -232,11 +245,12 @@ export class AIProjectContextCoordinator{
     if(!evidence.length||evidence.length>MAX_EVIDENCE)throw Error("Project context evidence exceeded its safe limit");
     p.evidence=evidence;verify();
     const payload=evidence.map(item=>({
-      id:item.evidenceId,kind:item.sourceType,title:item.title,
+      id:item.evidenceId,kind:item.sourceType,title:item.sourceType==="team-task-window"?"小组任务":item.title,
       ...(item.sourceType==="mail-header"||item.sourceType==="mail-body"?{sentAt:item.date}:
         item.sourceType==="knowledge-document"?{page:item.pageNumber,excerpt:item.excerpt,revision:item.documentRevision}:
         item.sourceType==="manual-calendar-event"?{localDay:item.date,...item.calendarTime}:
         item.sourceType==="external-calendar-block"?{...item.externalTime}:
+        item.sourceType==="team-task-window"?{dueDate:item.date,completed:item.teamCompleted}:
         {dueDate:item.date,priority:item.priority}),
       ...(item.sourceType==="mail-body"?{excerpt:item.excerpt}:{}),
     }));
@@ -247,6 +261,9 @@ export class AIProjectContextCoordinator{
       "日历事项时间是本地民用时间，startMinute 从午夜起计，不是任务截止日期。只代表明确选择的事项，不可推断整个日历或空闲时间。",
       ...(items.some(x=>x.sourceType==="external-calendar-block")?[
         "Google/Outlook 日历条目仅给出已选时间段，无原始标题或忙闲状态；带 Z 的开始/结束值为 UTC，全天事件使用日期，结束日期不包含。不得据此断言实际忙闲。",
+      ]:[]),
+      ...(items.some(x=>x.sourceType==="team-task-window")?[
+        "小组任务只提供明确选中的截止日和完成状态，无任务名称或人员信息。不要推断任务内容、所有其他小组任务或评估人员表现。",
       ]:[]),
       "answered 至少引用一个本轮 E1–E6；证据不足时返回 insufficient_evidence 和空引用。",
       ...(p.includeTaskCandidates?[
@@ -272,13 +289,16 @@ export class AIProjectContextCoordinator{
     if(!p||p.approvalId!==id||(p.once&&p.once.owner!==owner))throw Error("Project context approval expired or was replaced");
     this.pending=null;
     const verify=()=>this.verify(p);verify();
-    const authorize=()=>{
+    const hasTeam=p.items.some(x=>x.sourceType==="team-task-window");
+    const authorize=async()=>{
       verify();
+      if(hasTeam)await this.verifyTeam(p);
       if(p.once)this.projects.recordSingleContextAccess(p.projectId,"configured-model",this.now());
     };
     const result=await this.ai.confirm(id,this.now(),p.once?authorize:verify,"project-context");
     try{
       verify();
+      if(hasTeam)await this.verifyTeam(p);
       const parsed=parseContextResponse(result.text,p.evidence.map(e=>e.evidenceId),p.includeTaskCandidates);
       const taskCandidates=parsed.taskCandidates.map(candidate=>({...candidate,candidateId:randomUUID()}));
       if(taskCandidates.length){

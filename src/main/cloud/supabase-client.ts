@@ -524,6 +524,39 @@ export class SharedCloudClient {
     return this.getArray<SharedTask>(`rest/v1/ate_workspace_tasks?workspace_id=eq.${id}&select=*&order=created_at.desc&limit=100`);
   }
 
+  /** Authenticated, RLS-filtered task summaries for one explicitly chosen group.
+   * Do not use the team cache, participant list, chat, files or broad select. */
+  async aiAssignedTaskScope(workspaceInput:unknown){
+    const workspace=requireUuid(workspaceInput).toLowerCase();
+    const user=requireUuid(this.currentUserId()).toLowerCase(),epoch=this.authEpoch;
+    const isCurrent=()=>epoch===this.authEpoch&&this.session?.userId.toLowerCase()===user;
+    const read=async(ids?:readonly string[])=>{
+      if(!isCurrent())throw Error("小组会话已变化。");
+      const selected=ids?.map(id=>requireUuid(id).toLowerCase());
+      if(selected&&(!selected.length||selected.length>6||new Set(selected).size!==selected.length))
+        throw Error("无效的小组任务范围。");
+      const limit=selected?.length??30;
+      const query=new URLSearchParams({workspace_id:"eq."+workspace,assigned_to:"eq."+user,
+        select:"id,workspace_id,assigned_to,title,due_date,completed",order:"completed.asc,due_date.asc.nullslast,id.asc",
+        limit:String(limit),...(selected?{id:"in.("+selected.join(",")+")"}:{})});
+      const rows=await this.getArray<Pick<SharedTask,"id"|"workspace_id"|"assigned_to"|"title"|"due_date"|"completed">>(
+        "rest/v1/ate_workspace_tasks?"+query);
+      if(!isCurrent()||rows.length>limit||(selected&&rows.length!==limit))
+        throw Error("小组访问权或任务范围已变化。");
+      const seen=new Set<string>();
+      return rows.map(row=>{
+        const id=requireUuid(row?.id).toLowerCase();
+        if(seen.has(id)||row.workspace_id!==workspace||row.assigned_to!==user||
+          typeof row.completed!=="boolean"||(selected&&!selected.includes(id)))throw Error("小组任务范围不匹配。");
+        seen.add(id);
+        const task=parseCloudTask({title:row.title,dueDate:row.due_date});
+        return {id,title:task.title,dueDate:task.dueDate??null,completed:row.completed};
+      });
+    };
+    const rows=await read();
+    return {rows,read,isCurrent};
+  }
+
   async createTask(workspaceId:unknown,input:unknown):Promise<SharedTask>{
     const id=requireUuid(workspaceId);
     const task=parseCloudTask(input);

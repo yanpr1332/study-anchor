@@ -313,7 +313,7 @@ declare global {
           cancel:()=>Promise<{cancelled:true}>;
         };
         context:{
-          catalog:(includeCalendar?:boolean)=>Promise<ContextSource[]>;
+          catalog:(includeCalendar?:boolean,team?:string|null)=>Promise<ContextSource[]>;
           prepare:(input:ContextPrepareInput)=>Promise<AIPreview>;
           confirm:(id:string)=>Promise<ContextAccepted>;
           createTask:(input:ContextTaskCreateInput)=>Promise<LocalTask|null>;
