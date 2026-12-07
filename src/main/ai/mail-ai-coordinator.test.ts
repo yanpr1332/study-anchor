@@ -241,3 +241,55 @@ describe("explicit mail summaries and source provenance",()=>{
     await expect(f.coordinator.confirm(id)).rejects.toThrow("changed");
   });
 });
+
+describe("opt-in review-only reply candidates",()=>{
+  const replySelection={...selection,includeBodies:true,includeTriage:true,includeReplyDrafts:true};
+  const make=(replyDraft:unknown)=>({uid:13,uidValidity:5,kind:"none",title:"",dueDate:null,reason:"",
+    triage:{summary:"确认是否收到",importance:"normal",category:"course"},replyDraft});
+  const answer=(items:unknown[])=>({text:JSON.stringify({items}),model:"fixture",
+    usage:{inputTokens:31,outputTokens:39},createdAt:"2026-11-25T11:00:00.000Z"});
+
+  it("requires a distinct opt-in with excerpts, and never calls the model during prepare",async()=>{
+    const f=fixture();
+    await expect(f.coordinator.prepare({...replySelection,includeBodies:false})).rejects.toThrow("explicit");
+    await expect(f.coordinator.prepare({...replySelection,sources:[...selection.sources,{uid:14,uidValidity:5}]}))
+      .rejects.toThrow("one selected mail");
+    expect(f.readBody).not.toHaveBeenCalled();
+    const preview=await f.coordinator.prepare(replySelection);
+    expect(preview.prompt).toContain('replyDraft');
+    expect(preview.prompt).toContain("Teacher: please submit");
+    expect(preview.prompt).not.toContain(second.subject);
+    expect(f.confirm).not.toHaveBeenCalled();
+    f.confirm.mockResolvedValueOnce(answer([make("收到，谢谢。请问是否还有格式要求？")]));
+    const result=await f.coordinator.confirm(id);
+    expect(result.items[0]).toMatchObject({subject:row.subject,replyDraft:"收到，谢谢。请问是否还有格式要求？",
+      source:{account,basis:"excerpt"}});
+    expect(f.store.listTasks()).toHaveLength(0);
+    await expect(f.coordinator.apply(apply(result.reviewId))).rejects.toThrow("task candidate");
+  });
+
+  it("accepts an explicit no-reply result and rejects destinations, URLs and non-opted output",async()=>{
+    const f=fixture();
+    await f.coordinator.prepare(replySelection);
+    f.confirm.mockResolvedValueOnce(answer([make(null)]));
+    expect((await f.coordinator.confirm(id)).items[0].replyDraft).toBeNull();
+    for(const bad of [make("请访问 https://example.edu"),{...make("收到"),to:"bad@example.edu"}]){
+      await f.coordinator.prepare(replySelection);
+      f.confirm.mockResolvedValueOnce(answer([bad]));
+      await expect(f.coordinator.confirm(id)).rejects.toThrow();
+    }
+    await f.coordinator.prepare({...selection,includeBodies:true,includeTriage:true});
+    f.confirm.mockResolvedValueOnce(answer([make("收到")]));
+    await expect(f.coordinator.confirm(id)).rejects.toThrow("Unexpected");
+  });
+
+  it("rejects a candidate if the selected source expires or changes before result delivery",async()=>{
+    const f=fixture();
+    await f.coordinator.prepare(replySelection);
+    f.confirm.mockImplementationOnce(async()=>{
+      f.setHeaders([{...row,receivedAt:"2026-11-27T00:00:00Z"}]);
+      return answer([make("收到")]);
+    });
+    await expect(f.coordinator.confirm(id)).rejects.toThrow("changed");
+  });
+});

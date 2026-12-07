@@ -1,11 +1,12 @@
 import {useEffect,useState} from "react";
 import type {MailRecord} from "../../shared/mail-model";
-import type {AIPreview} from "../../shared/ai-model";
-import {mailAIKey,MAIL_TRIAGE_IMPORTANCE,MAIL_TRIAGE_CATEGORY,MAIL_TRIAGE_SUMMARY_MAX,
+import {AI_SYSTEM_INSTRUCTIONS,type AIPreview} from "../../shared/ai-model";
+import {mailAIKey,MAIL_TRIAGE_IMPORTANCE,MAIL_TRIAGE_CATEGORY,MAIL_TRIAGE_SUMMARY_MAX,MAIL_TRIAGE_REPLY_MAX,
   type MailAIRef,type MailAIReview,type MailTriage} from "../../shared/mail-ai";
 
-type Props={messages:MailRecord[];onLocate:(record:MailRecord)=>void};
-type Draft={title:string;dueDate:string;triage?:MailTriage};
+type Props={messages:MailRecord[];onLocate:(record:MailRecord)=>void;
+  onUseReply:(record:MailRecord,body:string)=>Promise<boolean>};
+type Draft={title:string;dueDate:string;triage?:MailTriage;replyDraft?:string|null};
 const importanceLabel={high:"优先查看",normal:"常规",unclear:"无法判断"} as const;
 const categoryLabel={course:"课程",administration:"校务",event:"活动／会议",personal:"个人",other:"其他／待核对"} as const;
 function reason(error:unknown):string{
@@ -18,10 +19,12 @@ const kindLabel={
 
 /** Explicitly selected headers or individually selected messages' consented plain text.
  * Attachments, HTML, and other messages never enter the preview. */
-export default function MailAIReviewPanel({messages,onLocate}:Props){
+export default function MailAIReviewPanel({messages,onLocate,onUseReply}:Props){
   const [configured,setConfigured]=useState(false);
   const [chosen,setChosen]=useState<MailAIRef[]>([]);
   const [includeBodies,setIncludeBodies]=useState(false);
+  const [includeReplyDrafts,setIncludeReplyDrafts]=useState(false);
+  const [expired,setExpired]=useState(false);
   const [preview,setPreview]=useState<AIPreview|null>(null);
   const [review,setReview]=useState<MailAIReview|null>(null);
   const [edits,setEdits]=useState<Record<string,Draft>>({});
@@ -36,6 +39,12 @@ export default function MailAIReviewPanel({messages,onLocate}:Props){
     }).catch(e=>{if(mounted)setError(reason(e));});
     return()=>{mounted=false;};
   },[]);
+  useEffect(()=>{
+    setExpired(false);
+    if(!review)return;
+    const timer=setTimeout(()=>setExpired(true),Math.max(0,Date.parse(review.expiresAt)-Date.now()));
+    return ()=>clearTimeout(timer);
+  },[review]);
   function select(item:MailRecord,checked:boolean):void{
     if(preview||review)return;
     const key=mailAIKey(item);
@@ -47,7 +56,7 @@ export default function MailAIReviewPanel({messages,onLocate}:Props){
     setError("");setNotice("");
   }
   async function prepare():Promise<void>{
-    if(!chosen.length||busy)return;
+    if(!chosen.length||busy||(includeReplyDrafts&&chosen.length!==1))return;
     setBusy(true);setError("");setNotice("");setReview(null);
     try{
       if(includeBodies){
@@ -57,7 +66,8 @@ export default function MailAIReviewPanel({messages,onLocate}:Props){
           "IMAP 可能传输邮件 MIME 片段，但只提取纯文本供 AI 使用；附件和 HTML 不会作为 AI 输入，正文不存入数据库。下一步还会展示完整外发文本，需再次确认。"+
           "\n• "+titles+"\n确认本次授权读取正文？"))return;
       }
-      setPreview(await window.desktop.mail.aiPrepare({sources:chosen,includeBodies,includeTriage:true}));
+      setPreview(await window.desktop.mail.aiPrepare({sources:chosen,includeBodies,includeTriage:true,
+        ...(includeBodies&&includeReplyDrafts?{includeReplyDrafts:true}:{})}));
     }catch(e){setError(reason(e));}
     finally{setBusy(false);}
   }
@@ -68,10 +78,10 @@ export default function MailAIReviewPanel({messages,onLocate}:Props){
       const result=await window.desktop.mail.aiConfirm(preview.approvalId);
       setReview(result);
       setEdits(Object.fromEntries(result.items.map(item=>[mailAIKey(item),{
-        title:item.title,dueDate:item.dueDate??"",triage:item.triage,
+        title:item.title,dueDate:item.dueDate??"",triage:item.triage,replyDraft:item.replyDraft,
       }])));
       setAccepted([]);
-      setNotice("请核对摘要、重要性和分类。没有创建任务或修改邮箱。");
+      setNotice("请核对摘要、重要性和分类。没有创建任务、修改邮箱或发送回复。");
     }catch(e){setError(reason(e));}
     finally{setPreview(null);setBusy(false);}
   }
@@ -81,7 +91,7 @@ export default function MailAIReviewPanel({messages,onLocate}:Props){
     try{await window.desktop.mail.aiCancel();}
     catch(e){setError(reason(e));}
     finally{
-      setPreview(null);setReview(null);setChosen([]);setIncludeBodies(false);setEdits({});
+      setPreview(null);setReview(null);setChosen([]);setIncludeBodies(false);setIncludeReplyDrafts(false);setEdits({});
       setAccepted([]);setBusy(false);
     }
   }
@@ -139,17 +149,22 @@ export default function MailAIReviewPanel({messages,onLocate}:Props){
       </ul>
       <p className="privacy-note">这里列出最近 30 封已缓存邮件基本信息供主动选择，不会自动分析收件箱。</p>
       <label><input type="checkbox" checked={includeBodies} disabled={busy}
-        onChange={e=>setIncludeBodies(e.target.checked)}/>
+        onChange={e=>{setIncludeBodies(e.target.checked);if(!e.target.checked)setIncludeReplyDrafts(false);}}/>
         本次仅对已选邮件读取纯文本正文供 AI 提取（每封最多 1100 字符，另行确认授权）
       </label>
+      {includeBodies&&<label><input type="checkbox" checked={includeReplyDrafts} disabled={busy}
+        onChange={e=>setIncludeReplyDrafts(e.target.checked)}/>
+        同时识别是否需要回复并生成待审核草稿（限一封，不发送）
+      </label>}
       <p className="privacy-note">正文仅在本次授权后按需从邮箱只读获取，不能离线读取；不会保存在本机邮件数据库，附件和 HTML 不会提供给 AI。</p>
       <button type="button" className="primary-button" disabled={
-        busy||!configured||chosen.length===0}
+        busy||!configured||chosen.length===0||(includeReplyDrafts&&chosen.length!==1)}
         onClick={()=>void prepare()}>{includeBodies?"先授权读取正文，再预览 AI 外发内容":"预览所选邮件基本信息的 AI 外发内容"}</button>
     </>}
     {preview&&<div role="region" aria-label="邮件 AI 付费请求确认" className="ai-preview">
       <h3>发送前逐字核对</h3>
-      <p>目标：{preview.endpointLabel}（{preview.provider}） · 模型：{preview.model}。下列文字就是本次实际发送的全部提示词：</p>
+      <p>目标：{preview.endpointLabel}（{preview.provider}） · 模型：{preview.model}。请核对本次发送的系统消息和用户消息：</p>
+      <div className="ai-question-preview" style={{whiteSpace:"pre-wrap"}}>{AI_SYSTEM_INSTRUCTIONS}</div>
       <div className="ai-question-preview" style={{whiteSpace:"pre-wrap"}}>{preview.prompt}</div>
       <p className="privacy-note">此确认一次有效，截止至
         {new Date(preview.expiresAt).toLocaleString("zh-CN")}。
@@ -208,6 +223,24 @@ export default function MailAIReviewPanel({messages,onLocate}:Props){
                 </select>
               </label>
             </>}
+            {typeof edited?.replyDraft==="string"&&<>
+              <label>AI 建议回复（仅草稿，可更正）
+                <textarea rows={3} maxLength={MAIL_TRIAGE_REPLY_MAX} disabled={busy||expired||!linked}
+                  value={edited.replyDraft}
+                  onChange={e=>setEdits(v=>({...v,[key]:{...edited,replyDraft:e.target.value}}))}/>
+              </label>
+              <button type="button" className="secondary-button"
+                disabled={busy||expired||!linked||!edited.replyDraft.trim()}
+                onClick={async()=>{
+                  if(!linked||Date.now()>=Date.parse(review.expiresAt)||!edited.replyDraft?.trim())return;
+                  setBusy(true);
+                  try{
+                    if(await onUseReply(linked,edited.replyDraft))setNotice("建议已放入回复编辑器，尚未发送。");
+                  }catch(e){setError(reason(e));}
+                  finally{setBusy(false);}
+                }}>核对后放入回复编辑器</button>
+            </>}
+            {edited?.replyDraft===null&&<p className="privacy-note">未找到足够依据生成回复草稿。</p>}
             {item.taskAvailable===false&&<p className="privacy-note">这封邮件的待办候选已经人工处理，可更正分类但不会重复创建任务。</p>}
             {item.kind!=="none"&&item.taskAvailable!==false&&edited&&<>
               <label>个人任务标题
