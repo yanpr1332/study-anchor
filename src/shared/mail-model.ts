@@ -27,6 +27,13 @@ export interface MailRecord extends MailEnvelope {
   receivedAt: string;
 }
 
+export interface MailIncomingAttachment {
+  name: string | null;
+  mediaType: string;
+  /** Octets reported by BODYSTRUCTURE before decoding transfer encoding. */
+  encodedBytes: number;
+}
+
 export interface MailSyncState {
   connected: boolean;
   email: string | null;

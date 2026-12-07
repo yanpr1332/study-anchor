@@ -32,7 +32,7 @@ import type {
 import type { CanvasAssignment, CanvasConnectionStatus, CanvasCourse, CanvasPersonalTokenInput, CanvasImportResult, CanvasSyncResult, CanvasAutoSyncSummary, CanvasCourseSetting } from "../../shared/canvas-model";
 
 import type {
-  CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState, MailFolderChoice, MailFolderHeader, MailInboxAIStatus,
+  CampusMailConnectInput, MailAttachment, MailSendRequest, MailRecord, MailSendPreview, MailSyncState, MailFolderChoice, MailFolderHeader, MailInboxAIStatus, MailIncomingAttachment,
   MailDraftSaveInput, MailSavedDraft, MailConfirmResult, MailSubmission, MailReconcileChoice,
 } from "../../shared/mail-model";
 import type {MailAISelection,MailAIApply,MailAIReview} from "../../shared/mail-ai";
@@ -137,6 +137,7 @@ declare global {
         folders: () => Promise<MailFolderChoice[]>;
         previewFolder: (id: string) => Promise<MailFolderHeader[]>;
         readBody: (record: MailRecord) => Promise<string>;
+        previewIncomingAttachments: (record: MailRecord) => Promise<MailIncomingAttachment[] | null>;
         deriveDraft: (mode:"reply-all"|"forward",record:MailRecord) => Promise<import("../../shared/mail-model").MailDraft|null>;
         savedDrafts: () => Promise<MailSavedDraft[]>;
         saveDraft: (draft: MailDraftSaveInput) => Promise<MailSavedDraft>;

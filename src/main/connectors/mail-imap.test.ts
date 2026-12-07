@@ -172,3 +172,31 @@ describe("IMAP folder previews", () => {
     expect(wire.closed).toBe(true);
   });
 });
+
+describe("single-mail BODYSTRUCTURE preview",()=>{
+  const payload='("APPLICATION" "PDF" ("NAME" "report.pdf") NIL NIL "BASE64" 234)';
+  const preauth=["* PREAUTH ready","* OK [UIDVALIDITY 42]","A0002 OK examined"];
+
+  it("requests only UID and BODYSTRUCTURE and accepts both metadata attribute orders",async()=>{
+    for (const row of ["UID 7 BODYSTRUCTURE "+payload,"BODYSTRUCTURE "+payload+" UID 7"]) {
+      const wire=new TranscriptWire([...preauth,"* 1 FETCH ("+row+")","A0003 OK complete"]);
+      await expect(new ImapInboxReader(async()=>wire).readAttachmentMetadata(credentials,7,42))
+        .resolves.toEqual([{name:"report.pdf",mediaType:"application/pdf",encodedBytes:234}]);
+      expect(wire.writes).toEqual(['A0002 EXAMINE "INBOX"\r\n',"A0003 UID FETCH 7 (UID BODYSTRUCTURE)\r\n"]);
+      expect(wire.closed).toBe(true);
+    }
+  });
+
+  it("rejects a different UID, mailbox generation, or unexpected literal without reading payloads",async()=>{
+    const old=new TranscriptWire([...preauth]);
+    await expect(new ImapInboxReader(async()=>old).readAttachmentMetadata(credentials,7,99))
+      .rejects.toThrow("UIDVALIDITY");
+    expect(old.writes).toHaveLength(1);
+    for (const [row,reason] of [["* 1 FETCH (UID 8 BODYSTRUCTURE "+payload+")","不匹配"],["* 1 FETCH (UID 7 BODY[] {999}","不支持"]]) {
+      const wire=new TranscriptWire([...preauth,row,"A0003 OK complete"]);
+      await expect(new ImapInboxReader(async()=>wire).readAttachmentMetadata(credentials,7,42)).rejects.toThrow(reason);
+      expect(wire.writes).toHaveLength(2);
+      expect(wire.closed).toBe(true);
+    }
+  });
+});

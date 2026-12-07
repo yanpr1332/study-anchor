@@ -1,6 +1,6 @@
 import MailAIEditPanel from "./MailAIEditPanel";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { replyAddress, MAIL_ATTACHMENT_MAX_COUNT, MAIL_RECIPIENT_MAX_COUNT, type MailAttachment, type MailRecord, type MailSendPreview, type MailSyncState, type MailInboxAIStatus, type MailSavedDraft } from "../../shared/mail-model";
+import { replyAddress, MAIL_ATTACHMENT_MAX_COUNT, MAIL_RECIPIENT_MAX_COUNT, type MailAttachment, type MailIncomingAttachment, type MailRecord, type MailSendPreview, type MailSyncState, type MailInboxAIStatus, type MailSavedDraft } from "../../shared/mail-model";
 import {suggestedTaskTitle,type MailCandidate,type MailCandidateAction,type ReviewedMailTask} from "../../shared/mail-candidates";
 import type {MailCalendarRequest} from "../../shared/mail-calendar-candidate";
 import MailCalendarCandidateForm from "./MailCalendarCandidateForm";
@@ -68,6 +68,9 @@ export default function CampusMail({searchHit}:{
   const [inboxAI,setInboxAI]=useState<MailInboxAIStatus|null>(null);
   const aiReadRevision=useRef(0);
   const aiAllowed=!!status.email&&inboxAI?.account===status.email&&inboxAI.enabled;
+  const [incomingPreview,setIncomingPreview]=useState<{
+    key:string; items:MailIncomingAttachment[];
+  }|null>(null);
   const [openedBody,setOpenedBody] = useState<{key:string;text:string}|null>(null);
 
   useEffect(() => {
@@ -98,7 +101,7 @@ export default function CampusMail({searchHit}:{
 
   useEffect(() => {
     if (composeAccount.current && composeAccount.current !== status.email) {
-      setReplyAIKey(null);setAttachments([]);setPreview(null);setEditingDraftId(null);
+      setIncomingPreview(null);setReplyAIKey(null);setAttachments([]);setPreview(null);setEditingDraftId(null);
       setRecipientText("");setCcText("");setBccText("");setSubject("");setBody("");setReplyMessageId(undefined);
       void window.desktop.mail.cancelCompose(false).catch(()=>{});
     }
@@ -190,7 +193,7 @@ export default function CampusMail({searchHit}:{
 
   async function disconnect():Promise<void>{
     if (!window.confirm("断开邮箱并删除本机凭据、邮件头和草稿？加密发送记录会保留以防重复发送。不会删除服务器邮件。")) return;
-    setBusy(true);setError("");setPreview(null);setOpenedBody(null);setReplyAIKey(null);
+    setBusy(true);setError("");setPreview(null);setOpenedBody(null);setIncomingPreview(null);setReplyAIKey(null);
     try {
       await window.desktop.mail.disconnect();
       setStatus(initial);setInboxAI(null);setAttachments([]);setMessages([]);setCandidates([]);setCandidateEditor(null);setCalendarEditor(null);setSavedDrafts([]);setEditingDraftId(null);
@@ -274,6 +277,17 @@ export default function CampusMail({searchHit}:{
     } finally{setBusy(false);}
   }
 
+
+  async function inspectIncomingAttachments(record:MailRecord):Promise<void>{
+    const key=candidateKey(record);
+    if(incomingPreview?.key===key){setIncomingPreview(null);return;}
+    setIncomingPreview(null);setBusy(true);setError("");
+    try{
+      const items=await window.desktop.mail.previewIncomingAttachments(record);
+      if(items!==null)setIncomingPreview({key,items});
+    }catch(reason){setError(message(reason));}
+    finally{setBusy(false);}
+  }
 
   async function openMessage(record:MailRecord):Promise<void>{
     if (busy) return;
@@ -464,6 +478,10 @@ export default function CampusMail({searchHit}:{
                 <button className="secondary-button" disabled={busy} onClick={()=>void openMessage(item)}>
                   {openedBody?.key===`${item.account}:${item.uidValidity}:${item.uid}`?"收起正文":"授权读取本封正文"}
                 </button>
+                <button type="button" className="secondary-button" disabled={busy||item.account!==status.email}
+                  onClick={()=>void inspectIncomingAttachments(item)}>
+                  {incomingPreview?.key===candidateKey(item)?"收起附件清单":"查看附件清单"}
+                </button>
                 <button className="secondary-button" disabled={busy} onClick={()=>void startReply(item)}>回复此邮件</button>
                 <button className="secondary-button" disabled={busy||item.account!==status.email}
                   onClick={()=>void startDerived(item,"reply-all")}>回复全部</button>
@@ -474,6 +492,15 @@ export default function CampusMail({searchHit}:{
                   {replyAIKey===candidateKey(item)?"收起 AI 回复":"起草 AI 回复"}
                 </button>}
               </div>
+              {item.account===status.email&&incomingPreview?.key===candidateKey(item)&&
+                <section aria-label="只读附件清单" className="privacy-note">
+                  {incomingPreview.items.length ? <>
+                    <p>附件清单（未下载；大小为服务器报告的编码字节数）</p>
+                    <ul>{incomingPreview.items.map((file,i)=><li key={i}>
+                      {file.name||"未命名附件"} · {file.mediaType} · {attachmentSize(file.encodedBytes)}
+                    </li>)}</ul>
+                  </> : <p>未识别到可列出的独立附件。</p>}
+                </section>}
               {aiAllowed&&replyAIKey===candidateKey(item)&&item.account===status.email&&
                 <MailAIReplyPanel key={replyAIKey} record={item} onApply={startReply} onClose={()=>setReplyAIKey(null)}/>}
               {openedBody?.key===`${item.account}:${item.uidValidity}:${item.uid}` &&
