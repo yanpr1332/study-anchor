@@ -82,6 +82,8 @@ import {KnowledgeOfflineModels} from "./knowledge-offline-models";
 import {inspectNeuralRuntime} from "./knowledge-neural-runtime";
 import {FocusGuardController,parseFocusGuardStart} from "./focus-guard";
 import {getForegroundApplication} from "./focus-foreground";
+import {createNativeFocusAdapter} from "./focus-native";
+import {NATIVE_FOCUS_TARGETS,selectNativeFocusTargets} from "../shared/focus-native-model";
 import { PlanningStore } from "./planning-store";
 import { readSelectedKnowledgeFile } from "./knowledge-import";
 import {importPickedKnowledgeFiles,auditKnowledgeSources,refreshAuditedKnowledgeSources,relinkPickedKnowledgeSource}
@@ -203,7 +205,8 @@ const focusGuard=new FocusGuardController({
     globalShortcut.register("CommandOrControl+Shift+F12",handler),
   unregisterEmergencyShortcut:()=>
     globalShortcut.unregister("CommandOrControl+Shift+F12"),
-},getForegroundApplication);
+},getForegroundApplication,undefined,undefined,
+  process.env.STUDY_ANCHOR_NATIVE_FOCUS_PREVIEW==="1"?createNativeFocusAdapter():null);
 let focusApprovalEpoch=0;
 let focusApprovalPending=false;
 function releaseFocus(reason:"window"|"system"|"manual") {
@@ -1639,19 +1642,25 @@ function registerIpcHandlers(): void {
     if(!window||window!==mainWindow||window.isDestroyed()||quitting)
       throw Error("Focus protection requires the active desktop window");
     const requested=parseFocusGuardStart(input);
-    if(requested.mode!=="shield")return focusGuard.start(requested,window);
+    const native=requested.mode==="native";
+    if(requested.mode!=="shield"&&!native)return focusGuard.start(requested,window);
+    if(native&&!focusGuard.status().nativePreviewAvailable)
+      throw Error("当前系统或构建未启用原生专注预览。");
+    const targets=native?selectNativeFocusTargets(requested.listMode,requested.appNames):[];
     if(focusApprovalPending||focusGuard.status().active)throw Error("已有专注保护在等待确认或运行中。");
     const epoch=focusApprovalEpoch;
     focusApprovalPending=true;
     try{
       const answer=await dialog.showMessageBox(window,{
-        type:"question",title:"启用本次全屏专注保护",
-        message:"只将 Study Anchor 设置为全屏和置顶，不封锁其他程序。",
-        detail:`本次最多 ${Math.ceil(requested.durationSeconds/60)} 分钟。权限失效、锁屏、休眠或窗口异常会自动解除。Ctrl/Cmd+Shift+F12 可随时退出。`,
+        type:"question",title:native?"启用本次原生专注预览":"启用本次全屏专注保护",
+        message:native?"只最小化或隐藏名单内的前台应用，不阻止启动，不关闭程序。"
+          :"只将 Study Anchor 设置为全屏和置顶，不封锁其他程序。",
+        detail:[...(native?["本次限制："+targets.map(id=>NATIVE_FOCUS_TARGETS.find(x=>x.id===id)!.label).join("、")]:[]),
+          `本次最多 ${Math.ceil(requested.durationSeconds/60)} 分钟。权限失效、锁屏、休眠或窗口异常会自动解除。Ctrl/Cmd+Shift+F12 可随时退出。`].join("\n"),
         buttons:["取消","启用本次保护"],defaultId:0,cancelId:0,noLink:true,
       });
       if(answer.response!==1||epoch!==focusApprovalEpoch||window.isDestroyed()||window!==mainWindow||quitting)
-        throw Error("未启用全屏专注保护，可以改用仅计时。");
+        throw Error("未启用本次专注保护，可以改用仅计时。");
       return focusGuard.start(requested,window);
     }finally{focusApprovalPending=false;}
   });

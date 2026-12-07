@@ -123,7 +123,7 @@ export interface FocusTitleUpdate {
 
 /** Short-lived, explicit focus guard. Never blocks OS recovery or kills apps.
  * "shield" only controls this application's full-screen window. */
-export type FocusGuardMode="off"|"monitor"|"shield";
+export type FocusGuardMode="off"|"monitor"|"shield"|"native";
 export type FocusGuardListMode="block"|"allow";
 export interface FocusGuardStartInput {
   sessionId:string;
@@ -148,6 +148,8 @@ export interface FocusGuardStatus {
   warning:string|null;
   safeExitShortcut:string;
   lastRelease: FocusGuardRelease | null;
+  nativePreviewAvailable: boolean;
+  nativeState: "idle"|"checking"|"watching"|"interrupted";
 }
 export interface FocusSession {
   id: string;

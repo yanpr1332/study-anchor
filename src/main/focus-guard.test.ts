@@ -166,3 +166,48 @@ describe("FOC-003/004 opt-in fail-open application guard",()=>{
     expect(unregistrations).toBe(2);
   });
 });
+
+describe("explicit native focus preview lease",()=>{
+  const cfg=()=>({...request(),mode:"native",appNames:["steam"]});
+  const platform:FocusGuardPlatform={
+    registerEmergencyShortcut(callback){exit=callback;return true;},
+    unregisterEmergencyShortcut(){},
+  };
+  it("never uses native controls without a configured backend and valid reviewed targets",()=>{
+    const f=fixture();
+    expect(()=>f.guard.start(cfg(),f.owner)).toThrow("未启用");
+    expect(()=>parseFocusGuardStart({...cfg(),appNames:["explorer"]})).toThrow();
+    expect(()=>parseFocusGuardStart({...cfg(),appNames:[]})).toThrow();
+    expect(registrations).toBe(0);
+  });
+  it("limits native work to the approved targets and aborts the old operation on emergency stop",async()=>{
+    let resolve!: (value:{kind:"interrupted";target:"steam"})=>void;
+    const run=vi.fn((_targets:readonly string[],_deadline:number,_signal:AbortSignal)=>
+      new Promise<{kind:"interrupted";target:"steam"}>(r=>{resolve=r;}));
+    const guard=new FocusGuardController(platform,async()=>null,()=>1_700_000_000_000+time,()=>time,run);
+    const owner=new TestWindow();
+    expect(guard.start(cfg(),owner)).toMatchObject({nativePreviewAvailable:true,nativeState:"checking"});
+    const [targets,deadline,signal]=run.mock.calls[0];
+    expect(targets).toEqual(["steam"]);
+    expect(deadline).toBe(1_700_000_003_000);
+    expect(signal.aborted).toBe(false);
+    exit();
+    expect(signal.aborted).toBe(true);
+    resolve({kind:"interrupted",target:"steam"});
+    await Promise.resolve();
+    expect(guard.status()).toMatchObject({active:false,foregroundApp:null,nativeState:"idle",lastRelease:{reason:"emergency"}});
+    expect(owner.full).toBe(false);
+  });
+  it("reports the OS action and fails open if a later native call errors",async()=>{
+    const run=vi.fn(async()=>({kind:"interrupted",target:"steam"} as const)).mockRejectedValueOnce(new Error("permission"));
+    const guard=new FocusGuardController(platform,async()=>null,()=>1_700_000_000_000+time,()=>time,run);
+    const owner=new TestWindow();
+    guard.start(cfg(),owner);
+    await Promise.resolve();
+    expect(guard.status()).toMatchObject({active:false,nativeState:"idle",lastRelease:{reason:"unavailable"}});
+    guard.start(cfg(),owner);
+    await Promise.resolve();
+    expect(guard.status()).toMatchObject({active:true,nativeState:"interrupted",foregroundApp:"Steam"});
+    guard.close();
+  });
+});
