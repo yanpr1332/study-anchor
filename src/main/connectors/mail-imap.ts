@@ -1,5 +1,6 @@
 import { SJTU_IMAP_PORT, SJTU_MAIL_HOST, type CampusMailCredentials, type MailEnvelope } from "../../shared/mail-model";
 import { connectMailTls, type MailWire, type MailWireFactory } from "./mail-wire";
+import type {VisibleMailAddresses} from "./mail-derived-draft";
 import {extractApprovedMailText} from "./mail-body-text";
 
 const MAX_MESSAGES_PER_SYNC = 50;
@@ -58,6 +59,20 @@ export function parseMailHeaderLiteral(raw: Buffer, uid: number, uidValidity: nu
   };
 }
 
+/** Read address headers only; duplicate routing fields are ambiguous. */
+function visibleMailAddresses(raw:Buffer):VisibleMailAddresses{
+  const fields=new Map<string,string>();
+  const section=raw.toString("latin1").split(/\r?\n\r?\n/,1)[0].replace(/\r?\n[ \t]+/g," ");
+  for(const line of section.split(/\r?\n/)){
+    const field=/^(from|reply-to|to|cc):[ \t]*(.*)$/i.exec(line);
+    if(!field)continue;
+    const key=field[1].toLowerCase();
+    if(fields.has(key))throw Error("原邮件有重复的地址头，无法安全回复全部。");
+    fields.set(key,field[2].trim());
+  }
+  return {from:fields.get("from")??"",replyTo:fields.get("reply-to"),to:fields.get("to"),cc:fields.get("cc")};
+}
+
 function quoted(value: string): string {
   if (/[\r\n\x00]/.test(value)) throw new Error("Invalid IMAP login field");
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
@@ -92,6 +107,17 @@ export class ImapInboxReader {
    * The body is returned to the Main coordinator, never stored in mail.sqlite. */
   async readBody(credentials:CampusMailCredentials,uid:number,expectedValidity:number):
     Promise<{envelope:MailEnvelope;body:string}>{
+    const bytes=await this.readOne(credentials,uid,expectedValidity,false);
+    return {envelope:parseMailHeaderLiteral(bytes,uid,expectedValidity),body:extractApprovedMailText(bytes)};
+  }
+
+  async readReplyHeaders(credentials:CampusMailCredentials,uid:number,expectedValidity:number):
+    Promise<{envelope:MailEnvelope;headers:VisibleMailAddresses}>{
+    const bytes=await this.readOne(credentials,uid,expectedValidity,true);
+    return {envelope:parseMailHeaderLiteral(bytes,uid,expectedValidity),headers:visibleMailAddresses(bytes)};
+  }
+
+  private async readOne(credentials:CampusMailCredentials,uid:number,expectedValidity:number,headersOnly:boolean):Promise<Buffer>{
     if(!Number.isSafeInteger(uid)||uid<1||
        !Number.isSafeInteger(expectedValidity)||expectedValidity<1)
       throw Error("Invalid approved IMAP message identity");
@@ -110,8 +136,11 @@ export class ImapInboxReader {
       if(validity!==expectedValidity)
         throw Error("IMAP UIDVALIDITY changed; authorize the mail again");
       const fetchTag=tag();
-      await wire.write(fetchTag+" UID FETCH "+uid+" (UID BODY.PEEK[]<0.65536>)\r\n");
-      let result:{envelope:MailEnvelope;body:string}|null=null;
+      const fields="FROM SUBJECT DATE MESSAGE-ID REPLY-TO TO CC";
+      const item=headersOnly?"HEADER.FIELDS ("+fields+")":"";
+      const limit=headersOnly?8192:65536;
+      await wire.write(fetchTag+" UID FETCH "+uid+" (UID BODY.PEEK["+item+"]<0."+limit+">)\r\n");
+      let result:Buffer|null=null;
       for(let i=0;i<24;i++){
         const line=await wire.readLine();
         if(line.startsWith(fetchTag+" ")){
@@ -120,16 +149,19 @@ export class ImapInboxReader {
           if(!result)throw Error("Selected mail body no longer available");
           return result;
         }
-        const match=/^\* \d+ FETCH \(UID (\d+) BODY\[\](?:<0>)? \{(\d+)\}$/i.exec(line);
+        const matcher=headersOnly
+          ? /^\* \d+ FETCH \(UID (\d+) BODY\[HEADER\.FIELDS \(([A-Z -]+)\)\](?:<0>)? \{(\d+)\}$/i
+          : /^\* \d+ FETCH \(UID (\d+) BODY\[\](?:<0>)? \{(\d+)\}$/i;
+        const match=matcher.exec(line);
         if(!match)continue;
         if(Number(match[1])!==uid||result)
           throw Error("IMAP body response does not match approved UID");
-        const size=Number(match[2]);
-        if(!Number.isSafeInteger(size)||size<1||size>65536)
-          throw Error("Approved mail body exceeded 64 KiB read cap");
-        const bytes=await wire.readBytes(size);
-        const envelope=parseMailHeaderLiteral(bytes,uid,expectedValidity);
-        result={envelope,body:extractApprovedMailText(bytes)};
+        if(headersOnly&&match[2].toUpperCase().split(/ +/).sort().join(" ")!==fields.split(" ").sort().join(" "))
+          throw Error("IMAP response does not match requested visible address fields");
+        const size=Number(match[headersOnly?3:2]);
+        if(!Number.isSafeInteger(size)||size<1||size>limit||(headersOnly&&size===limit))
+          throw Error("Approved mail content exceeded the safe read cap");
+        result=await wire.readBytes(size);
       }
       throw Error("IMAP body fetch exceeded response safety limits");
     }finally{wire.close();}

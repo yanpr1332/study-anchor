@@ -131,6 +131,7 @@ declare global {
         connect: (input: CampusMailConnectInput) => Promise<MailSyncState>;
         list: () => Promise<MailRecord[]>;
         readBody: (record: MailRecord) => Promise<string>;
+        deriveDraft: (mode:"reply-all"|"forward",record:MailRecord) => Promise<import("../../shared/mail-model").MailDraft|null>;
         savedDrafts: () => Promise<MailSavedDraft[]>;
         saveDraft: (draft: MailDraftSaveInput) => Promise<MailSavedDraft>;
         deleteDraft: (id: string) => Promise<{deleted:true}>;

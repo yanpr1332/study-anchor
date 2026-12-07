@@ -1754,6 +1754,20 @@ function registerIpcHandlers(): void {
     if (!window || window.isDestroyed()) throw Error("Email composition requires a trusted window");
     return window;
   };
+  handle(IPC_CHANNELS.mailDeriveDraft,async(event,mode:unknown,record:unknown)=>{
+    const window=mailComposeWindow(event);
+    if(mode!=="reply-all"&&mode!=="forward")throw Error("Invalid derived mail draft mode");
+    const isForward=mode==="forward";
+    const result=await dialog.showMessageBox(window,{
+      type:"question",title:isForward?"转发邮件摘录":"回复全部",
+      message:isForward?"仅本次读取这封来信的纯文本摘录？":"仅本次读取这封来信的可见收件地址？",
+      detail:isForward?"最多 2400 字，不附带原件、附件或原收件人。只填入草稿，不发送。"
+        :"不读取正文或密送信息。地址只预填到草稿，仍需你确认发送。",
+      buttons:["取消","继续"],cancelId:0,defaultId:0,noLink:true,
+    });
+    if(result.response!==1||window.isDestroyed()||event.sender.isDestroyed())return null;
+    return campusMail().deriveDraft(mode,record as import("../shared/mail-model").MailRecord);
+  });
   handle(IPC_CHANNELS.mailReplyLoad,(event,input:unknown)=>{
     const window=mailComposeWindow(event);
     return mailReply().load(event.sender.id,input,async()=>{

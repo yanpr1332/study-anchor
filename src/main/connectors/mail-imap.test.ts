@@ -85,6 +85,35 @@ describe("IMAP read-only inbox",()=>{
     expect(wire.writes.join("")).not.toContain("BODY.PEEK[]");
     expect(wire.closed).toBe(true);
   });
+  it("reads only visible addressing fields of the selected UID, never body or Bcc",async()=>{
+    const bytes=Buffer.from("From: teacher@example.org\r\nSubject: Lab\r\n"
+      +"To: student@sjtu.edu.cn,\r\n peer@example.org\r\nCc: mentor@example.org\r\n"
+      +"Bcc: private@example.org\r\n\r\n");
+    const wire=new TranscriptWire([
+      "* PREAUTH connected","* OK [UIDVALIDITY 4] stable","A0001 OK selected",
+      "* 1 FETCH (UID 7 BODY[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REPLY-TO TO CC)]<0> {"+bytes.length+"}",
+      ")","A0002 OK fetched",
+    ],[bytes]);
+    const result=await new ImapInboxReader(async()=>wire).readReplyHeaders(credentials,7,4);
+    expect(result.headers).toEqual({
+      from:"teacher@example.org",to:"student@sjtu.edu.cn, peer@example.org",cc:"mentor@example.org",replyTo:undefined,
+    });
+    expect(wire.writes.join("")).toContain("BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REPLY-TO TO CC)]<0.8192>");
+    expect(wire.writes.join("")).not.toMatch(/BCC|BODY\.PEEK\[\]|STORE/);
+    expect(wire.closed).toBe(true);
+  });
+
+  it("rejects repeated routing headers rather than preferring one",async()=>{
+    const bytes=Buffer.from("From: teacher@example.org\r\nTo: a@example.org\r\nTo: b@example.org\r\n\r\n");
+    const wire=new TranscriptWire([
+      "* PREAUTH connected","* OK [UIDVALIDITY 4] stable","A0001 OK selected",
+      "* 1 FETCH (UID 7 BODY[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID REPLY-TO TO CC)]<0> {"+bytes.length+"}",
+      ")","A0002 OK fetched",
+    ],[bytes]);
+    await expect(new ImapInboxReader(async()=>wire).readReplyHeaders(credentials,7,4))
+      .rejects.toThrow("重复的地址头");
+  });
+
   it("decodes and sanitizes RFC 2047 header text",()=>{
     expect(decodeMailHeader("=?UTF-8?B?5L2g5aW9?=")).toBe("你好");
     expect(decodeMailHeader("Hello\r\nBcc: fake")).not.toContain("\r");

@@ -247,10 +247,34 @@ export default function CampusMail({searchHit}:{
     finally {setBusy(false);}
   }
 
+  function confirmReplaceComposer():boolean {
+    return !(recipientText||ccText||bccText||subject||body||attachments.length||preview)||
+      window.confirm("这会替换当前编辑中的内容和附件选择，已保存的本机草稿不会删除。继续？");
+  }
+
+  async function startDerived(record:MailRecord,mode:"reply-all"|"forward"):Promise<void>{
+    if(busy||record.account!==composeAccount.current||!confirmReplaceComposer())return;
+    setBusy(true);setError("");
+    try {
+      const draft=await window.desktop.mail.deriveDraft(mode,record);
+      if(!draft)return;
+      if(record.account!==composeAccount.current)throw Error("邮箱已变化，请重新打开来信。");
+      await window.desktop.mail.cancelCompose(false);
+      if(record.account!==composeAccount.current)throw Error("邮箱已变化，请重新打开来信。");
+      setAttachments([]);setEditingDraftId(null);setReplyMessageId(draft.replyMessageId);
+      setRecipientText(draft.to.join(", "));setCcText(draft.cc?.join(", ")??"");
+      setBccText("");setSubject(draft.subject);setBody(draft.body);setPreview(null);
+      setNotice(mode==="forward"
+        ?"纯文本摘录已放进草稿。未附带原收件人或附件，请填写收件人并核对正文。"
+        :"已预填可见收件人与抄送人。请逐个核对地址，邮件尚未发送。");
+      document.getElementById("mail-compose-body")?.scrollIntoView({block:"center"});
+    } catch(reason) {setError(message(reason));}
+    finally {setBusy(false);}
+  }
+
   async function startReply(record:MailRecord,draftBody=""):Promise<boolean> {
     if (busy || record.account!==composeAccount.current) return false;
-    if(draftBody&&(recipientText||ccText||bccText||subject||body||attachments.length||preview)&&
-      !window.confirm("采用建议正文会替换当前编辑中的邮件内容及附件选择。已保存的本机草稿不会删除。继续？"))
+    if(!confirmReplaceComposer())
       return false;
     setBusy(true);setError("");
     try {
@@ -380,6 +404,10 @@ export default function CampusMail({searchHit}:{
                   {openedBody?.key===`${item.account}:${item.uidValidity}:${item.uid}`?"收起正文":"授权读取本封正文"}
                 </button>
                 <button className="secondary-button" disabled={busy} onClick={()=>void startReply(item)}>回复此邮件</button>
+                <button className="secondary-button" disabled={busy||item.account!==status.email}
+                  onClick={()=>void startDerived(item,"reply-all")}>回复全部</button>
+                <button className="secondary-button" disabled={busy||item.account!==status.email}
+                  onClick={()=>void startDerived(item,"forward")}>转发纯文本摘录</button>
                 <button className="secondary-button" disabled={busy||item.account!==status.email}
                   onClick={()=>setReplyAIKey(key=>key===candidateKey(item)?null:candidateKey(item))}>
                   {replyAIKey===candidateKey(item)?"收起 AI 回复":"起草 AI 回复"}
@@ -522,7 +550,7 @@ export default function CampusMail({searchHit}:{
               <button className="primary-button" disabled={busy} type="submit">预览并请求发送确认</button>
               <button className="secondary-button" disabled={busy} type="button" onClick={()=>void saveCurrentDraft()}>{editingDraftId?"更新本机草稿":"保存本机草稿"}</button>
             </div>
-            {replyMessageId&&<p className="privacy-note">正在回复邮件 {replyMessageId}。收件人由发件地址预填，仍须你亲自核对。</p>}
+            {replyMessageId&&<p className="privacy-note">正在回复邮件 {replyMessageId}。收件人是待确认的建议，请核对所有地址。</p>}
             <p className="privacy-note">正文为纯文本。不支持 HTML 或自动群发。SMTP 不会自动重试。结果不明时先在本机记录里找到邮件标识，再通过校邮或收件人核对，不要盲目重发。</p>
           </form>
         )}

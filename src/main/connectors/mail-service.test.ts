@@ -83,6 +83,28 @@ describe("mail read-sync versus explicit SMTP consent",()=>{
     store.close();
   });
 
+  it("prepares reply-all and forward as separate authorized reads without sending",async()=>{
+    const {store,vault,imap,smtp,credentials}=setup();
+    try {
+      const envelope={uid:7,uidValidity:3,from:"Teacher",subject:"Homework",date:null,messageId:null};
+      const readReplyHeaders=vi.fn(async()=>({envelope,headers:{from:"teacher@example.org",cc:"peer@example.org"}}));
+      const readBody=vi.fn(async()=>({envelope,body:"Synthetic original body"}));
+      const service=new CampusMailService(vault,store,{readRecent:imap.readRecent,readReplyHeaders,readBody},smtp);
+      await service.connect(credentials);
+      const [source]=await service.list();
+      await expect(service.deriveDraft("reply-all",{...source,receivedAt:"older"})).rejects.toThrow("changed");
+      expect(readReplyHeaders).not.toHaveBeenCalled();
+      expect(await service.deriveDraft("reply-all",source)).toMatchObject({
+        to:["teacher@example.org"],cc:["peer@example.org"],body:"",
+      });
+      expect(readBody).not.toHaveBeenCalled();
+      expect(await service.deriveDraft("forward",source)).toMatchObject({
+        to:[],body:expect.stringContaining("> Synthetic original body"),
+      });
+      expect(smtp.send).not.toHaveBeenCalled();
+    } finally {store.close();}
+  });
+
   it("reads text for one approved cached UID only and never persists body",async()=>{
     const {store,vault,imap,smtp,credentials}=setup();
     const readBody=vi.fn(async(_creds:typeof credentials,uid:number,validity:number)=>({

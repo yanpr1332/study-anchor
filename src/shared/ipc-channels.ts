@@ -223,6 +223,7 @@ export const IPC_CHANNELS = {
   mailPrepareSend: "mail:prepare-send",
   mailConfirmSend: "mail:confirm-send",
   mailReadBody: "mail:read-body",
+  mailDeriveDraft: "mail:derive-draft",
   mailSavedDrafts: "mail:saved-drafts",
   mailSaveDraft: "mail:save-draft",
   mailDeleteDraft: "mail:delete-draft",
