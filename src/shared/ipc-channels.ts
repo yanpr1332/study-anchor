@@ -172,6 +172,8 @@ export const IPC_CHANNELS = {
   tasksList: "tasks:list",
   tasksCreate: "tasks:create",
   tasksImportCSV:"tasks:import-csv",
+  tasksPreviewCSV:"tasks:preview-csv",
+  tasksCancelCSV:"tasks:cancel-csv",
   tasksExportCSV:"tasks:export-csv",
   tasksStatus: "tasks:status",
   tasksUpdate: "tasks:update",

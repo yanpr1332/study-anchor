@@ -25,6 +25,7 @@ import {previewOcrPdfPage,readOcrPdf,recognizeScannedPdf} from "./pdf-ocr";
 import {OCR_EXTENSIONS} from "../shared/local-ocr-model";
 import {requireKnowledgeId} from "../shared/knowledge-model";
 import type {AsrResult} from "../shared/local-transcription-model";
+import {TaskCSVReview} from "./task-csv-review";
 import {exportTaskCSV} from "../shared/task-csv";
 import {personalDeadlineInstant} from "../shared/task-reminder-model";
 import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task-attachment-model";
@@ -227,6 +228,7 @@ let pendingICS:{id:string;expires:number;filename:string;events:FixedEventDraft[
 let pendingRecovery:{id:string;folder:string;fingerprint:string;expires:number;owner:WebContents;
   tasks?:RecoveryTaskPreview;taskCommit?:boolean}|null=null;
 let recoveryGeneration=0;
+const taskCSVReview=new TaskCSVReview();
 function clearRecovery(){pendingRecovery=null;recoveryGeneration++;}
 function fixedCalendar():FixedCalendarStore{
   if(!fixedCalendarStore)throw new Error("Fixed calendar database is unavailable");
@@ -627,9 +629,17 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return localStore().createTask(input);
   });
-  handle(IPC_CHANNELS.tasksImportCSV,(event,input:unknown)=>{
+  handle(IPC_CHANNELS.tasksPreviewCSV,(event,input:unknown)=>{
     requireTrustedSender(event);
-    return localStore().importPersonalTaskCSV(input);
+    return taskCSVReview.preview(event.sender.id,input);
+  });
+  handle(IPC_CHANNELS.tasksImportCSV,(event,id:unknown)=>{
+    requireTrustedSender(event);
+    return taskCSVReview.commit(event.sender.id,id,rows=>localStore().importReviewedPersonalTasks(rows));
+  });
+  handle(IPC_CHANNELS.tasksCancelCSV,event=>{
+    requireTrustedSender(event);
+    taskCSVReview.clear(event.sender.id);
   });
   handle(IPC_CHANNELS.tasksExportCSV,async event=>{
     requireTrustedSender(event);
@@ -2443,6 +2453,7 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     projectTeamTasks.clear();
     clearRecovery();
+    taskCSVReview.clear();
     notificationCenter.clearCloud();
     workspaceRealtime.stop();
     purgeSignedInTeamHistory();
@@ -2987,8 +2998,9 @@ function createWindow(): void {
   const releaseOwnedFocus=()=>{if(mainWindow===focusWindow)releaseFocus("window");};
   focusWindow.on("unresponsive",releaseOwnedFocus);
   const clearFolderSession=()=>{mailService?.clearFolderSnapshot();mailFolderAIService?.cancel();};
-  focusWindow.webContents.on("render-process-gone",()=>{releaseOwnedFocus();clearFolderSession();projectCalendarBlocks.clear();projectTeamTasks.clear();cancelProjectPermissionRequests();});
+  focusWindow.webContents.on("render-process-gone",()=>{taskCSVReview.clear();releaseOwnedFocus();clearFolderSession();projectCalendarBlocks.clear();projectTeamTasks.clear();cancelProjectPermissionRequests();});
   focusWindow.webContents.on("did-start-navigation",details=>{
+    if(details.isMainFrame&&!details.isSameDocument)taskCSVReview.clear();
     if(details.isMainFrame&&!details.isSameDocument){
       releaseOwnedFocus();clearFolderSession();projectCalendarBlocks.clear();projectTeamTasks.clear();cancelProjectPermissionRequests();mailReplyService?.cancel(focusWindow.webContents.id);mailEditService?.cancel(focusWindow.webContents.id);jAccountTimetable.cancel();
     }
@@ -3015,7 +3027,7 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
   }
-  mainWindow.on("closed", () => { releaseOwnedFocus(); if(mainWindow===focusWindow)mainWindow = null; });
+  mainWindow.on("closed", () => { taskCSVReview.clear(); releaseOwnedFocus(); if(mainWindow===focusWindow)mainWindow = null; });
 }
 
 app.whenReady().then(async () => {

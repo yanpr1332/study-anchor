@@ -1331,6 +1331,9 @@ export class LocalStore {
   importPersonalTaskCSV(raw:unknown):TaskCSVImportResult{
     return this.insertPersonalTaskCopies(parseTaskCSV(raw));
   }
+  importReviewedPersonalTasks(approved:readonly TaskCSVRow[]):TaskCSVImportResult{
+    return this.insertPersonalTaskCopies(approved);
+  }
   recoverPersonalTasks(approved:readonly RecoveryTaskRow[]):TaskCSVImportResult{
     return this.insertPersonalTaskCopies(approved);
   }

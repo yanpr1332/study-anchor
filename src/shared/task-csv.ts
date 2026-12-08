@@ -3,6 +3,12 @@ import {parseCreateTask,taskStatus,TASK_STATUS_LABELS,type LocalTask,type TaskSt
 export const TASK_CSV_HEADER="title,description,due_date,due_time,priority,status";
 export const MAX_TASK_CSV_ROWS=200;
 export const MAX_TASK_CSV_BYTES=1_048_576;
+const MAX_TASK_CSV_COLUMNS=32;
+export const TASK_CSV_FIELDS=["title","description","due_date","due_time","priority","status"] as const;
+export type TaskCSVField=typeof TASK_CSV_FIELDS[number];
+export type TaskCSVMapping=Partial<Record<TaskCSVField,number>>;
+export type TaskCSVPreviewInput={csv:string;mapping?:TaskCSVMapping};
+export type TaskCSVPreview={id:string;rows:TaskCSVRow[]};
 export type TaskCSVRow=ReturnType<typeof parseCreateTask>&{status:TaskStatus};
 export type TaskCSVImportResult={created:number;skipped:number};
 export type TaskCSVExportResult={cancelled:boolean;count:number};
@@ -14,7 +20,7 @@ const restore=(value:string)=>value.startsWith("'")&&(value[1]==="'"||risky.test
 function records(raw:string):string[][]{
   const out:string[][]=[];
   let record:string[]=[],field="",mode:"start"|"bare"|"quoted"|"closed"="start";
-  const endField=()=>{record.push(field);field="";mode="start";if(record.length>6)throw Error("CSV 列数不正确。");};
+  const endField=()=>{record.push(field);field="";mode="start";if(record.length>MAX_TASK_CSV_COLUMNS)throw Error("CSV 最多允许 32 列。");};
   const endRow=()=>{
     endField();
     if(record.length!==1||record[0]!=="")out.push(record);
@@ -40,28 +46,71 @@ function records(raw:string):string[][]{
   return out;
 }
 
-export function parseTaskCSV(value:unknown):TaskCSVRow[]{
+function readTaskCSV(value:unknown):{header:string[];rows:string[][];template:boolean}{
   if(typeof value!=="string"||value.length>MAX_TASK_CSV_BYTES||
     new TextEncoder().encode(value).length>MAX_TASK_CSV_BYTES||value.includes("\0"))
     throw Error("CSV 必须为 UTF-8 文本，且不超过 1 MiB。");
   const [header,...rows]=records(value.replace(/^\uFEFF/u,""));
-  if(header?.join(",")!==TASK_CSV_HEADER||header.length!==6)
-    throw Error("CSV 表头不匹配，请使用导出模板。");
+  if(!header?.length)throw Error("CSV 没有表头。");
   if(!rows.length)throw Error("CSV 没有任务明细。");
-  return rows.map((record,i)=>{
-    const [title,description,date,clock,priority,status]=record;
+  const mismatch=rows.findIndex(row=>row.length!==header.length);
+  if(mismatch!==-1)throw Error("第 "+(mismatch+1)+" 条记录的列数与表头不匹配。");
+  return {header,rows,template:header.length===6&&header.join(",")===TASK_CSV_HEADER};
+}
+export function inspectTaskCSVColumns(value:unknown):{headers:string[];template:boolean}{
+  const {header,template}=readTaskCSV(value);
+  return {headers:header.map(x=>x.trim().slice(0,120)),template};
+}
+
+function readMapping(raw:unknown,width:number):TaskCSVMapping{
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("请选择标题列并核对字段映射。");
+  const m=raw as Record<string,unknown>,mapping:TaskCSVMapping={},used=new Set<number>();
+  if(!Object.hasOwn(m,"title"))throw Error("请选择 CSV 中的标题列。");
+  for(const [key,value] of Object.entries(m)){
+    if(!TASK_CSV_FIELDS.includes(key as TaskCSVField)||typeof value!=="number"||
+      !Number.isSafeInteger(value)||value<0||value>=width||used.has(value))
+      throw Error("字段映射无效，同一列只能使用一次。");
+    mapping[key as TaskCSVField]=value;
+    used.add(value);
+  }
+  return mapping;
+}
+
+export function parseTaskCSV(value:unknown,rawMapping?:unknown):TaskCSVRow[]{
+  const {header,rows,template}=readTaskCSV(value);
+  const mapped=rawMapping!==undefined;
+  if(!mapped&&!template)throw Error("CSV 表头不匹配；请选择列映射或使用导出模板。");
+  const mapping=mapped?readMapping(rawMapping,header.length):null;
+  return rows.map((source,i)=>{
+    const valueFor=(name:TaskCSVField,fallback="")=>{
+      const index=mapping?.[name];
+      return index===undefined?fallback:source[index];
+    };
+    const [title,description,date,clock,priority,status]=mapping?[
+      valueFor("title"),valueFor("description"),valueFor("due_date").trim(),
+      valueFor("due_time").trim(),valueFor("priority").trim()||"normal",valueFor("status").trim()||"todo",
+    ]:source;
     try{
-      if(record.length!==6||!Object.hasOwn(TASK_STATUS_LABELS,status))throw Error();
+      const resolved=mapped?(Object.entries(TASK_STATUS_LABELS).find(([,label])=>label===status)?.[0]??status):status;
+      if(!Object.hasOwn(TASK_STATUS_LABELS,resolved))throw Error();
       if(clock!==""&&!/^([01]\d|2[0-3]):[0-5]\d$/u.test(clock))throw Error();
-      const draft=parseCreateTask({title:restore(title),description:restore(description),dueDate:date||null,
+      const draft=parseCreateTask({title:template?restore(title):title,description:template?restore(description):description,dueDate:date||null,
         ...(clock?{dueMinute:Number(clock.slice(0,2))*60+Number(clock.slice(3))}:{}),priority});
       if(date){
         const t=new Date(date+"T00:00:00Z");
         if(!Number.isFinite(t.getTime())||t.toISOString().slice(0,10)!==date)throw Error();
       }
-      return {...draft,status:status as TaskStatus};
+      return {...draft,status:resolved as TaskStatus};
     }catch{throw Error("第 "+(i+1)+" 条任务的名称、日期、时刻、优先级或状态无效。");}
   });
+}
+
+export function parseTaskCSVPreviewInput(raw:unknown):TaskCSVRow[]{
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("无效的 CSV 预览请求。");
+  const r=raw as Record<string,unknown>;
+  if(!Object.hasOwn(r,"csv")||Object.keys(r).some(k=>k!=="csv"&&k!=="mapping"))
+    throw Error("无效的 CSV 预览请求。");
+  return parseTaskCSV(r.csv,Object.hasOwn(r,"mapping")?r.mapping??null:undefined);
 }
 
 export function exportTaskCSV(tasks:readonly LocalTask[]):{csv:string;count:number}{
