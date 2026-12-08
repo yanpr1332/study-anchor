@@ -62,7 +62,7 @@ import {createTeamHistoryCipher} from "./cloud/workspace-history-crypto";
 import {WorkspaceHistoryService} from "./cloud/workspace-history-service";
 import { PersonalSyncService } from "./personal-sync";
 import {PersonalFileSyncService} from "./personal-file-sync";
-import {MAX_SYNC_FILE_PICK} from "../shared/personal-file-sync";
+import {MAX_SYNC_FILE_PICK,requireFileVersion} from "../shared/personal-file-sync";
 import {
   parsePersonalSyncResolutionRequest,parsePersonalSyncLegacyAdoptionRequest,
 } from "../shared/personal-sync-contract";
@@ -538,6 +538,18 @@ function icsImportWindow(event:IpcMainInvokeEvent){
   if(!owner||owner.isDestroyed()||sender.isDestroyed()||!frame||sender.mainFrame!==frame)
     throw Error("Calendar import requires a trusted window");
   return {owner,sender,frame};
+}
+
+function personalFileWindow(event:IpcMainInvokeEvent){
+  requireTrustedSender(event);
+  const ownerId=sharedCloud.currentUserId(),projectUrl=sharedCloud.currentProjectUrl();
+  const sender=event.sender,frame=event.senderFrame;
+  const owner=BrowserWindow.fromWebContents(sender);
+  if(!owner||owner.isDestroyed()||sender.isDestroyed()||!frame||sender.mainFrame!==frame)
+    throw Error("Personal file operation requires a trusted window");
+  const isCurrent=()=>!owner.isDestroyed()&&!sender.isDestroyed()&&sender.mainFrame===frame&&
+    isTrustedSender(frame.url)&&sharedCloud.currentUserId()===ownerId&&sharedCloud.currentProjectUrl()===projectUrl;
+  return {owner,isCurrent};
 }
 
 function localStore(): LocalStore {
@@ -2790,14 +2802,7 @@ function registerIpcHandlers(): void {
     return personalFileService().overview();
   });
   handle(IPC_CHANNELS.cloudFileStage, async(event,replaceInput:unknown)=>{
-    requireTrustedSender(event);
-    const ownerId=sharedCloud.currentUserId(),projectUrl=sharedCloud.currentProjectUrl();
-    const sender=event.sender,frame=event.senderFrame;
-    const owner=BrowserWindow.fromWebContents(sender);
-    if(!owner||owner.isDestroyed()||sender.isDestroyed()||!frame||sender.mainFrame!==frame)
-      throw Error("File staging requires a trusted window");
-    const isCurrent=()=>!owner.isDestroyed()&&!sender.isDestroyed()&&sender.mainFrame===frame&&
-      isTrustedSender(frame.url)&&sharedCloud.currentUserId()===ownerId&&sharedCloud.currentProjectUrl()===projectUrl;
+    const {owner,isCurrent}=personalFileWindow(event);
     let replacement:{fileId:string;version:number}|undefined;
     if(replaceInput!==null){
       if(!replaceInput||typeof replaceInput!=="object"||Array.isArray(replaceInput))
@@ -2865,6 +2870,26 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.cloudFileDownload,(event,id:unknown,version:unknown)=>{
     requireTrustedSender(event);
     return personalFileService().download(id,version);
+  });
+  handle(IPC_CHANNELS.cloudFileLinkLocal,async(event,idRaw:unknown,versionRaw:unknown)=>{
+    const {owner,isCurrent}=personalFileWindow(event);
+    const id=requireUuid(idRaw),version=requireFileVersion(versionRaw);
+    const selected=await dialog.showOpenDialog(owner,{
+      title:"选择与云端此版本相同的本机文件（仅核验，不上传）",
+      properties:["openFile"],
+      filters:[{name:"个人学习文件",extensions:["md","txt","pdf","html","htm","tex","latex","csv","json","ics"]}],
+    });
+    if(selected.canceled||selected.filePaths.length!==1)return null;
+    if(!isCurrent())throw Error("Cloud account, project or window changed");
+    return personalFileService().linkPickedCopy(id,version,selected.filePaths[0],isCurrent);
+  });
+  handle(IPC_CHANNELS.cloudFileRevealLocal,(event,id:unknown,version:unknown)=>{
+    const {isCurrent}=personalFileWindow(event);
+    return personalFileService().revealLinkedCopy(id,version,path=>shell.showItemInFolder(path),isCurrent);
+  });
+  handle(IPC_CHANNELS.cloudFileUnlinkLocal,(event,id:unknown)=>{
+    personalFileWindow(event);
+    return personalFileService().unlinkLocalCopy(id);
   });
   handle(IPC_CHANNELS.cloudFileDelete,async(event,id:unknown,version:unknown)=>{
     requireTrustedSender(event);

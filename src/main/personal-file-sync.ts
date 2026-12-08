@@ -1,12 +1,13 @@
 import {createHash,randomUUID} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import {basename,join} from "node:path";
+import {localAbsolute} from "./local-media-io";
 import {closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,openSync,readFileSync,readSync,rmSync,writeFileSync,type Stats} from "node:fs";
 import {requireUuid} from "../shared/cloud-model";
 import {
   MAX_SYNC_FILE_BYTES,MAX_SYNC_FILE_COUNT,MAX_SYNC_FILE_PICK,
   requireFileHash,requireFileSize,requireFileVersion,requirePersonalFileName,
-  type StagedPersonalFile,type PersonalFilesOverview,
+  type StagedPersonalFile,type PersonalFilesOverview,type RemotePersonalFile,
 } from "../shared/personal-file-sync";
 import type {SharedCloudClient} from "./cloud/supabase-client";
 
@@ -16,6 +17,7 @@ type PendingRow={
   owner_id:string;file_id:string;filename:string;sha256:string;
   byte_length:number;base_version:number;
 };
+type LocalLink={file_id:string;version:number;sha256:string;byte_length:number;local_path:string};
 const sha=(data:Buffer)=>createHash("sha256").update(data).digest("hex");
 const sameFile=(a:Stats,b:Stats)=>b.isFile()&&a.dev===b.dev&&a.ino===b.ino&&
   a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
@@ -58,7 +60,7 @@ export class PersonalFileSyncService {
     this.db=new DatabaseSync(join(userData,"study-anchor-file-sync.sqlite"));
     this.db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL");
     const v=(this.db.prepare("PRAGMA user_version").get() as {user_version:number}).user_version;
-    if(v>1)throw Error("Personal file sync database requires a newer app");
+    if(v>2)throw Error("Personal file sync database requires a newer app");
     if(v===0){
       this.db.exec("CREATE TABLE file_pending("+
         "owner_id TEXT NOT NULL,file_id TEXT NOT NULL,filename TEXT NOT NULL,"+
@@ -67,6 +69,15 @@ export class PersonalFileSyncService {
         "PRIMARY KEY(owner_id,file_id),"+
         "CHECK(byte_length BETWEEN 1 AND 1048576),CHECK(base_version>=0));"+
         "PRAGMA user_version=1;");
+    }
+    if(v<2){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        this.db.exec("CREATE TABLE file_local_link("+
+          "owner_id TEXT NOT NULL,project_url TEXT NOT NULL,file_id TEXT NOT NULL,"+
+          "version INTEGER NOT NULL,sha256 TEXT NOT NULL,byte_length INTEGER NOT NULL,local_path TEXT NOT NULL,"+
+          "PRIMARY KEY(owner_id,project_url,file_id)); PRAGMA user_version=2; COMMIT;");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
     }
   }
   close():void{this.db.close();}
@@ -95,7 +106,79 @@ export class PersonalFileSyncService {
     catch{cloudAvailable=false;} // Never use a cached remote list after access may have been revoked.
     if(this.owner()!==owner||this.cloud.currentProjectUrl()!==projectUrl)
       throw Error("File sync owner or project changed");
-    return {pending:this.pending(),remote,cloudAvailable};
+    const localLinks:PersonalFilesOverview["localLinks"]=projectUrl&&cloudAvailable?remote.flatMap(item=>{
+      const link=this.localLink(owner,projectUrl,item.fileId);
+      return !link?[]:[{fileId:item.fileId,status:this.linkMatches(link,item)?"linked" as const:"version-changed" as const}];
+    }):[];
+    return {pending:this.pending(),remote,cloudAvailable,localLinks};
+  }
+
+  private localLink(owner:string,project:string,fileId:string):LocalLink|undefined{
+    return this.db.prepare("SELECT file_id,version,sha256,byte_length,local_path FROM file_local_link "+
+      "WHERE owner_id=? AND project_url=? AND file_id=?").get(owner,project,fileId) as LocalLink|undefined;
+  }
+
+  private linkMatches(link:LocalLink,item:RemotePersonalFile):boolean{
+    return link.version===item.version&&link.sha256===item.sha256&&link.byte_length===item.byteLength;
+  }
+
+  private async withCurrentRemote<Result>(rawId:unknown,rawVersion:unknown,isCurrent:()=>boolean,
+    action:(owner:string,project:string,item:RemotePersonalFile)=>Result):Promise<Result>{
+    if(this.inFlight)throw Error("Another file transfer is in progress");
+    this.inFlight=true;
+    try{
+      const owner=this.owner(),project=this.cloud.currentProjectUrl(),id=requireUuid(rawId);
+      const version=requireFileVersion(rawVersion);
+      if(!project||!isCurrent())throw Error("Cloud account, project or window changed");
+      const rows=await this.cloud.listPersonalFiles();
+      if(!isCurrent()||this.owner()!==owner||this.cloud.currentProjectUrl()!==project)
+        throw Error("Cloud account, project or window changed");
+      const current=rows.find(row=>row.fileId===id&&row.version===version);
+      if(!current)throw Error("Cloud file version changed or access was lost; refresh the list");
+      return action(owner,project,current);
+    }finally{this.inFlight=false;}
+  }
+
+  private verifyLocalCopy(path:string,item:RemotePersonalFile):void{
+    let bytes:Buffer;
+    try{
+      if(!localAbsolute(path)||path.startsWith("//"))throw Error("Invalid local file");
+      bytes=readPickedFile(path).bytes;
+    }catch{throw Error("Local copy unavailable; choose a matching file again");}
+    if(bytes.length!==item.byteLength||sha(bytes)!==item.sha256)
+      throw Error("Local copy does not match the cloud version; original file was not changed");
+  }
+
+  /** The path comes only from Main's native picker. No bytes or paths go to the cloud. */
+  linkPickedCopy(rawId:unknown,rawVersion:unknown,path:string,isCurrent=()=>true):Promise<{linked:true}>{
+    return this.withCurrentRemote(rawId,rawVersion,isCurrent,(owner,project,item)=>{
+      this.verifyLocalCopy(path,item);
+      this.db.prepare("INSERT INTO file_local_link(owner_id,project_url,file_id,version,sha256,byte_length,local_path) "+
+        "VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner_id,project_url,file_id) DO UPDATE SET "+
+        "version=excluded.version,sha256=excluded.sha256,byte_length=excluded.byte_length,local_path=excluded.local_path")
+        .run(owner,project,item.fileId,item.version,item.sha256,item.byteLength,path);
+      return {linked:true};
+    });
+  }
+
+  revealLinkedCopy(rawId:unknown,rawVersion:unknown,reveal:(path:string)=>void,isCurrent=()=>true):
+    Promise<{revealed:true}>{
+    return this.withCurrentRemote(rawId,rawVersion,isCurrent,(owner,project,item)=>{
+      const link=this.localLink(owner,project,item.fileId);
+      if(!link||!this.linkMatches(link,item))throw Error("Choose a local copy that matches the current cloud version");
+      this.verifyLocalCopy(link.local_path,item);
+      reveal(link.local_path); // Native file manager, never execute the selected content.
+      return {revealed:true};
+    });
+  }
+
+  unlinkLocalCopy(rawId:unknown):{unlinked:boolean}{
+    if(this.inFlight)throw Error("Another file transfer is in progress");
+    const owner=this.owner(),project=this.cloud.currentProjectUrl(),fileId=requireUuid(rawId);
+    if(!project)throw Error("Cloud project is unavailable");
+    const result=this.db.prepare("DELETE FROM file_local_link WHERE owner_id=? AND project_url=? AND file_id=?")
+      .run(owner,project,fileId);
+    return {unlinked:Number(result.changes)>0};
   }
   /** Called only by Main with native picker results; never accepts paths from IPC. */
   async stagePickedFile(sourcePath:string,replace?:{fileId:string;version:number},

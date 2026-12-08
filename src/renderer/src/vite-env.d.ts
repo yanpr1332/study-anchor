@@ -237,6 +237,9 @@ declare global {
         uploadFile:(fileId:string) => Promise<{status:"uploaded"|"conflict"|"cancelled";version:number|null}>;
         stopLocalFile:(fileId:string) => Promise<{stopped:true}>;
         downloadFile:(fileId:string,version:number) => Promise<{path:string;bytes:number}>;
+        linkLocalFile:(fileId:string,version:number) => Promise<{linked:true}|null>;
+        revealLocalFile:(fileId:string,version:number) => Promise<{revealed:true}>;
+        unlinkLocalFile:(fileId:string) => Promise<{unlinked:boolean}>;
         deleteRemoteFile:(fileId:string,version:number) =>
           Promise<{status:"deleted"|"conflict"|"cancelled";version:number|null}>;
         syncPersonalNow: () => Promise<PersonalSyncRunResult>;

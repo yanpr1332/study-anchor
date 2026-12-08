@@ -337,6 +337,12 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.cloudFileStopLocal,fileId) as Promise<{stopped:true}>,
     downloadFile:(fileId:string,version:number) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudFileDownload,fileId,version) as Promise<{path:string;bytes:number}>,
+    linkLocalFile:(fileId:string,version:number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudFileLinkLocal,fileId,version) as Promise<{linked:true}|null>,
+    revealLocalFile:(fileId:string,version:number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudFileRevealLocal,fileId,version) as Promise<{revealed:true}>,
+    unlinkLocalFile:(fileId:string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudFileUnlinkLocal,fileId) as Promise<{unlinked:boolean}>,
     deleteRemoteFile:(fileId:string,version:number) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudFileDelete,fileId,version) as Promise<{status:"deleted"|"conflict"|"cancelled";version:number|null}>,
     syncPersonalNow: () =>

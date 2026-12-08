@@ -90,6 +90,9 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "cloud:file-recover-local",
       "cloud:file-stop-local",
       "cloud:file-download",
+      "cloud:file-link-local",
+      "cloud:file-reveal-local",
+      "cloud:file-unlink-local",
       "cloud:file-delete",
       "cloud:inspect-personal-sync-recovery",
       "cloud:clear-team-history",
@@ -312,8 +315,8 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
     const all = Object.values(IPC_CHANNELS);
     expect(new Set(all).size).toBe(all.length);
     expect(all.filter((name) => name.startsWith("mail:"))).toHaveLength(43);
-    expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(69);
-    expect(all.filter(name=>name.startsWith("cloud:file-"))).toHaveLength(7);
+    expect(all.filter((name) => name.startsWith("cloud:"))).toHaveLength(72);
+    expect(all.filter(name=>name.startsWith("cloud:file-"))).toHaveLength(10);
   });
 
   it("permits only explicit AI status, configuration, approval, cancel and disconnect calls",()=>{

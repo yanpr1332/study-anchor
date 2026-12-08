@@ -60,6 +60,7 @@ export interface StagedPersonalFile{
 export interface PersonalFilesOverview{
   pending:StagedPersonalFile[];
   remote:RemotePersonalFile[];
+  localLinks:ReadonlyArray<{fileId:string;status:"linked"|"version-changed"}>;
   cloudAvailable:boolean;
 }
 export function parsePersonalFileList(raw:unknown):RemotePersonalFile[]{
