@@ -1150,7 +1150,8 @@ export class FixedCalendarStore {
     const current=this.list();
     const known=new Set([...current.flatMap(e=>e.sourceUid
       ? [e.sourceUid,e.id+"@ate.local"] : [e.id+"@ate.local"]),...localICSContinuationAliases(current)]);
-    const incoming=events.filter(e=>!known.has(e.sourceUid??""));
+    const knownOccurrences=new Set(current.flatMap(e=>e.sourceUid
+      ? [e.sourceUid.replace(/^ [1-9a-d]/,"")] : []));
     if(new Set(events.map(e=>e.sourceUid)).size!==events.length)
       throw Error("Duplicate event UID in calendar import");
     for(const event of events){
@@ -1161,7 +1162,15 @@ export class FixedCalendarStore {
       if(event.seriesKey!==undefined && event.seriesKey!==null &&
         (typeof event.seriesKey!=="string"||event.seriesKey.length>180||
           !/^[!-~]+$/.test(event.seriesKey)))throw Error("Invalid ICS series");
+      if(event.icsReplacementOf!==undefined&&(
+        typeof event.icsReplacementOf!=="string"||!event.seriesKey||
+        !/^#[0-9]{8}$/.test(event.icsReplacementOf.slice(event.seriesKey.length))||
+        !event.icsReplacementOf.startsWith(event.seriesKey)||
+        event.sourceUid.replace(/^ [1-9a-d]/,"")!==event.icsReplacementOf))
+        throw Error("Invalid ICS occurrence replacement");
     }
+    const incoming=events.filter(e=>!known.has(e.sourceUid??"")&&
+      !(e.icsReplacementOf&&knownOccurrences.has(e.icsReplacementOf)));
     this.guardCount(incoming.length);
     this.guardStudyConflicts(incoming);
     this.db.exec("BEGIN IMMEDIATE");

@@ -320,3 +320,65 @@ describe("bounded daily ICS recurrence",()=>{
       ";TZID=America/Los_Angeles:20260307T033000","RRULE:FREQ=DAILY;COUNT=3\r\n")))).toThrow("daylight");
   });
 });
+
+describe("single-instance ICS exceptions",()=>{
+  const master=evt("class",":20261109T090000",":20261109T100000",
+    "RRULE:FREQ=DAILY;COUNT=3\r\nLOCATION:Room A\r\nDESCRIPTION:Original note\r\n");
+  const part=(...rows:string[])=>["BEGIN:VEVENT","UID:class",...rows,"END:VEVENT",""].join("\r\n");
+  const moved=part("RECURRENCE-ID:20261110T090000","DTSTART:20261115T120000","DTEND:20261115T130000",
+    "LOCATION:Room B","DESCRIPTION:");
+  const cancelled=part("RECURRENCE-ID:20261111T090000","STATUS:CANCELLED");
+
+  it("applies same-UID changes regardless of order and keeps the original instance identity",()=>{
+    const expected=[
+      {sourceUid:"class#20261109",day:"2026-11-09",startMinute:540,title:"Course, Lab"},
+      {sourceUid:"class#20261110",day:"2026-11-15",startMinute:720,durationMinutes:60,
+        title:"Course, Lab",seriesKey:"class",icsReplacementOf:"class#20261110",
+        details:{location:"Room B",notes:""}},
+    ];
+    expect(parseICS(wrap(moved+master+cancelled))).toMatchObject(expected);
+    expect(parseICS(wrap(master+cancelled+moved))).toEqual(parseICS(wrap(moved+master+cancelled)));
+  });
+
+  it("matches all-day original dates and keeps a moved multi-day occurrence together",()=>{
+    const allDay=evt("class",";VALUE=DATE:20261109",";VALUE=DATE:20261110",
+      "RRULE:FREQ=WEEKLY;COUNT=2\r\n");
+    const override=part("RECURRENCE-ID;VALUE=DATE:20261116","DTSTART;VALUE=DATE:20261117",
+      "DTEND;VALUE=DATE:20261119","SUMMARY:Field visit");
+    const rows=parseICS(wrap(override+allDay));
+    expect(rows.slice(1)).toMatchObject([
+      {sourceUid:"class#20261116",icsReplacementOf:"class#20261116",day:"2026-11-17",title:"Field visit"},
+      {sourceUid:" 1class#20261116",icsReplacementOf:"class#20261116",day:"2026-11-18",title:"Field visit"},
+    ]);
+  });
+
+  it("matches a zoned RDATE in the original source clock, not the device clock",()=>{
+    const z=";TZID=Asia/Shanghai:";
+    const recurring=evt("class",z+"20261109T010000",z+"20261109T020000",
+      "RRULE:FREQ=WEEKLY;COUNT=1\r\nRDATE"+z+"20261111T010000\r\n");
+    const adjusted=part("RECURRENCE-ID"+z+"20261111T010000","DTSTART"+z+"20261112T030000",
+      "DTEND"+z+"20261112T043000");
+    const rows=parseICS(wrap(recurring+adjusted));
+    expect(rows[1]).toMatchObject({sourceUid:"class#20261111",durationMinutes:90});
+    const expected=new Date("2026-11-11T19:00:00Z");
+    expect(rows[1].startMinute).toBe(expected.getHours()*60+expected.getMinutes());
+    expect(rows[1].day).toBe([expected.getFullYear(),String(expected.getMonth()+1).padStart(2,"0"),
+      String(expected.getDate()).padStart(2,"0")].join("-"));
+  });
+
+  it.each([
+    ["detached",moved],
+    ["non-recurring",evt("class",":20261109T090000",":20261109T100000")+moved],
+    ["duplicate",master+moved+moved],
+    ["outside series",master+moved.replace("20261110T090000","20261112T090000")],
+    ["wrong clock",master+moved.replace("20261110T090000","20261110T100000")],
+    ["wrong basis",master+moved.replace("20261110T090000","20261110T090000Z")],
+    ["range",master+moved.replace("RECURRENCE-ID:","RECURRENCE-ID;RANGE=THISANDFUTURE:")],
+    ["recursing override",master+moved.replace("END:VEVENT","RRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT")],
+    ["excluded original",master.replace("END:VEVENT","EXDATE:20261110T090000\r\nEND:VEVENT")+moved],
+    ["missing end",master+moved.replace("DTEND:20261115T130000\r\n","")],
+    ["moved clock basis",master+moved.replace("DTSTART:20261115T120000","DTSTART:20261115T120000Z")],
+  ])("rejects the entire preview for a %s amendment",(_label,body)=>{
+    expect(()=>parseICS(wrap(sameDay+body))).toThrow(/RECURRENCE-ID|DTEND|time basis|recurrence exception/);
+  });
+});

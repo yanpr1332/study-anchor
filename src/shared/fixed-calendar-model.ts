@@ -22,7 +22,13 @@ export interface FixedEvent {
   /** Only on local display copies; never included in personal sync or ICS. */
   reminderMinutes?:number[];
 }
-export type FixedEventDraft=Pick<FixedEvent,"title"|"day"|"startMinute"|"durationMinutes"> & {sourceUid:string|null;seriesKey?:string|null;details?:FixedEventDetails};
+export type FixedEventDraft=Pick<FixedEvent,"title"|"day"|"startMinute"|"durationMinutes"> & {
+  sourceUid:string|null;
+  seriesKey?:string|null;
+  details?:FixedEventDetails;
+  /** Main-owned ICS preview marker; never stored on the event. */
+  icsReplacementOf?:string;
+};
 export const MAX_FIXED_TERM_WEEKS=27;
 export const FIXED_RECURRENCE_PATTERNS=["weekly","odd","even"] as const;
 export type FixedRecurrencePattern=(typeof FIXED_RECURRENCE_PATTERNS)[number];
