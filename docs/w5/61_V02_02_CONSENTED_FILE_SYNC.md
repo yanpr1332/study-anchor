@@ -4,7 +4,7 @@
 
 ## 本轮真正实现
 
-1. 在「云端小组协作 → 个人文件」使用操作系统原生文件选择器挑选单个文件，单次仅暂存在应用用户目录，不联网自动上传。仅接受 PDF、Markdown、TXT、HTML、TeX、LaTeX、CSV、JSON、ICS，按扩展名允许，不执行文件内容。每份最多 **1 MiB**，每个 Supabase Auth 账号最多 **20 份有效文件**。
+1. 在「云端小组协作 → 个人文件」使用原生文件选择器一次选 1–5 个新文件。整批验证后只在本机暂存；任一文件无效、超限或暂存失败均不提交整批。替换已有云端版本仍限定选择一份。每个暂存项可独立放弃或另行确认上传，不支持整批跳过审核。仅接受 PDF、Markdown、TXT、HTML、TeX、LaTeX、CSV、JSON、ICS，按扩展名允许，不执行文件内容。每份最多 **1 MiB**，每个 Supabase Auth 账号最多 **20 份有效文件**。
 2. 只有再次点击「确认上传」并在 Electron Main 的原生系统确认窗口明确同意后，才会把选中文件原始字节发送到当前测试项目。Renderer 直接伪造 IPC 也无法跳过此原生确认。不会扫描目录、监视文件修改、自动上传知识库、Canvas、邮箱或 AI 数据。
 3. 本机 SQLite 保存独立账号的待上传版本、文件 SHA256、基线云端版本，私有 staging 目录保存快照字节。断网或重启后待上传副本保持原样，不会默认重发。原文件所在绝对路径不经 IPC、不传入 Renderer 或 Supabase。
 4. 云端 PostgreSQL 新建私有 ate_personal_files 表与 ate_file_list / ate_file_get / ate_file_apply 三个 SECURITY DEFINER RPC。客户端只用 Publishable/Anon Key 加登录用户 JWT；SQL 从 auth.uid() 取得真实 owner ID，不授予任何桌面端直接的原始内容表权限。

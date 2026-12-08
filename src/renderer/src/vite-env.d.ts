@@ -231,7 +231,8 @@ declare global {
         taskReview:(workspaceId:string,taskId:string,request:SharedTaskReviewRequest)=>Promise<SharedTaskReviewResult>;
         markTask: (workspaceId: string, taskId: string, completed: boolean) => Promise<SharedTask>;
         filesOverview:() => Promise<PersonalFilesOverview>;
-        stageFile:(replace?:{fileId:string;version:number}|null) => Promise<StagedPersonalFile|null>;
+        stageFiles:() => Promise<StagedPersonalFile[]|null>;
+        stageFile:(replace:{fileId:string;version:number}) => Promise<StagedPersonalFile|null>;
         recoverLocalFile:(fileId:string,mode:"copy"|"rebase"|"finish",reviewedVersion?:number) => Promise<void>;
         uploadFile:(fileId:string) => Promise<{status:"uploaded"|"conflict"|"cancelled";version:number|null}>;
         stopLocalFile:(fileId:string) => Promise<{stopped:true}>;
