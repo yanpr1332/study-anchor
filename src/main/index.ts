@@ -26,6 +26,7 @@ import {OCR_EXTENSIONS} from "../shared/local-ocr-model";
 import {requireKnowledgeId} from "../shared/knowledge-model";
 import type {AsrResult} from "../shared/local-transcription-model";
 import {TaskCSVReview} from "./task-csv-review";
+import {ICSImportReview} from "./ics-import-review";
 import {exportTaskCSV} from "../shared/task-csv";
 import {personalDeadlineInstant} from "../shared/task-reminder-model";
 import {TASK_ATTACHMENT_EXTENSIONS,taskAttachmentExtension} from "../shared/task-attachment-model";
@@ -43,7 +44,6 @@ import { FixedCalendarStore } from "./fixed-calendar-store";
 import {parseLocalEvaluationLabels,saveLocalEvaluationLabels,
   assertCurrentKnowledgeEvidence} from "./knowledge-quality-audit";
 import { parseICS,exportICS } from "../shared/ics-calendar";
-import type { ICSPreview,FixedEventDraft } from "../shared/fixed-calendar-model";
 import { pathToFileURL } from "node:url";
 import { IPC_CHANNELS, type IpcChannel } from "../shared/ipc-channels";
 import { DiagnosticLogger, protectIpc, type DiagnosticCode } from "./diagnostics";
@@ -224,7 +224,7 @@ let knowledgeStore: KnowledgeStore | null = null;
 let offlineModels:KnowledgeOfflineModels|null=null;
 let planningStore: PlanningStore | null = null;
 let fixedCalendarStore: FixedCalendarStore | null = null;
-let pendingICS:{id:string;expires:number;filename:string;events:FixedEventDraft[]}|null=null;
+const icsImportReview=new ICSImportReview();
 let pendingRecovery:{id:string;folder:string;fingerprint:string;expires:number;owner:WebContents;
   tasks?:RecoveryTaskPreview;taskCommit?:boolean}|null=null;
 let recoveryGeneration=0;
@@ -530,6 +530,15 @@ function requireTrustedSender(event: IpcMainInvokeEvent): void {
   }
 }
 
+function icsImportWindow(event:IpcMainInvokeEvent){
+  requireTrustedSender(event);
+  const sender=event.sender,frame=event.senderFrame;
+  const owner=BrowserWindow.fromWebContents(sender);
+  if(!owner||owner.isDestroyed()||sender.isDestroyed()||!frame||sender.mainFrame!==frame)
+    throw Error("Calendar import requires a trusted window");
+  return {owner,sender,frame};
+}
+
 function localStore(): LocalStore {
   if (!store) throw new Error("Local storage is not available");
   return store;
@@ -789,42 +798,32 @@ function registerIpcHandlers(): void {
     requireTrustedSender(event);
     return fixedCalendar().discardDeletedManualEvents(id);
   });
-  handle(IPC_CHANNELS.fixedCalendarPreviewICS,async event=>{
-    requireTrustedSender(event);
-    const owner=BrowserWindow.fromWebContents(event.sender);
-    if(!owner||owner.isDestroyed())throw Error("Calendar import requires a trusted window");
-    pendingICS=null;
-    const chosen=await dialog.showOpenDialog(owner,{
-      title:"选择本机 ICS 日历",
-      properties:["openFile"],filters:[{name:"iCalendar",extensions:["ics"]}],
-    });
-    if(chosen.canceled||chosen.filePaths.length!==1)return null;
-    const path=chosen.filePaths[0];
-    if(extname(path).toLowerCase()!==".ics")throw Error("Only .ics files can be imported");
-    const stat=await lstat(path);
-    if(!stat.isFile()||stat.isSymbolicLink()||stat.size>512*1024)
-      throw Error("ICS import requires a regular file of at most 512 KiB");
-    const buffer=await readFile(path);
-    if(buffer.byteLength>512*1024)throw Error("ICS file grew beyond the import limit");
-    const content=new TextDecoder("utf-8",{fatal:true}).decode(buffer);
-    const events=parseICS(content);
-    const id=randomUUID(),expires=Date.now()+120_000,filename=basename(path);
-    pendingICS={id,expires,filename,events};
-    return {approvalId:id,expiresAt:new Date(expires).toISOString(),
-      filename,events} satisfies ICSPreview;
+  handle(IPC_CHANNELS.fixedCalendarPreviewICS,event=>{
+    const {owner,sender,frame}=icsImportWindow(event);
+    return icsImportReview.preview(sender.id,async()=>{
+      const chosen=await dialog.showOpenDialog(owner,{
+        title:"选择本机 ICS 日历",
+        properties:["openFile"],filters:[{name:"iCalendar",extensions:["ics"]}],
+      });
+      return chosen.canceled||chosen.filePaths.length!==1?null:chosen.filePaths[0];
+    },async path=>{
+      if(extname(path).toLowerCase()!==".ics")throw Error("Only .ics files can be imported");
+      const stat=await lstat(path);
+      if(!stat.isFile()||stat.isSymbolicLink()||stat.size>512*1024)
+        throw Error("ICS import requires a regular file of at most 512 KiB");
+      const buffer=await readFile(path);
+      if(buffer.byteLength>512*1024)throw Error("ICS file grew beyond the import limit");
+      const content=new TextDecoder("utf-8",{fatal:true}).decode(buffer);
+      return {filename:basename(path),events:parseICS(content)};
+    },()=>!owner.isDestroyed()&&!sender.isDestroyed()&&sender.mainFrame===frame&&isTrustedSender(frame.url));
   });
   handle(IPC_CHANNELS.fixedCalendarCancelICS,(event,id:unknown)=>{
-    requireTrustedSender(event);
-    if(pendingICS && id===pendingICS.id)pendingICS=null;
-    return {canceled:true};
+    const {sender}=icsImportWindow(event);
+    return {canceled:icsImportReview.cancel(sender.id,id)};
   });
   handle(IPC_CHANNELS.fixedCalendarConfirmICS,(event,id:unknown)=>{
-    requireTrustedSender(event);
-    const pending=pendingICS;
-    pendingICS=null; // Confirmation is one-use, even on error.
-    if(!pending||id!==pending.id||Date.now()>pending.expires)
-      throw Error("ICS preview expired; select and review the file again");
-    return fixedCalendar().import(pending.events);
+    const {sender}=icsImportWindow(event);
+    return icsImportReview.confirm(sender.id,id,events=>fixedCalendar().import(events));
   });
   handle(IPC_CHANNELS.fixedCalendarExportICS,async (event,includeDetails:unknown=false)=>{
     requireTrustedSender(event);
@@ -2998,15 +2997,16 @@ function createWindow(): void {
   const releaseOwnedFocus=()=>{if(mainWindow===focusWindow)releaseFocus("window");};
   focusWindow.on("unresponsive",releaseOwnedFocus);
   const clearFolderSession=()=>{mailService?.clearFolderSnapshot();mailFolderAIService?.cancel();};
-  focusWindow.webContents.on("render-process-gone",()=>{taskCSVReview.clear();releaseOwnedFocus();clearFolderSession();projectCalendarBlocks.clear();projectTeamTasks.clear();cancelProjectPermissionRequests();});
+  const windowOwner=focusWindow.webContents.id;
+  focusWindow.webContents.on("render-process-gone",()=>{icsImportReview.clear(windowOwner);taskCSVReview.clear();releaseOwnedFocus();clearFolderSession();projectCalendarBlocks.clear();projectTeamTasks.clear();cancelProjectPermissionRequests();});
   focusWindow.webContents.on("did-start-navigation",details=>{
-    if(details.isMainFrame&&!details.isSameDocument)taskCSVReview.clear();
+    if(details.isMainFrame&&!details.isSameDocument){icsImportReview.clear(windowOwner);taskCSVReview.clear();}
     if(details.isMainFrame&&!details.isSameDocument){
       releaseOwnedFocus();clearFolderSession();projectCalendarBlocks.clear();projectTeamTasks.clear();cancelProjectPermissionRequests();mailReplyService?.cancel(focusWindow.webContents.id);mailEditService?.cancel(focusWindow.webContents.id);jAccountTimetable.cancel();
     }
   });
-  const windowOwner=mainWindow.webContents.id;
   mainWindow.webContents.once("destroyed",()=>{
+    icsImportReview.clear(windowOwner);
     releaseOwnedFocus();
     clearFolderSession();
     projectCalendarBlocks.clear();
@@ -3268,7 +3268,7 @@ app.on("before-quit", (event) => {
   aiService = null;
   aiLedger?.close();
   aiLedger = null;
-  pendingICS=null;
+  icsImportReview.clear();
   personalSync=null;
   personalFiles?.close();personalFiles=null;
   planningStore?.close();
