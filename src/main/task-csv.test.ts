@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {exportTaskCSV,parseTaskCSV,TASK_CSV_HEADER} from "../shared/task-csv";
+import {exportTaskCSV,inspectTaskCSVColumns,parseTaskCSV,TASK_CSV_HEADER} from "../shared/task-csv";
 import {LocalStore} from "./local-store";
 import {taskStatus} from "../shared/local-model";
 
@@ -50,5 +50,27 @@ describe("personal task CSV",()=>{
       expect(()=>parseTaskCSV(csv(line))).toThrow();
     expect(()=>parseTaskCSV(csv("name,,,,normal,todo\n".repeat(201)))).toThrow("200");
     expect(()=>parseTaskCSV("汉".repeat(400000))).toThrow("1 MiB");
+  });
+});
+
+
+describe("explicit task CSV field mapping",()=>{
+  const csv='日期,分类,名称,说明,进度,开始时刻,重复列名,重复列名\n2026-12-08,ignore,"写总结,初稿","一行\n二行",进行中,07:00,keep,do not copy';
+  it("maps only explicitly selected indexes, with quoted cells and duplicate header names",()=>{
+    expect(inspectTaskCSVColumns(csv)).toEqual({headers:["日期","分类","名称","说明","进度","开始时刻","重复列名","重复列名"],template:false});
+    expect(parseTaskCSV(csv,{title:2,description:3,due_date:0,due_time:5,status:4})).toEqual([{
+      title:"写总结,初稿",description:"一行\n二行",dueDate:"2026-12-08",dueMinute:420,priority:"normal",status:"in_progress",
+    }]);
+    expect(parseTaskCSV(csv,{title:6})).toEqual([{
+      title:"keep",description:"",dueDate:null,priority:"normal",status:"todo",
+    }]);
+    expect(parseTaskCSV("Name,Other\n'=literal,private",{title:0})[0].title).toBe("'=literal");
+  });
+  it("fails closed on invalid mappings, malformed data, or rows with missing fields",()=>{
+    for(const mapping of [null,{}, {title:0,description:0},{title:-1},{title:8},
+      {title:"0"},{title:2,attachment:1}])expect(()=>parseTaskCSV(csv,mapping)).toThrow();
+    expect(()=>parseTaskCSV(csv,{title:2,due_time:5})).toThrow("第 1 条");
+    expect(()=>parseTaskCSV("title,note\nvalid,a\ninvalid",{title:0})).toThrow("第 2 条");
+    expect(()=>inspectTaskCSVColumns(Array(33).fill("a").join(",")+"\n"+Array(33).fill("b").join(","))).toThrow("32");
   });
 });

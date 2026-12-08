@@ -14,7 +14,7 @@ import type {ReviewMistake,ReviewMistakeSave} from "../shared/review-mistake-mod
 import type {AIReviewSelection,AIReviewDraft,AIReviewSave} from "../shared/knowledge-ai-card";
 import type {AIGraphSource,AIGraphDraft,AIGraphSave} from "../shared/knowledge-ai-graph";
 import type {AIGraphEdgePair,AIGraphEdgeDraft,AIGraphEdgeSave} from "../shared/knowledge-ai-graph-edge";
-import type {TaskCSVImportResult,TaskCSVExportResult} from "../shared/task-csv";
+import type {TaskCSVImportResult,TaskCSVExportResult,TaskCSVPreview,TaskCSVPreviewInput} from "../shared/task-csv";
 import type {GoalApplyInput,GoalDraft,GoalInput} from "../shared/ai-goal-model";
 import type {ReviewTaskConfirm,ReviewTaskResult} from "../shared/review-task-model";
 import type {MailCalendarAcceptance,MailCalendarRequest} from "../shared/mail-calendar-candidate";
@@ -123,7 +123,9 @@ const desktopApi = Object.freeze({
   ping: () => ipcRenderer.invoke(IPC_CHANNELS.appPing) as Promise<{ ok: true }>,
   getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.appGetVersion) as Promise<string>,
   tasks: Object.freeze({
-    importCSV:(input:string)=>ipcRenderer.invoke(IPC_CHANNELS.tasksImportCSV,input) as Promise<TaskCSVImportResult>,
+    previewCSV:(input:TaskCSVPreviewInput)=>ipcRenderer.invoke(IPC_CHANNELS.tasksPreviewCSV,input) as Promise<TaskCSVPreview>,
+    importCSV:(id:string)=>ipcRenderer.invoke(IPC_CHANNELS.tasksImportCSV,id) as Promise<TaskCSVImportResult>,
+    cancelCSV:()=>ipcRenderer.invoke(IPC_CHANNELS.tasksCancelCSV) as Promise<void>,
     exportCSV:()=>ipcRenderer.invoke(IPC_CHANNELS.tasksExportCSV) as Promise<TaskCSVExportResult>,
     setStatus:(input:TaskStatusUpdate)=>
       ipcRenderer.invoke(IPC_CHANNELS.tasksStatus,input) as Promise<LocalTask>,
