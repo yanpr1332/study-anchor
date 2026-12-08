@@ -4,7 +4,7 @@ import type {PersonalFilesOverview,RemotePersonalFile,StagedPersonalFile}
 import {MAX_SYNC_FILE_COUNT,MAX_SYNC_FILE_PICK} from "../../shared/personal-file-sync";
 import {pendingFileStatus,type PendingFileStatus} from "./personal-file-status";
 
-const empty:PersonalFilesOverview={pending:[],remote:[],cloudAvailable:false};
+const empty:PersonalFilesOverview={pending:[],remote:[],cloudAvailable:false,localLinks:[]};
 
 function msg(error:unknown):string{
   return error instanceof Error?error.message:"个人文件同步未完成";
@@ -122,6 +122,25 @@ export default function PersonalFilesPanel(){
     });
   }
 
+  function linkLocal(item:RemotePersonalFile){
+    void run("正在选择并核验本机副本…",async()=>{
+      const result=await window.desktop.cloud.linkLocalFile(item.fileId,item.version);
+      return result?"已关联本机副本；没有上传或下载文件。":"已取消选择；原有关联不变。";
+    });
+  }
+  function revealLocal(item:RemotePersonalFile){
+    void run("正在重新核验本机副本…",async()=>{
+      await window.desktop.cloud.revealLocalFile(item.fileId,item.version);
+      return "已请求在系统文件管理器中定位副本。";
+    });
+  }
+  function unlinkLocal(item:RemotePersonalFile){
+    void run("正在解除本机关联…",async()=>{
+      await window.desktop.cloud.unlinkLocalFile(item.fileId);
+      return "已解除本机关联；本机文件和云端均未改动。";
+    });
+  }
+
   function remove(item:RemotePersonalFile){
     // Native confirmation is enforced in Main, not only in Renderer JS.
     void run("正在处理云端删除…",async()=>{
@@ -200,14 +219,23 @@ export default function PersonalFilesPanel(){
       <p className="privacy-note">{lastChecked&&"上次核对："+lastChecked.toLocaleTimeString()+"。"}其他设备请登录同一测试项目的同一账号并手动刷新。</p>
       {data.remote.length===0?<p className="empty-state">目前没有已上传文件。</p>:
         <ul className="cloud-task-list">
-          {data.remote.map(item=><li key={item.fileId}>
+          {data.remote.map(item=>{
+            const link=data.localLinks.find(row=>row.fileId===item.fileId);
+            return <li key={item.fileId}>
             <div><strong>{item.filename}</strong>
               <small>v{item.version} · {item.byteLength} 字节 ·
                 SHA-256 {item.sha256.slice(0,12)}…</small>
+              {link&&<small>{link.status==="linked"?"本机已关联，定位前会再次核验。":"云端已更新，请重新选择匹配副本。"}</small>}
             </div>
             <div className="button-row">
               <button className="secondary-button" type="button" disabled={busy}
                 onClick={()=>download(item)}>核验并下载到本机</button>
+              <button className="secondary-button" type="button" disabled={busy}
+                onClick={()=>linkLocal(item)}>{link?"重选本机副本":"关联已有本机副本"}</button>
+              {link?.status==="linked"&&<button className="secondary-button" type="button" disabled={busy}
+                onClick={()=>revealLocal(item)}>在文件管理器中定位</button>}
+              {link&&<button className="text-button" type="button" disabled={busy}
+                onClick={()=>unlinkLocal(item)}>解除本机关联</button>}
               <button className="secondary-button" type="button" disabled={busy||pendingIds.has(item.fileId)}
                 onClick={()=>chooseReplacement(item)}>
                 {pendingIds.has(item.fileId)?"已有替换暂存":"选择新版替换"}
@@ -215,7 +243,8 @@ export default function PersonalFilesPanel(){
               <button className="text-button" type="button" disabled={busy}
                 onClick={()=>remove(item)}>删除云端内容</button>
             </div>
-          </li>)}
+          </li>;
+          })}
         </ul>}
     </>}
     <p className="privacy-note">删除云端记录不等于删除其他电脑已下载的文件或 Supabase 数据库备份。

@@ -344,3 +344,89 @@ describe("PRD §10: native multi-file staging",()=>{
     expect(remote.cloud.applyPersonalFile).not.toHaveBeenCalled();
   });
 });
+
+describe("PRD §10: link an existing verified local copy",()=>{
+  async function fixture(){
+    const remote=fake(),dir=root(),device=service(remote.cloud,dir),sourceDevice=service(remote.cloud,root());
+    const original=await sourceDevice.stagePickedFile(source(root(),"cloud.txt","trusted bytes"));
+    await sourceDevice.upload(original.fileId);
+    remote.cloud.applyPersonalFile.mockClear();
+    return {remote,dir,device,fileId:original.fileId,path:source(dir,"renamed.txt","trusted bytes")};
+  }
+
+  it("reuses a renamed file without transferring data, survives restart and unlinks without deleting",async()=>{
+    const {remote,dir,device,fileId,path}=await fixture();
+    expect(await device.linkPickedCopy(fileId,1,path)).toEqual({linked:true});
+    device.close();stores.splice(stores.indexOf(device),1);
+    const reopened=service(remote.cloud,dir);
+    const overview=await reopened.overview();
+    expect(overview.localLinks).toEqual([{fileId,status:"linked"}]);
+    expect(JSON.stringify(overview)).not.toContain("local_path");
+    expect(JSON.stringify(overview)).not.toContain("renamed.txt");
+    const reveal=vi.fn();
+    expect(await reopened.revealLinkedCopy(fileId,1,reveal)).toEqual({revealed:true});
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(path);
+    expect(reopened.unlinkLocalCopy(fileId)).toEqual({unlinked:true});
+    expect((await reopened.overview()).localLinks).toEqual([]);
+    expect(readFileSync(path,"utf8")).toBe("trusted bytes");
+    expect(remote.cloud.readPersonalFile).not.toHaveBeenCalled();
+    expect(remote.cloud.applyPersonalFile).not.toHaveBeenCalled();
+    expect(remote.cloud.deletePersonalFile).not.toHaveBeenCalled();
+  });
+
+  it("leaves the previous binding intact when a wrong file is chosen and blocks changed or missing bytes",async()=>{
+    const {dir,device,fileId,path}=await fixture();
+    await device.linkPickedCopy(fileId,1,path);
+    const reveal=vi.fn();
+    await expect(device.linkPickedCopy(fileId,1,source(dir,"wrong.txt","altered bytes"))).rejects.toThrow("does not match");
+    await device.revealLinkedCopy(fileId,1,reveal);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(path);
+    reveal.mockClear();
+    writeFileSync(path,"altered bytes");
+    await expect(device.revealLinkedCopy(fileId,1,reveal)).rejects.toThrow("does not match");
+    rmSync(path);
+    await expect(device.revealLinkedCopy(fileId,1,reveal)).rejects.toThrow("unavailable");
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse a local link across projects or when another account cannot see the file",async()=>{
+    const {remote,device,fileId,path}=await fixture();
+    await device.linkPickedCopy(fileId,1,path);
+    const reveal=vi.fn();
+    remote.setProject("https://another.supabase.co");
+    expect((await device.overview()).localLinks).toEqual([]);
+    expect(device.unlinkLocalCopy(fileId)).toEqual({unlinked:false});
+    await expect(device.revealLinkedCopy(fileId,1,reveal)).rejects.toThrow("Choose a local copy");
+    remote.setProject("https://one.supabase.co");remote.asUser(B);
+    await expect(device.revealLinkedCopy(fileId,1,reveal)).rejects.toThrow("access was lost");
+    expect(reveal).not.toHaveBeenCalled();
+    remote.asUser(A);
+    expect((await device.overview()).localLinks).toEqual([{fileId,status:"linked"}]);
+  });
+
+  it("refuses stale versions and permissions, but allows rebinding the newly reviewed version",async()=>{
+    const {remote,dir,device,fileId,path}=await fixture();
+    await device.linkPickedCopy(fileId,1,path);
+    const reveal=vi.fn();
+    const record=remote.rows.get(A+":"+fileId)!;
+    const newer=Buffer.from("new remote content");
+    remote.rows.set(A+":"+fileId,{bytes:newer,item:{...record.item,version:2,sha256:hash(newer),byteLength:newer.length}});
+    expect((await device.overview()).localLinks).toEqual([{fileId,status:"version-changed"}]);
+    await expect(device.revealLinkedCopy(fileId,1,reveal)).rejects.toThrow("version changed");
+    await expect(device.revealLinkedCopy(fileId,2,reveal)).rejects.toThrow("Choose a local copy");
+    await device.linkPickedCopy(fileId,2,source(dir,"v2.txt",newer.toString()));
+    remote.setOffline(true);
+    await expect(device.revealLinkedCopy(fileId,2,reveal)).rejects.toThrow("offline");
+    expect((await device.overview()).localLinks).toEqual([]);
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it("discards in-flight lookups if the initiating window is no longer current",async()=>{
+    const {remote,device,fileId,path}=await fixture();
+    let live=true;
+    const rows=await remote.cloud.listPersonalFiles();
+    remote.cloud.listPersonalFiles.mockImplementationOnce(async()=>{live=false;return rows;});
+    await expect(device.linkPickedCopy(fileId,1,path,()=>live)).rejects.toThrow("window changed");
+    expect((await device.overview()).localLinks).toEqual([]);
+  });
+});

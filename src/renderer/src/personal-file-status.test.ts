@@ -12,7 +12,7 @@ const remote:RemotePersonalFile={
   version:1,updatedAt:"2026-11-25T00:00:00.000Z",
 };
 const data=(rows:RemotePersonalFile[],cloudAvailable=true):PersonalFilesOverview=>({
-  pending:[pending],remote:rows,cloudAvailable,
+  pending:[pending],remote:rows,cloudAvailable,localLinks:[],
 });
 
 describe("personal file panel pending status",()=>{
