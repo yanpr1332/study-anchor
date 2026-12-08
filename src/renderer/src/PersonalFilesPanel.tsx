@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import type {PersonalFilesOverview,RemotePersonalFile,StagedPersonalFile}
   from "../../shared/personal-file-sync";
-import {MAX_SYNC_FILE_COUNT} from "../../shared/personal-file-sync";
+import {MAX_SYNC_FILE_COUNT,MAX_SYNC_FILE_PICK} from "../../shared/personal-file-sync";
 import {pendingFileStatus,type PendingFileStatus} from "./personal-file-status";
 
 const empty:PersonalFilesOverview={pending:[],remote:[],cloudAvailable:false};
@@ -151,9 +151,9 @@ export default function PersonalFilesPanel(){
     <div className="button-row">
       <button type="button" className="primary-button" disabled={busy}
         onClick={()=>void run("正在选择本机文件…",async()=>{
-          const result=await window.desktop.cloud.stageFile();
-          return result?"文件已暂存到本机；仍需人工确认上传。":"未选择文件，未发生更改。";
-        })}>选择一个本机文件（仅暂存）</button>
+          const result=await window.desktop.cloud.stageFiles();
+          return result?"已在本机暂存 "+result.length+" 个文件；每份仍需单独确认上传。":"未选择文件，未发生更改。";
+        })}>选择本机文件（最多 {MAX_SYNC_FILE_PICK} 份，仅暂存）</button>
       <span className="muted-tag">本机待上传 {data.pending.length} · {data.cloudAvailable
         ? "云端 "+data.remote.length+"/"+MAX_SYNC_FILE_COUNT : "云端数量未知"}</span>
     </div>

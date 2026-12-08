@@ -1,10 +1,10 @@
 import {createHash,randomUUID} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import {basename,join} from "node:path";
-import {existsSync,lstatSync,mkdirSync,readFileSync,rmSync,writeFileSync} from "node:fs";
+import {closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,openSync,readFileSync,readSync,rmSync,writeFileSync,type Stats} from "node:fs";
 import {requireUuid} from "../shared/cloud-model";
 import {
-  MAX_SYNC_FILE_BYTES,MAX_SYNC_FILE_COUNT,
+  MAX_SYNC_FILE_BYTES,MAX_SYNC_FILE_COUNT,MAX_SYNC_FILE_PICK,
   requireFileHash,requireFileSize,requireFileVersion,requirePersonalFileName,
   type StagedPersonalFile,type PersonalFilesOverview,
 } from "../shared/personal-file-sync";
@@ -17,6 +17,30 @@ type PendingRow={
   byte_length:number;base_version:number;
 };
 const sha=(data:Buffer)=>createHash("sha256").update(data).digest("hex");
+const sameFile=(a:Stats,b:Stats)=>b.isFile()&&a.dev===b.dev&&a.ino===b.ino&&
+  a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+
+function readPickedFile(path:string):{filename:string;bytes:Buffer}{
+  const filename=requirePersonalFileName(basename(path)),info=lstatSync(path);
+  if(!info.isFile()||info.size<1||info.size>MAX_SYNC_FILE_BYTES)
+    throw Error("Only regular files between 1 byte and 1 MiB may be selected");
+  const fd=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
+  try{
+    if(!sameFile(info,fstatSync(fd)))throw Error("Selected file changed");
+    // Probe a single byte beyond the reviewed size; never read unbounded growth.
+    const data=Buffer.alloc(info.size+1);
+    let length=0;
+    while(length<data.length){
+      const n=readSync(fd,data,length,data.length-length,length);
+      if(!n)break;
+      length+=n;
+    }
+    if(length!==info.size||!sameFile(info,fstatSync(fd))||!sameFile(info,lstatSync(path)))
+      throw Error("Selected file changed");
+    return {filename,bytes:data.subarray(0,length)};
+  }finally{closeSync(fd);}
+}
+
 
 /**
  * Only files picked by a native Electron dialog are staged. The original path
@@ -73,48 +97,73 @@ export class PersonalFileSyncService {
       throw Error("File sync owner or project changed");
     return {pending:this.pending(),remote,cloudAvailable};
   }
-  /** file path is supplied ONLY by Main after native OpenFileDialog; NEVER by IPC. */
-  async stagePickedFile(sourcePath:string,replace?:{fileId:string;version:number}):
-    Promise<StagedPersonalFile>{
+  /** Called only by Main with native picker results; never accepts paths from IPC. */
+  async stagePickedFile(sourcePath:string,replace?:{fileId:string;version:number},
+    isCurrent=()=>true):Promise<StagedPersonalFile>{
+    return (await this.stageSelection([sourcePath],replace,isCurrent))[0];
+  }
+
+  stagePickedFiles(sourcePaths:readonly string[],isCurrent=()=>true):Promise<StagedPersonalFile[]>{
+    return this.stageSelection(sourcePaths,undefined,isCurrent);
+  }
+
+  private async stageSelection(sourcePaths:readonly string[],replace:{fileId:string;version:number}|undefined,
+    isCurrent:()=>boolean):Promise<StagedPersonalFile[]>{
     if(this.inFlight)throw Error("Another file transfer is in progress");
     this.inFlight=true;
     try{
       const owner=this.owner(),projectUrl=this.cloud.currentProjectUrl();
-      if(typeof sourcePath!=="string")throw Error("Invalid selected file");
-      const filename=requirePersonalFileName(basename(sourcePath));
-      const info=lstatSync(sourcePath);
-      if(!info.isFile()||info.isSymbolicLink()||info.size<1||info.size>MAX_SYNC_FILE_BYTES)
-        throw Error("Only regular files between 1 byte and 1 MiB may be selected");
-      const bytes=readFileSync(sourcePath);
-      requireFileSize(bytes.byteLength);
-      // Offline staging is local-only; if remote list cannot be checked,
-      // final server quota/CAS checks remain mandatory at explicit upload.
+      if(!isCurrent())throw Error("Account changed or project changed while staging file");
+      if(!Array.isArray(sourcePaths)||sourcePaths.length<1||sourcePaths.length>MAX_SYNC_FILE_PICK||
+        sourcePaths.some(path=>typeof path!=="string")||new Set(sourcePaths).size!==sourcePaths.length||
+        (replace&&sourcePaths.length!==1))throw Error("Invalid selected file batch");
+      const picked=sourcePaths.map(readPickedFile);
+      // This reads metadata only. If offline, quota and CAS are still enforced
+      // at the later, separate per-file upload.
       let remote:PersonalFilesOverview["remote"]|null=null;
       try{remote=await this.cloud.listPersonalFiles();}catch{/* local staging remains allowed */}
-      if(this.owner()!==owner||this.cloud.currentProjectUrl()!==projectUrl)
+      if(!isCurrent()||this.owner()!==owner||this.cloud.currentProjectUrl()!==projectUrl)
         throw Error("Account changed or project changed while staging file");
-      let fileId:string,baseVersion:number;
-      if(replace){
-        fileId=requireUuid(replace.fileId);
-        baseVersion=requireFileVersion(replace.version);
-        const current=remote?.find(row=>row.fileId===fileId);
-        if(remote&&(!current||current.version!==baseVersion))
+      const replacement=replace?{
+        fileId:requireUuid(replace.fileId),baseVersion:requireFileVersion(replace.version),
+      }:null;
+      if(replacement){
+        const current=remote?.find(row=>row.fileId===replacement.fileId);
+        if(remote&&(!current||current.version!==replacement.baseVersion))
           throw Error("Remote file changed; refresh before replacing");
+        if(this.row(owner,replacement.fileId))throw Error("A local version is already staged; cancel it first");
       }else{
         const total=(remote?.length??0)+this.pending().filter(row=>row.baseVersion===0).length;
-        if(total>=MAX_SYNC_FILE_COUNT)throw Error("Personal cloud file limit reached");
-        fileId=randomUUID();baseVersion=0;
+        if(total+picked.length>MAX_SYNC_FILE_COUNT)throw Error("Personal cloud file limit reached; nothing was staged");
       }
-      if(this.row(owner,fileId))throw Error("A local version is already staged; cancel it first");
-      const hash=sha(bytes),location=this.stagePath(owner,fileId);
+      const rows=picked.map(({filename,bytes})=>({
+        bytes,item:{...(replacement??{fileId:randomUUID(),baseVersion:0}),
+          filename,sha256:sha(bytes),byteLength:bytes.byteLength},
+      }));
       mkdirSync(join(this.stageRoot,owner),{recursive:true,mode:0o700});
-      writeFileSync(location,bytes,{flag:"wx",mode:0o600});
+      const created:string[]=[];
+      this.db.exec("BEGIN IMMEDIATE");
       try{
-        this.db.prepare("INSERT INTO file_pending(owner_id,file_id,filename,sha256,"+
-          "byte_length,base_version,created_at) VALUES(?,?,?,?,?,?,?)")
-          .run(owner,fileId,filename,hash,bytes.byteLength,baseVersion,new Date().toISOString());
-      }catch(error){rmSync(location,{force:true});throw error;}
-      return {fileId,filename,sha256:hash,byteLength:bytes.byteLength,baseVersion};
+        const insert=this.db.prepare("INSERT INTO file_pending(owner_id,file_id,filename,sha256,"+
+          "byte_length,base_version,created_at) VALUES(?,?,?,?,?,?,?)");
+        const now=new Date().toISOString();
+        for(const {bytes,item} of rows){
+          const location=this.stagePath(owner,item.fileId);
+          const fd=openSync(location,"wx",0o600);
+          created.push(location);
+          try{writeFileSync(fd,bytes);}finally{closeSync(fd);}
+          insert.run(owner,item.fileId,item.filename,item.sha256,item.byteLength,item.baseVersion,now);
+        }
+        this.db.exec("COMMIT");
+      }catch(error){
+        try{this.db.exec("ROLLBACK");}finally{
+          for(const location of created){
+            try{rmSync(location,{force:true});}catch{/* No committed row refers to this staged copy. */}
+          }
+        }
+        throw error;
+      }
+      return rows.map(row=>row.item);
     }finally{this.inFlight=false;}
   }
   private discard(owner:string,fileId:string):void{

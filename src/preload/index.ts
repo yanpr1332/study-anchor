@@ -325,7 +325,9 @@ const desktopApi = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.cloudMarkTask, workspaceId, taskId, completed) as Promise<SharedTask>,
     filesOverview:() =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudFileOverview) as Promise<PersonalFilesOverview>,
-    stageFile:(replace:{fileId:string;version:number}|null=null) =>
+    stageFiles:() =>
+      ipcRenderer.invoke(IPC_CHANNELS.cloudFileStage,null) as Promise<StagedPersonalFile[]|null>,
+    stageFile:(replace:{fileId:string;version:number}) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudFileStage,replace) as Promise<StagedPersonalFile|null>,
     recoverLocalFile:(fileId:string,mode:"copy"|"rebase"|"finish",reviewedVersion?:number) =>
       ipcRenderer.invoke(IPC_CHANNELS.cloudFileRecoverLocal,fileId,mode,reviewedVersion) as Promise<void>,

@@ -1,7 +1,8 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {createHash,randomUUID} from "node:crypto";
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync} from "node:fs";
+import {mkdtempSync,mkdirSync,readFileSync,readdirSync,writeFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
+import {DatabaseSync} from "node:sqlite";
 import {tmpdir} from "node:os";
 import {PersonalFileSyncService} from "./personal-file-sync";
 import type {SharedCloudClient} from "./cloud/supabase-client";
@@ -271,5 +272,75 @@ describe("V02-SYNC-02: opt-in durable small-file cross-device transfer",()=>{
       sha256:staged.sha256,byteLength:5,base64:Buffer.from("wrong").toString("base64"),
     });
     await expect(a.download(staged.fileId,1)).rejects.toThrow("checksum mismatch");
+  });
+});
+describe("PRD §10: native multi-file staging",()=>{
+  it("stages multiple files offline, allows individually dropping one, and never uploads",async()=>{
+    const remote=fake(),dir=root(),a=service(remote.cloud,dir);
+    remote.setOffline(true);
+    const first=source(dir,"one.md","first"),second=source(dir,"two.ics","second");
+    const batch=await a.stagePickedFiles([first,second]);
+    expect(batch.map(x=>[x.filename,x.sha256,x.baseVersion])).toEqual([
+      ["one.md",hash(Buffer.from("first")),0],["two.ics",hash(Buffer.from("second")),0],
+    ]);
+    expect(remote.cloud.listPersonalFiles).toHaveBeenCalledTimes(1);
+    expect(remote.cloud.applyPersonalFile).not.toHaveBeenCalled();
+    expect(a.pending()).toEqual(expect.arrayContaining(batch));
+    a.stopLocal(batch[0].fileId);
+    expect(a.pending()).toEqual([batch[1]]);
+    expect(readFileSync(first,"utf8")).toBe("first");
+    expect(readFileSync(second,"utf8")).toBe("second");
+  });
+
+  it("refuses the whole invalid batch, including duplicate paths and excessive selection",async()=>{
+    const remote=fake(),dir=root(),a=service(remote.cloud,dir);
+    const good=source(dir,"one.md","good"),bad=source(dir,"bad.txt","");
+    await expect(a.stagePickedFiles([good,bad])).rejects.toThrow("between 1 byte");
+    await expect(a.stagePickedFiles([good,good])).rejects.toThrow("Invalid selected file batch");
+    const paths=Array.from({length:6},(_,i)=>source(dir,"large-selection-"+i+".txt","fixture"));
+    await expect(a.stagePickedFiles(paths)).rejects.toThrow("Invalid selected file batch");
+    expect(a.pending()).toEqual([]);
+    expect(remote.cloud.listPersonalFiles).not.toHaveBeenCalled();
+  });
+
+  it("does not stage a subset when only one quota slot remains",async()=>{
+    const remote=fake(),dir=root(),a=service(remote.cloud,dir);
+    remote.cloud.listPersonalFiles.mockResolvedValueOnce(Array.from({length:19},()=>({
+      fileId:randomUUID(),filename:"mock.txt",sha256:hash(Buffer.from("x")),byteLength:1,
+      version:1,updatedAt:"2026-11-25T00:00:00.000Z",
+    })));
+    const paths=[source(dir,"one.md","first"),source(dir,"two.md","second")];
+    await expect(a.stagePickedFiles(paths)).rejects.toThrow("limit reached");
+    expect(a.pending()).toEqual([]);
+    expect(remote.cloud.applyPersonalFile).not.toHaveBeenCalled();
+  });
+
+  it("rolls back SQLite and discards staged copies after a later insert fails",async()=>{
+    const remote=fake(),dir=root(),a=service(remote.cloud,dir);
+    const before=await a.stagePickedFile(source(dir,"keep.md","existing"));
+    const db=new DatabaseSync(join(dir,"study-anchor-file-sync.sqlite"));
+    try{
+      db.exec("CREATE TRIGGER reject_second BEFORE INSERT ON file_pending "+
+        "WHEN NEW.filename='two.md' BEGIN SELECT RAISE(ABORT,'fixture failure'); END;");
+    }finally{db.close();}
+    const first=source(dir,"one.md","first"),second=source(dir,"two.md","second");
+    await expect(a.stagePickedFiles([first,second])).rejects.toThrow("fixture failure");
+    expect(a.pending()).toEqual([before]);
+    expect(readdirSync(join(dir,"study-anchor-file-staging",A))).toEqual([before.fileId+".bin"]);
+    expect(readFileSync(second,"utf8")).toBe("second");
+  });
+
+  it.each(["project","window"] as const)("drops the batch if the initiating %s changes during quota lookup",async(kind)=>{
+    const remote=fake(),dir=root(),a=service(remote.cloud,dir);
+    let isCurrent=true;
+    remote.cloud.listPersonalFiles.mockImplementationOnce(async()=>{
+      if(kind==="project")remote.setProject("https://two.supabase.co");
+      else isCurrent=false;
+      return [];
+    });
+    const paths=[source(dir,"one.md","first"),source(dir,"two.md","second")];
+    await expect(a.stagePickedFiles(paths,()=>isCurrent)).rejects.toThrow("changed");
+    expect(a.pending()).toEqual([]);
+    expect(remote.cloud.applyPersonalFile).not.toHaveBeenCalled();
   });
 });

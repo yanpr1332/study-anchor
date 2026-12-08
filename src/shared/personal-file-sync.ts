@@ -5,6 +5,7 @@ import {requireUuid} from "./cloud-model";
 
 export const MAX_SYNC_FILE_BYTES=1_048_576;
 export const MAX_SYNC_FILE_COUNT=20;
+export const MAX_SYNC_FILE_PICK=5;
 export const MAX_SYNC_FILE_NAME=128;
 const SHA=/^[a-f0-9]{64}$/;
 const TIME=/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;

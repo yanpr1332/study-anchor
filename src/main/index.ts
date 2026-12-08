@@ -62,6 +62,7 @@ import {createTeamHistoryCipher} from "./cloud/workspace-history-crypto";
 import {WorkspaceHistoryService} from "./cloud/workspace-history-service";
 import { PersonalSyncService } from "./personal-sync";
 import {PersonalFileSyncService} from "./personal-file-sync";
+import {MAX_SYNC_FILE_PICK} from "../shared/personal-file-sync";
 import {
   parsePersonalSyncResolutionRequest,parsePersonalSyncLegacyAdoptionRequest,
 } from "../shared/personal-sync-contract";
@@ -2791,6 +2792,12 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.cloudFileStage, async(event,replaceInput:unknown)=>{
     requireTrustedSender(event);
     const ownerId=sharedCloud.currentUserId(),projectUrl=sharedCloud.currentProjectUrl();
+    const sender=event.sender,frame=event.senderFrame;
+    const owner=BrowserWindow.fromWebContents(sender);
+    if(!owner||owner.isDestroyed()||sender.isDestroyed()||!frame||sender.mainFrame!==frame)
+      throw Error("File staging requires a trusted window");
+    const isCurrent=()=>!owner.isDestroyed()&&!sender.isDestroyed()&&sender.mainFrame===frame&&
+      isTrustedSender(frame.url)&&sharedCloud.currentUserId()===ownerId&&sharedCloud.currentProjectUrl()===projectUrl;
     let replacement:{fileId:string;version:number}|undefined;
     if(replaceInput!==null){
       if(!replaceInput||typeof replaceInput!=="object"||Array.isArray(replaceInput))
@@ -2800,19 +2807,25 @@ function registerIpcHandlers(): void {
         throw Error("Invalid file replacement request");
       replacement={fileId:String(input.fileId),version:Number(input.version)};
     }
-    // Dialog is controlled by Main and constrained to one file. The selected
-    // absolute path and its contents are never returned to Renderer.
-    const result=await dialog.showOpenDialog({
-      title:"选择一个准备手动同步的个人文件（最大 1 MiB）",
-      properties:["openFile"],
+    // The renderer cannot send file paths. New selections may contain several
+    // files; replacing one cloud version still accepts exactly one local file.
+    const result=await dialog.showOpenDialog(owner,{
+      title:replacement?"选择一个本机替换文件（最大 1 MiB）":
+        "选择 1–"+MAX_SYNC_FILE_PICK+" 个本机文件（仅暂存，每份最大 1 MiB）",
+      properties:replacement?["openFile"]:["openFile","multiSelections"],
       filters:[{name:"个人学习文件",extensions:[
         "md","txt","pdf","html","htm","tex","latex","csv","json","ics",
       ]}],
     });
-    if(result.canceled||result.filePaths.length!==1)return null;
-    if(sharedCloud.currentUserId()!==ownerId||sharedCloud.currentProjectUrl()!==projectUrl)
-      throw Error("Cloud account or project changed; choose the file again");
-    return personalFileService().stagePickedFile(result.filePaths[0],replacement);
+    if(result.canceled||!result.filePaths.length)return null;
+    if(!isCurrent())throw Error("Cloud account, project or window changed; choose the files again");
+    if(replacement){
+      if(result.filePaths.length!==1)throw Error("Select one file to replace a cloud version");
+      return personalFileService().stagePickedFile(result.filePaths[0],replacement,isCurrent);
+    }
+    if(result.filePaths.length>MAX_SYNC_FILE_PICK)
+      throw Error("一次最多暂存 "+MAX_SYNC_FILE_PICK+" 个文件；本次未暂存任何文件。");
+    return personalFileService().stagePickedFiles(result.filePaths,isCurrent);
   });
   handle(IPC_CHANNELS.cloudFileRecoverLocal,(event,id:unknown,mode:unknown,reviewedVersion:unknown)=>{
     requireTrustedSender(event);
