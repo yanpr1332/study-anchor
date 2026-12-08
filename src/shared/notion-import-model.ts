@@ -12,8 +12,13 @@ export type NotionPreview=
   | {kind:"note";id:string;title:string;text:string;skippedBlocks:number;plan?:NotionNotePlan}
   | {kind:"tasks";id:string;title:string;rows:(NotionTaskDraft&{plan?:NotionTaskPlan})[];skippedRows:number};
 export type NotionCommitResult={created:number;skipped:number;updated?:number};
+export const NOTION_ACCESS_ERRORS=["credential","source","throttled","network","provider"] as const;
+export type NotionAccessError=typeof NOTION_ACCESS_ERRORS[number];
+export type NotionConnectionStatus=
+  | {connected:false}
+  | {connected:true;lastSuccessfulSyncAt:string|null;lastAccessError:NotionAccessError|null};
 export interface NotionBridge {
-  status():Promise<{connected:boolean}>;
+  status():Promise<NotionConnectionStatus>;
   connect(token:string):Promise<{connected:boolean}>;
   disconnect():Promise<{connected:boolean}>;
   columns(sourceId:string):Promise<NotionColumn[]>;
