@@ -9,8 +9,8 @@ import {DatabaseSync} from "node:sqlite";
 import {LocalStore} from "./local-store";
 import {KnowledgeStore} from "./knowledge-store";
 import {createLocalBackup} from "./local-backup";
-import {inspectRecoveryFolder,recoverToNewProfile,sha256File} from "./profile-recovery";
-import {parseRecoveryConfirmation} from "../shared/recovery-model";
+import {inspectRecoveryFolder,previewRecoveryTasks,recoverToNewProfile,sha256File} from "./profile-recovery";
+import {parseRecoveryConfirmation,parseRecoveryTaskSelection} from "../shared/recovery-model";
 
 const roots:string[]=[];
 function root(){const dir=mkdtempSync(join(tmpdir(),"study-alpha-recovery-"));roots.push(dir);return dir;}
@@ -150,5 +150,52 @@ describe("ALPHA-CLOSE-03 strict manifest and offline isolated profile recovery",
       {reviewId:uuid,confirmation:"RESTORE_TO_NEW_PROFILE",destination:"/Users/me/Library"},
       {},
     ])expect(()=>parseRecoveryConfirmation(v)).toThrow();
+  });
+});
+
+
+describe("verified selected personal task recovery",()=>{
+  it("preserves selected personal fields but does not restore authorizations, reminders, or an existing edited task",async()=>{
+    const active=root(),path=join(active,"study-anchor-tasks.sqlite"),db=new LocalStore(path);
+    try{
+      const a=db.createTask({title:"Restore me",description:"Personal copy",dueDate:"2026-12-12",dueMinute:625,
+        reminderMinutes:[15],priority:"high"});
+      const b=db.createTask({title:"Local edit to preserve"});
+      const c=db.createTask({title:"Unselected task"});
+      db.setTaskStatus({id:a.id,expectedStatus:"todo",status:"in_progress"});
+      db.setTaskSyncEnabled(a.id,true,"55555555-5555-4555-8555-555555555555");
+      const saved=await createLocalBackup(active,[{name:"tasks",store:db}]);
+      const inspected=await inspectRecoveryFolder(saved.folder);
+      const markup=await previewRecoveryTasks(saved.folder,inspected.fingerprint);
+      expect(markup.truncated).toBe(false);
+      expect(markup.rows).toEqual(expect.arrayContaining([
+        {id:a.id,title:"Restore me",description:"Personal copy",dueDate:"2026-12-12",dueMinute:625,priority:"high",status:"in_progress"},
+        expect.objectContaining({id:b.id}),expect.objectContaining({id:c.id}),
+      ]));
+      const verify=await sha256File(join(saved.folder,"tasks.sqlite"));
+      db.removeTask(a.id);
+      db.updateTask({id:b.id,title:"Current version"});
+      db.removeTask(c.id);
+      const selected=markup.rows.filter(x=>x.id===a.id||x.id===b.id);
+      expect(db.recoverPersonalTasks(selected)).toEqual({created:1,skipped:1});
+      expect(db.recoverPersonalTasks(selected)).toEqual({created:0,skipped:2});
+      expect(db.listTasks()).toHaveLength(2);
+      const result=db.listTasks().find(t=>t.title==="Restore me")!;
+      expect(result.id).not.toBe(a.id);
+      expect(result).not.toHaveProperty("reminderMinutes");
+      expect(result).toMatchObject({dueDate:"2026-12-12",dueMinute:625,localProgress:"in_progress",priority:"high"});
+      expect(db.listTasks().find(x=>x.id===b.id)?.title).toBe("Current version");
+      expect(await sha256File(join(saved.folder,"tasks.sqlite"))).toBe(verify);
+      await expect(previewRecoveryTasks(saved.folder,"0".repeat(64))).rejects.toThrow("已变化");
+    }finally{db.close();}
+  });
+
+  it("rejects renderer-provided paths, duplicate selections, and extra fields",()=>{
+    const reviewId="11111111-1111-4111-8111-111111111111",id="22222222-2222-4222-8222-222222222222";
+    expect(parseRecoveryTaskSelection({reviewId,ids:[id]})).toEqual({reviewId,ids:[id]});
+    for(const input of [
+      {reviewId,ids:[id,id]},{reviewId,ids:[id],folder:"/private/backup"},
+      {reviewId:"/private/backup",ids:[id]},{reviewId,ids:[]},
+    ])expect(()=>parseRecoveryTaskSelection(input)).toThrow();
   });
 });

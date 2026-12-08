@@ -4,13 +4,15 @@ import {
   realpathSync,
   writeFileSync,
 } from "node:fs";
-import {copyFile,readFile} from "node:fs/promises";
+import {copyFile,mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {readBounded,mediaSha256} from "./local-media-io";
 import {basename,dirname,isAbsolute,join,relative,resolve,sep} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {KNOWLEDGE_DB_SCHEMA_VERSION} from "../shared/knowledge-model";
-import {LOCAL_DB_SCHEMA_VERSION} from "../shared/local-model";
+import {LOCAL_DB_SCHEMA_VERSION,parseCreateTask,parseTaskId,TASK_STATUS_LABELS,type TaskStatus} from "../shared/local-model";
 import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
-import type {RecoveryDatabase,RecoveryResult} from "../shared/recovery-model";
+import {MAX_RECOVERY_TASK_PREVIEW,type RecoveryDatabase,type RecoveryResult,type RecoveryTaskPreview} from "../shared/recovery-model";
 
 /** Only these five SQLite files are in existing user-initiated snapshots.
  * Team history / local credentials / raw source documents are NEVER copied. */
@@ -206,4 +208,48 @@ export async function recoverToNewProfile(input:{
     rmSync(stage,{recursive:true,force:true});
     throw error;
   }
+}
+
+const MAX_TASK_SNAPSHOT_BYTES=64*1024*1024;
+/** Read only bounded personal task fields from a verified copy. Never open
+ * the backup with a writable LocalStore or reuse its sync/attachment state. */
+export async function previewRecoveryTasks(folder:string,expectedFingerprint:string):Promise<RecoveryTaskPreview>{
+  const inspected=await inspectRecoveryFolder(folder);
+  if(inspected.fingerprint!==expectedFingerprint)throw Error("备份已变化，请重新核验。");
+  const record=inspected.databases.find(x=>x.name==="tasks"),name=inspected.sourceFiles.tasks;
+  if(!record||!name||record.userVersion!==LOCAL_DB_SCHEMA_VERSION||record.bytes>MAX_TASK_SNAPSHOT_BYTES)
+    throw Error("仅当前版本、64 MiB 以内的任务库可选条恢复；其他备份可选择独立恢复。");
+  const stage=await mkdtemp(join(tmpdir(),"study-anchor-task-review-"));
+  try{
+    const dbPath=join(stage,"tasks.sqlite");
+    const bytes=await readBounded(join(resolve(folder),name),MAX_TASK_SNAPSHOT_BYTES);
+    if(bytes.length!==record.bytes||mediaSha256(bytes)!==inspected.expectedHashes.tasks)
+      throw Error("任务备份已变化，请重新核验。");
+    await writeFile(dbPath,bytes,{mode:0o600,flag:"wx"});
+    const db=new DatabaseSync(dbPath,{readOnly:true});
+    try{
+      db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
+      const table=db.prepare("SELECT type FROM pragma_table_list WHERE schema='main' AND name=?");
+      for(const key of ["tasks","canvas_assignment_links","task_deadline_times","task_progress"]){
+        if(table.get(key)?.type!=="table")throw Error("任务备份结构不支持，请使用独立恢复。");
+      }
+      const rows=db.prepare(`SELECT t.id,t.title,t.description,t.due_date AS dueDate,
+        d.minute_of_day AS dueMinute,t.priority,t.completed,p.status AS progress
+        FROM tasks t LEFT JOIN task_deadline_times d ON d.task_id=t.id AND d.due_date=t.due_date
+        LEFT JOIN task_progress p ON p.task_id=t.id
+        WHERE NOT EXISTS (SELECT 1 FROM canvas_assignment_links c WHERE c.task_id=t.id)
+        AND length(t.title) BETWEEN 1 AND 120 AND length(t.description)<=2000
+        ORDER BY t.updated_at DESC,t.id LIMIT ?`).all(MAX_RECOVERY_TASK_PREVIEW+1);
+      const truncated=rows.length>MAX_RECOVERY_TASK_PREVIEW;
+      return {truncated,rows:rows.slice(0,MAX_RECOVERY_TASK_PREVIEW).map(r=>{
+        const status=r.completed===1?"completed":r.progress??"todo";
+        if(typeof status!=="string"||!Object.hasOwn(TASK_STATUS_LABELS,status)||(r.completed!==0&&r.completed!==1))
+          throw Error("任务备份状态不支持，请使用独立恢复。");
+        const draft=parseCreateTask({title:r.title,description:r.description,dueDate:r.dueDate,
+          priority:r.priority,...(r.dueMinute===null?{}:{dueMinute:r.dueMinute})});
+        return {id:parseTaskId(r.id),title:draft.title,description:draft.description,dueDate:draft.dueDate,
+          priority:draft.priority,...(draft.dueMinute==null?{}:{dueMinute:draft.dueMinute}),status:status as TaskStatus};
+      })};
+    }finally{db.close();}
+  }finally{await rm(stage,{recursive:true,force:true});}
 }

@@ -49,6 +49,8 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "backup:create",
       "backup:inspect",
       "backup:restore",
+      "backup:task-preview",
+      "backup:task-recover",
       "calendar:canvas-visibility",
       "calendar:fixed-create",
       "calendar:fixed-delete",
@@ -343,7 +345,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
     const channels=Object.values(IPC_CHANNELS);
     expect(channels.filter(name=>name.startsWith("knowledge:"))).toHaveLength(57);
     expect(channels.filter(name=>name.startsWith("backup:"))).toEqual([
-      "backup:create","backup:inspect","backup:restore","backup:cancel",
+      "backup:create","backup:inspect","backup:restore","backup:cancel","backup:task-preview","backup:task-recover",
     ]);
   });
 

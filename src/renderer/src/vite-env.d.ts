@@ -38,7 +38,7 @@ import type {
 import type {MailAISelection,MailAIApply,MailAIReview} from "../../shared/mail-ai";
 import type {MailTriageMutation,MailTriageNote,MailTriageSource} from "../../shared/mail-triage-note";
 import type {MailFolderAIResult} from "../../shared/mail-folder-ai";
-import type {RecoveryPreview,RecoveryResult,RecoveryConfirmation} from "../../shared/recovery-model";
+import type {RecoveryPreview,RecoveryResult,RecoveryConfirmation,RecoveryTaskPreview,RecoveryTaskSelection} from "../../shared/recovery-model";
 import type { MailCandidate, MailCandidateChoice, MailCandidateChoiceResult } from "../../shared/mail-candidates";
 
 import type {WorkspaceHistoryItems,WorkspaceHistoryMarker} from "../../shared/workspace-history-contract";
@@ -429,6 +429,8 @@ declare global {
         create: () => Promise<BackupResult>;
         inspect: () => Promise<RecoveryPreview|null>;
         restore: (input:RecoveryConfirmation) => Promise<RecoveryResult|null>;
+        previewTasks: (reviewId:string) => Promise<RecoveryTaskPreview>;
+        recoverTasks: (input:RecoveryTaskSelection) => Promise<{created:number;skipped:number}|null>;
         cancel: () => Promise<{canceled:true}>;
       };
       focus: {

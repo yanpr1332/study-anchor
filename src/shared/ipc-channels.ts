@@ -93,6 +93,8 @@ export const IPC_CHANNELS = {
   backupInspect: "backup:inspect",
   backupRestore: "backup:restore",
   backupCancel: "backup:cancel",
+  backupTaskPreview: "backup:task-preview",
+  backupTaskRecover: "backup:task-recover",
   fixedCalendarList: "calendar:fixed-list",
   canvasCalendarVisibility: "calendar:canvas-visibility",
   fixedCalendarCreate: "calendar:fixed-create",

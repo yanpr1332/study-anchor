@@ -40,7 +40,7 @@ import type {
 import type {MailAISelection,MailAIApply,MailAIReview} from "../shared/mail-ai";
 import type {MailTriageMutation,MailTriageNote,MailTriageSource} from "../shared/mail-triage-note";
 import type {MailFolderAIResult} from "../shared/mail-folder-ai";
-import type {RecoveryPreview,RecoveryResult,RecoveryConfirmation} from "../shared/recovery-model";
+import type {RecoveryPreview,RecoveryResult,RecoveryConfirmation,RecoveryTaskPreview,RecoveryTaskSelection} from "../shared/recovery-model";
 import type { MailCandidate, MailCandidateChoice, MailCandidateChoiceResult } from "../shared/mail-candidates";
 
 import type {WorkspaceHistoryItems,WorkspaceHistoryMarker} from "../shared/workspace-history-contract";
@@ -650,6 +650,9 @@ const desktopApi = Object.freeze({
     inspect: () => ipcRenderer.invoke(IPC_CHANNELS.backupInspect) as Promise<RecoveryPreview|null>,
     restore: (input:RecoveryConfirmation) =>
       ipcRenderer.invoke(IPC_CHANNELS.backupRestore,input) as Promise<RecoveryResult|null>,
+    previewTasks: (reviewId:string) => ipcRenderer.invoke(IPC_CHANNELS.backupTaskPreview,reviewId) as Promise<RecoveryTaskPreview>,
+    recoverTasks: (input:RecoveryTaskSelection) =>
+      ipcRenderer.invoke(IPC_CHANNELS.backupTaskRecover,input) as Promise<{created:number;skipped:number}|null>,
     cancel: () => ipcRenderer.invoke(IPC_CHANNELS.backupCancel) as Promise<{canceled:true}>,
   }),
   focus: Object.freeze({
