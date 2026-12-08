@@ -1,13 +1,23 @@
 import {useEffect,useRef,useState} from "react";
-import type {NotionColumn,NotionMapping,NotionPreview,NotionTaskPlan} from "../../shared/notion-import-model";
+import type {NotionColumn,NotionMapping,NotionPreview,NotionTaskPlan,NotionConnectionStatus,NotionAccessError} from "../../shared/notion-import-model";
 
 const planLabel:Record<NotionTaskPlan["action"],string>={
   create:"新任务",update:"可更新",unchanged:"无变化",
   protected:"保留本机版本（已有编辑、云同步、字段映射不同或缺少导入记录）",removed:"本机已删除，不会重新创建",
 };
 
+const accessHelp:Record<NotionAccessError,string>={
+  credential:"令牌无效或已撤销。请重新授权并更换令牌。",
+  source:"无法读取指定来源。请核对资源 ID，并在 Notion 中仅分享所需页面或数据源。",
+  throttled:"Notion 限流。请稍后手动重试。",
+  network:"无法连接 Notion。请检查网络后手动重试。",
+  provider:"Notion 暂时没有返回可用数据。请稍后手动重试。",
+};
+
 export default function NotionImportPanel({onImported}:{onImported:()=>void}){
-  const [connected,setConnected]=useState(false);
+  const [status,setStatus]=useState<NotionConnectionStatus>({connected:false});
+  const [replacing,setReplacing]=useState(false);
+  const connected=status.connected;
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState(""),[message,setMessage]=useState("");
   const [kind,setKind]=useState<"note"|"tasks">("note");
@@ -21,7 +31,7 @@ export default function NotionImportPanel({onImported}:{onImported:()=>void}){
   useEffect(()=>{
     const generation=++counter.current;
     if(notion)void notion.status().then(result=>{
-      if(counter.current===generation)setConnected(result.connected);
+      if(counter.current===generation)setStatus(result);
     }).catch(()=>{if(counter.current===generation)setError("无法读取本机 Notion 连接。");});
     return()=>{counter.current++;void notion?.cancel().catch(()=>undefined);};
   },[notion]);
@@ -32,7 +42,14 @@ export default function NotionImportPanel({onImported}:{onImported:()=>void}){
     setError("");setMessage("");setBusy(true);
     try{await action();}
     catch(e){if(counter.current===generation)setError(e instanceof Error?e.message:"Notion 操作未完成。");}
-    finally{if(counter.current===generation)setBusy(false);}
+    finally{
+      // Status is local-only and deliberately does not probe Notion.
+      if(counter.current===generation&&notion){
+        try{const next=await notion.status();if(counter.current===generation)setStatus(next);}
+        catch{if(counter.current===generation)setError(current=>current||"无法读取本机 Notion 连接。");}
+      }
+      if(counter.current===generation)setBusy(false);
+    }
   }
   function clearDraft(clearColumns:boolean){
     setPreview(null);setSelected([]);
@@ -46,22 +63,33 @@ export default function NotionImportPanel({onImported}:{onImported:()=>void}){
   return <section className="panel" aria-label="Notion 只读导入与更新">
     <div className="panel-heading"><div><div className="eyebrow">NOTION</div><h2>Notion 只读导入与更新</h2></div></div>
     <p className="privacy-note">使用仅获读取权限的内部集成，手动指定页面或数据源。预览不会创建任务或笔记，也不会修改 Notion。</p>
-    {!connected&&<form onSubmit={e=>{
+    {status.connected&&<div role="status">
+      <p>连接范围：只读访问你在 Notion 中授权、并在此处指定的页面或数据源。不访问整个工作区。</p>
+      <p>最近一次成功手动导入或更新：{status.lastSuccessfulSyncAt
+        ? <time dateTime={status.lastSuccessfulSyncAt}>{new Date(status.lastSuccessfulSyncAt).toLocaleString()}</time>
+        : "暂无记录"}</p>
+      {status.lastAccessError&&<p>上次访问：{accessHelp[status.lastAccessError]}</p>}
+    </div>}
+    {(!connected||replacing)&&<form onSubmit={e=>{
       e.preventDefault();
       const token=secret.current?.value??"";
       if(secret.current)secret.current.value="";
-      void run(async()=>{const result=await notion.connect(token);setConnected(result.connected);setMessage("Notion 已连接。");});
+      void run(async()=>{await notion.connect(token);clearDraft(true);setSourceId("");setReplacing(false);setMessage(connected?"Notion 令牌已更换。":"Notion 已连接。");});
     }}>
       <label>内部集成令牌 <input ref={secret} type="password" autoComplete="off" required disabled={busy}/></label>
-      <div className="button-row"><button type="submit" className="primary-button" disabled={busy}>连接 Notion</button>
-        <button type="button" className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{
-          await notion.disconnect();setMessage("已清除本机连接。");
-        })}>清除本机连接</button></div>
+      <div className="button-row"><button type="submit" className="primary-button" disabled={busy}>{replacing?"验证并更换令牌":"连接 Notion"}</button>
+        {replacing?<button type="button" className="secondary-button" disabled={busy} onClick={()=>setReplacing(false)}>取消更换</button>:
+          <button type="button" className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{
+            await notion.disconnect();setMessage("已清除本机连接。");
+          })}>清除本机连接</button>}</div>
     </form>}
-    {connected&&<>
+    {connected&&!replacing&&<>
       <div className="button-row">
+        <button className="secondary-button" type="button" disabled={busy} onClick={()=>{
+          clearDraft(true);setReplacing(true);
+        }}>重新授权 / 更换令牌</button>
         <button className="secondary-button" type="button" disabled={busy} onClick={()=>void run(async()=>{
-          await notion.disconnect();setConnected(false);clearDraft(true);setMessage("已断开，导入的个人笔记和任务仍保留。");
+          await notion.disconnect();clearDraft(true);setSourceId("");setMessage("已断开，导入的个人笔记和任务仍保留。");
         })}>断开 Notion</button>
       </div>
       <label>来源类型 <select value={kind} disabled={busy} onChange={e=>{

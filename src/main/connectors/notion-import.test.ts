@@ -1,4 +1,4 @@
-import {mkdtemp,readFile,rm} from "node:fs/promises";
+import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {afterEach,describe,expect,it,vi} from "vitest";
@@ -300,5 +300,85 @@ describe("Notion explicit local note refresh",()=>{
       expect(kb.planNotionNote(id,"Upstream","Changed upstream body")).toEqual({action:"protected"});
       expect(kb.getDocument(doc.id)).toMatchObject({title:"Imported",text:"Original body",revision:doc.revision+2});
     }finally{kb.close();}
+  });
+});
+
+
+describe("Notion connection console",()=>{
+  it("loads a legacy token offline, records confirmed writes and classified access failures, and clears them on reauthorization",async()=>{
+    const dir=await mkdtemp(join(tmpdir(),"sa-notion-status-"));dirs.push(dir);
+    const file=join(dir,"notion.enc"),vault=new NotionVault(file,mockCrypto);
+    await writeFile(file,await mockCrypto.encryptStringAsync(token));
+    let clock=1_800_000_000_000,http=200,calls=0;
+    const transport:typeof fetch=vi.fn(async(input,init)=>{
+      calls++;
+      const {pathname}=new URL(String(input));
+      if(pathname==="/v1/users/me"){
+        if(new Headers(init?.headers).get("Authorization")?.endsWith("ntn_badfixture123"))return new Response(null,{status:401});
+        return bot();
+      }
+      if(http!==200)return Response.json({message:"PRIVATE raw provider error",secret:token},{status:http});
+      if(pathname==="/v1/pages/"+note)return Response.json(page());
+      expect(pathname).toBe("/v1/blocks/"+note+"/children");
+      return okList([block("PRIVATE note contents")]);
+    });
+    const svc=()=>new NotionImportService(vault,transport,()=>clock);
+    let service=svc();
+    expect(await service.status()).toEqual({connected:true,lastSuccessfulSyncAt:null,lastAccessError:null});
+    expect(calls).toBe(0);
+    const req={kind:"note",sourceId:note};
+    let p=await service.preview("window",req);
+    expect((await service.status()).connected).toBe(true);
+    expect(await service.status()).toMatchObject({lastSuccessfulSyncAt:null});
+    await expect(service.commit("window",p.id,undefined,()=>{throw Error("local conflict");})).rejects.toThrow("local conflict");
+    expect(await service.status()).toMatchObject({lastSuccessfulSyncAt:null,lastAccessError:null});
+    p=await service.preview("window",req);clock+=1_000;
+    await service.commit("window",p.id,undefined,()=>({created:1,skipped:0}));
+    const stamp=new Date(clock).toISOString();
+    service=svc();
+    expect(await service.status()).toEqual({connected:true,lastSuccessfulSyncAt:stamp,lastAccessError:null});
+    for(const [code,expected] of [[429,"throttled"],[403,"source"],[401,"credential"],[500,"provider"]] as const){
+      http=code;
+      await expect(service.preview("window",req)).rejects.toThrow("Notion");
+      service=svc();
+      const before=calls;
+      expect(await service.status()).toEqual({connected:true,lastSuccessfulSyncAt:stamp,lastAccessError:expected});
+      expect(calls).toBe(before);
+    }
+    const clear=(await mockCrypto.decryptStringAsync(await readFile(file))).result;
+    expect(clear).not.toContain("PRIVATE");
+    expect(clear).not.toContain(note);
+    expect(Object.keys(JSON.parse(clear)).sort()).toEqual(["lastAccessError","lastSuccessfulSyncAt","token","version"]);
+    await expect(service.connect("window","ntn_badfixture123")).rejects.toThrow("令牌无效");
+    expect(await service.status()).toMatchObject({lastSuccessfulSyncAt:stamp,lastAccessError:"provider"});
+    await service.connect("window","ntn_newfixture12345");
+    expect(await service.status()).toEqual({connected:true,lastSuccessfulSyncAt:null,lastAccessError:null});
+    http=200;
+    await service.preview("window",req);
+    await service.disconnect();
+    expect(await svc().status()).toEqual({connected:false});
+    await expect(readFile(file)).rejects.toMatchObject({code:"ENOENT"});
+  });
+
+  it("does not report a confirmed local write as failed when the history cannot be saved",async()=>{
+    const dir=await mkdtemp(join(tmpdir(),"sa-notion-status-error-"));dirs.push(dir);
+    let writes=0;
+    const vault=new NotionVault(join(dir,"token.enc"),{...mockCrypto,
+      encryptStringAsync:async value=>{
+        if(++writes>1)throw Error("storage unavailable");
+        return mockCrypto.encryptStringAsync(value);
+      },
+    });
+    const transport:typeof fetch=vi.fn(async(input)=>{
+      const {pathname}=new URL(String(input));
+      if(pathname==="/v1/users/me")return bot();
+      return pathname.startsWith("/v1/pages/")?Response.json(page()):okList([block("Reviewed text")]);
+    });
+    const service=new NotionImportService(vault,transport,()=>300);
+    await service.connect("window",token);
+    const p=await service.preview("window",{kind:"note",sourceId:note}),write=vi.fn(()=>({created:1,skipped:0}));
+    expect(await service.commit("window",p.id,undefined,write)).toEqual({created:1,skipped:0});
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(await service.status()).toMatchObject({connected:true,lastSuccessfulSyncAt:new Date(300).toISOString()});
   });
 });

@@ -3,7 +3,8 @@ import {mkdir,rename,rm,writeFile} from "node:fs/promises";
 import {dirname} from "node:path";
 import {readBounded} from "../local-media-io";
 import type {EncryptionProvider} from "./canvas-credentials";
-import type {NotionColumn,NotionMapping,NotionPreview,NotionTaskDraft,NotionCommitResult,NotionTaskPlan,NotionNotePlan} from "../../shared/notion-import-model";
+import {NOTION_ACCESS_ERRORS} from "../../shared/notion-import-model";
+import type {NotionAccessError,NotionConnectionStatus,NotionColumn,NotionMapping,NotionPreview,NotionTaskDraft,NotionCommitResult,NotionTaskPlan,NotionNotePlan} from "../../shared/notion-import-model";
 import {parseCreateTask} from "../../shared/local-model";
 import {parseQuickCapture,QUICK_NOTE_MAX_BODY} from "../../shared/quick-capture-model";
 
@@ -48,6 +49,9 @@ async function responseJson(res:Response):Promise<Record<string,unknown>>{
     throw Error("Notion 返回了无效响应。");
   }finally{r.releaseLock();}
 }
+class NotionRequestError extends Error {
+  constructor(readonly code:NotionAccessError,message:string){super(message);}
+}
 class NotionApi{
   constructor(private readonly token:string,private readonly transport:typeof fetch){}
   private async request(path:string,signal:AbortSignal,body?:Record<string,unknown>){
@@ -59,15 +63,22 @@ class NotionApi{
           Accept:"application/json",...(body?{"Content-Type":"application/json"}:{})},
         ...(body?{body:JSON.stringify(body)}:{}),
         signal:AbortSignal.any([signal,AbortSignal.timeout(15_000)])});
-    }catch{throw Error("无法连接 Notion，请检查网络后重试。");}
+    }catch{
+      signal.throwIfAborted();
+      throw new NotionRequestError("network","无法连接 Notion，请检查网络后重试。");
+    }
     if(!res.ok){
       await res.body?.cancel().catch(()=>undefined);
-      if(res.status===401)throw Error("Notion 令牌无效或已撤销。");
-      if(res.status===403||res.status===404)throw Error("Notion 未授予该来源读取权限，或该 ID 不存在。");
-      if(res.status===429)throw Error("Notion 读取受到限流，请稍后重试。");
-      throw Error("Notion 暂无法完成读取。");
+      if(res.status===401)throw new NotionRequestError("credential","Notion 令牌无效或已撤销。");
+      if(res.status===403||res.status===404)throw new NotionRequestError("source","Notion 未授予该来源读取权限，或该 ID 不存在。");
+      if(res.status===429)throw new NotionRequestError("throttled","Notion 读取受到限流，请稍后重试。");
+      throw new NotionRequestError("provider","Notion 暂无法完成读取。");
     }
-    return responseJson(res);
+    try{return await responseJson(res);}
+    catch{
+      signal.throwIfAborted();
+      throw new NotionRequestError("provider","Notion 返回了无效响应。");
+    }
   }
   async verify(signal:AbortSignal){
     const self=await this.request("/v1/users/me",signal);
@@ -192,25 +203,38 @@ async function readPreview(api:NotionApi,req:ReturnType<typeof mapRequest>,signa
   }
   return {kind:"tasks",title:usableTitle(head),rows:[...drafts.values()].sort((a,b)=>a.id.localeCompare(b.id)),skippedRows};
 }
+type ConnectionRecord={token:string;lastSuccessfulSyncAt:string|null;lastAccessError:NotionAccessError|null};
+const newConnection=(token:string):ConnectionRecord=>({token,lastSuccessfulSyncAt:null,lastAccessError:null});
+function readConnection(clear:string):ConnectionRecord{
+  // Older versions encrypted only the raw token. They have no sync history.
+  if(!clear.startsWith("{"))return newConnection(credential(clear));
+  const v=record(JSON.parse(clear));
+  if(!v||v.version!==1)throw Error("Invalid Notion connection");
+  const stamp=v.lastSuccessfulSyncAt,kind=v.lastAccessError;
+  if(stamp!==null&&(typeof stamp!=="string"||!Number.isFinite(Date.parse(stamp))||new Date(stamp).toISOString()!==stamp))
+    throw Error("Invalid Notion timestamp");
+  if(kind!==null&&!NOTION_ACCESS_ERRORS.includes(kind as NotionAccessError))throw Error("Invalid Notion error code");
+  return {token:credential(v.token),lastSuccessfulSyncAt:stamp,lastAccessError:kind as NotionAccessError|null};
+}
 export class NotionVault{
   constructor(private readonly file:string,private readonly crypto:EncryptionProvider,private readonly trusted=()=>true){}
   private async requireEncryption(){
     if(!this.trusted()||!await this.crypto.isAsyncEncryptionAvailable())throw Error("本机系统加密不可用，不会保存 Notion 令牌。");
   }
-  async load():Promise<string|null>{
+  async load():Promise<ConnectionRecord|null>{
     let data:Buffer;
     try{data=await readBounded(this.file,16*1024);}
     catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return null;throw Error("无法读取本机 Notion 连接。");}
     await this.requireEncryption();
-    try{return credential((await this.crypto.decryptStringAsync(data)).result);}
+    try{return readConnection((await this.crypto.decryptStringAsync(data)).result);}
     catch{throw Error("无法读取本机 Notion 连接。");}
   }
-  async save(token:string){
+  async save(value:ConnectionRecord,signal?:AbortSignal){
     await this.requireEncryption();
-    const bytes=await this.crypto.encryptStringAsync(credential(token));
+    const bytes=await this.crypto.encryptStringAsync(JSON.stringify({...value,version:1}));
     await mkdir(dirname(this.file),{recursive:true});
     const tmp=this.file+"."+randomUUID()+".tmp";
-    try{await writeFile(tmp,bytes,{mode:0o600,flag:"wx"});await rename(tmp,this.file);}
+    try{await writeFile(tmp,bytes,{mode:0o600,flag:"wx"});signal?.throwIfAborted();await rename(tmp,this.file);}
     finally{await rm(tmp,{force:true});}
   }
   clear(){return rm(this.file,{force:true});}
@@ -237,23 +261,48 @@ export class NotionImportService{
     this.pending=p;
     return p;
   }
-  private async api(){
-    const token=await this.vault.load();
-    if(!token)throw Error("请先连接 Notion。");
-    return new NotionApi(token,this.transport);
+  private async withConnection<T>(signal:AbortSignal,kind:"read"|"commit",job:(api:NotionApi)=>Promise<T>):Promise<T>{
+    const saved=await this.vault.load();
+    if(!saved)throw Error("请先连接 Notion。");
+    const connection=this.volatileStatus?.token===saved.token?this.volatileStatus:saved;
+    const api=new NotionApi(connection.token,this.transport);
+    let result:T;
+    try{result=await job(api);}
+    catch(err){
+      if(err instanceof NotionRequestError&&!signal.aborted)
+        await this.journal({...connection,lastAccessError:err.code},signal);
+      throw err;
+    }
+    if(kind==="commit")
+      // The local transaction already succeeded. Never turn a metadata
+      // failure into an apparent rollback or invite a duplicate retry.
+      await this.journal({...connection,lastSuccessfulSyncAt:new Date(this.now()).toISOString(),lastAccessError:null});
+    else if(connection.lastAccessError!==null&&!signal.aborted)
+      await this.journal({...connection,lastAccessError:null},signal);
+    return result;
   }
-  async status(){return {connected:!!await this.vault.load()};}
+  private volatileStatus:ConnectionRecord|null=null;
+  private async journal(value:ConnectionRecord,signal?:AbortSignal){
+    try{await this.vault.save(value,signal);this.volatileStatus=null;}
+    catch{if(!signal?.aborted)this.volatileStatus=value;}
+  }
+  async status():Promise<NotionConnectionStatus>{
+    const saved=await this.vault.load();
+    if(!saved)return {connected:false};
+    const visible=this.volatileStatus?.token===saved.token?this.volatileStatus:saved;
+    return {connected:true,lastSuccessfulSyncAt:visible.lastSuccessfulSyncAt,lastAccessError:visible.lastAccessError};
+  }
   connect(key:string,token:unknown){
     return this.run(async signal=>{
       this.stage=null;
       const valid=credential(token);await new NotionApi(valid,this.transport).verify(signal);
-      signal.throwIfAborted();await this.vault.save(valid);
+      signal.throwIfAborted();await this.vault.save(newConnection(valid),signal);this.volatileStatus=null;
       return {connected:true};
     },key);
   }
   disconnect(){
     if(this.active)return Promise.reject(Error("请先取消正在进行的 Notion 操作。"));
-    return this.run(async()=>{this.stage=null;await this.vault.clear();return {connected:false};});
+    return this.run(async()=>{this.stage=null;await this.vault.clear();this.volatileStatus=null;return {connected:false};});
   }
   async cancel(key?:string){
     if(!key||this.stage?.key===key)this.stage=null;
@@ -262,13 +311,14 @@ export class NotionImportService{
   listColumns(key:string,sourceId:unknown){
     return this.run(async signal=>{
       this.stage=null;
-      return columns(await (await this.api()).object("data_sources",notionResourceId(sourceId),signal));
+      const id=notionResourceId(sourceId);
+      return this.withConnection(signal,"read",async api=>columns(await api.object("data_sources",id,signal)));
     },key);
   }
   preview(key:string,raw:unknown,planTasks?:PlanTasks,planNote?:PlanNote){
     return this.run(async signal=>{
       this.stage=null;
-      const request=mapRequest(raw),read=await readPreview(await this.api(),request,signal);
+      const request=mapRequest(raw),read=await this.withConnection(signal,"read",api=>readPreview(api,request,signal));
       signal.throwIfAborted();
       const preview:NotionPreview={...read,id:randomUUID()};
       if(preview.kind==="tasks"&&read.kind==="tasks"&&request.kind==="tasks"&&planTasks){
@@ -291,12 +341,14 @@ export class NotionImportService{
         (stage.preview.kind==="tasks"&&(!selected.length||selected.length>20||
           new Set(selected).size!==selected.length||!selected.every(id=>(stage.preview as Extract<NotionPreview,{kind:"tasks"}>).rows.some(r=>r.id===id)))))
         throw Error("请选择 1–20 条已预览的 Notion 任务。");
-      const read=await readPreview(await this.api(),stage.request,signal);
-      if(stage.expires<=this.now()||this.stage!==stage||digest(read)!==stage.digest)
-        throw Error("Notion 内容或访问范围已变化，未写入本机。请重新预览。");
-      signal.throwIfAborted();
-      this.stage=null;
-      return write(read,stage.request,selected,stage.preview);
+      return this.withConnection(signal,"commit",async api=>{
+        const read=await readPreview(api,stage.request,signal);
+        if(stage.expires<=this.now()||this.stage!==stage||digest(read)!==stage.digest)
+          throw Error("Notion 内容或访问范围已变化，未写入本机。请重新预览。");
+        signal.throwIfAborted();
+        this.stage=null;
+        return write(read,stage.request,selected,stage.preview);
+      });
     },key);
   }
 }
