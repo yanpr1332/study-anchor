@@ -416,7 +416,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
       onChange={event=>setExportDetails(event.target.checked)}/>ICS 导出包含地点和备注（默认不包含）</label>
     {preview&&<div className="ai-preview" role="region" aria-label="ICS 导入确认">
       <h3>导入前核对：{preview.filename}</h3>
-      <p>共 {preview.events.length} 个待导入事件（每次重复均列为独立日期）。确认在 {new Date(preview.expiresAt).toLocaleString("zh-CN")} 前有效。</p>
+      <p>共 {preview.events.length} 个待导入事件（重复日程按次列出，已取消的场次不列入）。确认在 {new Date(preview.expiresAt).toLocaleString("zh-CN")} 前有效。</p>
       {previewConflicts.length>0&&<div className="retention-warning" role="alert">
         <strong>检测到日程重叠（前 12 条）</strong>
         <ul>{previewConflicts.map((msg,i)=><li key={i}>{msg}</li>)}</ul>
@@ -424,6 +424,7 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
       </div>}
       <ul className="fixed-import-events">{preview.events.map((item,i)=><li key={i}>
         <strong>{item.title}</strong> · {item.day} {minuteString(item.startMinute)}–{minuteString(item.startMinute+item.durationMinutes)}
+        {item.icsReplacementOf&&<small> · 单次调整</small>}
         {item.details?.location&&<p>地点：{item.details.location}</p>}
         {item.details?.notes&&<details className="fixed-event-notes"><summary>查看待导入备注</summary><p>{item.details.notes}</p></details>}
       </li>)}</ul>
@@ -432,6 +433,6 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
         <button className="secondary-button" disabled={busy} onClick={()=>void cancelImport()}>取消预览</button>
       </div>
     </div>}
-    <p className="privacy-note">ICS 导出仅包含人工/ICS 固定事项，不包含 Canvas 或任务。ICS 支持单日和跨午夜计时事项（不超过 24 小时，拆分后每天至少 15 分钟）、最多 14 天的全天事项、UTC/本地浮动时间、IANA TZID 时区以及有限每日或每周重复（COUNT 或 UNTIL，支持 BYDAY、INTERVAL 1–8，最多 250 次且不超过两年），可用 EXDATE 跳过指定场次，或用 RDATE 加入同一钟点的补课日期；必须与 DTSTART 使用相同时间格式。重新导入不会删除此前已导入的事项。夏令时跳时或歧义时刻、超出时长限制及其他不支持的复杂规则会整文件拒绝，避免错误安排。手动重复课程可按范围批量修改或整组删除，ICS 仍可编辑单次或删除原有系列；旧版本独立课程仍需单条操作。导出使用设备本地浮动时间；同一次未拆散的跨日事项作为一条导出，不覆盖已有文件。</p>
+    <p className="privacy-note">ICS 导出仅包含人工/ICS 固定事项，不包含 Canvas 或任务。ICS 支持单日和跨午夜计时事项（不超过 24 小时，拆分后每天至少 15 分钟）、最多 14 天的全天事项、UTC/本地浮动时间、IANA TZID 时区以及有限每日或每周重复（COUNT 或 UNTIL，支持 BYDAY、INTERVAL 1–8，最多 250 次且不超过两年），可用 EXDATE 跳过指定场次，或用 RDATE 加入同一钟点的补课日期；必须与 DTSTART 使用相同时间格式。支持文件内的单次改期或取消；重新导入不会修改或删除已有事项。夏令时跳时或歧义时刻、超出时长限制及其他不支持的复杂规则会整文件拒绝，避免错误安排。手动重复课程可按范围批量修改或整组删除，ICS 仍可编辑单次或删除原有系列；旧版本独立课程仍需单条操作。导出使用设备本地浮动时间；同一次未拆散的跨日事项作为一条导出，不覆盖已有文件。</p>
   </section>;
 }

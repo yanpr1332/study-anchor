@@ -175,25 +175,56 @@ function recurrenceCutoff(until:string,startKey:string,start:string):{day:string
     return local.getTime()<=utc.getTime();
   }};
 }
-function parseEvent(fields:Map<string,string>,exclusions:ReadonlyArray<[string,string]>,
-  additions:ReadonlyArray<[string,string]>):FixedEventDraft[]{
+type ICSEventComponent={
+  fields:Map<string,string>;
+  exclusions:ReadonlyArray<[string,string]>;
+  additions:ReadonlyArray<[string,string]>;
+};
+function hasField(fields:Map<string,string>,base:string):boolean{
+  return [...fields.keys()].some(key=>key===base||key.startsWith(base+";"));
+}
+function calendarBasis(key:string,value:string):string{
+  const semicolon=key.indexOf(";");
+  const raw=semicolon<0?"":key.slice(semicolon);
+  const parameters=/^;VALUE=DATE$/i.test(raw)?";VALUE=DATE":raw.replace(/^;TZID=/i,";TZID=");
+  return JSON.stringify([parameters,value.endsWith("Z")]);
+}
+function addEventMetadata(rows:FixedEventDraft[],fields:Map<string,string>,fallback?:Map<string,string>){
+  const from=(name:string)=>fallback&&!hasField(fields,name)?fallback:fields;
+  const title=validateFixedTitle(decodeText(getField(from("SUMMARY"),"SUMMARY")[1]));
+  const details=parseFixedDetails({
+    location:optionalText(from("LOCATION"),"LOCATION"),notes:optionalText(from("DESCRIPTION"),"DESCRIPTION"),
+  });
+  return rows.map(row=>details.location||details.notes?{...row,title,details}:{...row,title});
+}
+function exceptionStatus(fields:Map<string,string>):string|undefined{
+  if(!hasField(fields,"STATUS"))return undefined;
+  const [key,value]=getField(fields,"STATUS"),status=value.toUpperCase();
+  if(key!=="STATUS"||!["TENTATIVE","CONFIRMED","CANCELLED"].includes(status))
+    throw Error("Unsupported ICS exception STATUS");
+  return status;
+}
+function parseEvent(component:ICSEventComponent,exceptions:ReadonlyArray<ICSEventComponent>):FixedEventDraft[]{
+  const {fields,exclusions,additions}=component;
   for(const key of fields.keys()){
     const name=key.split(";")[0];
-    if(["RECURRENCE-ID","DURATION"].includes(name))
-      throw Error("Unsupported ICS recurrence exception or duration");
+    if(name==="DURATION")throw Error("Unsupported ICS recurrence exception or duration");
     if(name==="RRULE"&&key!=="RRULE")throw Error("Unsupported ICS RRULE parameters");
   }
   const uid=getField(fields,"UID")[1];
-  if(!uid||uid.length>180||/[^\x21-\x7e]/.test(uid))throw Error("Invalid ICS UID");
   const title=validateFixedTitle(decodeText(getField(fields,"SUMMARY")[1]));
-  const details=parseFixedDetails({location:optionalText(fields,"LOCATION"),notes:optionalText(fields,"DESCRIPTION")});
-  const addDetails=(slot:FixedEventDraft)=>details.location||details.notes?{...slot,details}:slot;
+  // Validate master metadata even when every occurrence is cancelled or excluded.
+  const addDetails=(rows:FixedEventDraft[])=>addEventMetadata(rows,fields);
+  addDetails([]);
   const [sk,sv]=getField(fields,"DTSTART"),[ek,ev]=getField(fields,"DTEND");
   const recurrence=fields.get("RRULE");
   if(!recurrence){
+    if(exceptions.length)throw Error("ICS RECURRENCE-ID requires a finite daily or weekly master");
     if(exclusions.length||additions.length)throw Error("ICS EXDATE/RDATE requires a finite daily or weekly RRULE");
-    return makeSlots(uid,title,sk,sv,ek,ev).map(addDetails);
+    return addDetails(makeSlots(uid,title,sk,sv,ek,ev));
   }
+  if(exceptions.length&&exceptionStatus(fields)==="CANCELLED")
+    throw Error("ICS recurrence exception cannot belong to a cancelled master");
   const excluded=recurrenceDates("EXDATE",exclusions,sk,sv);
   const dates=recurrenceDates("RDATE",additions,sk,sv);
   makeSlots(uid,title,sk,sv,ek,ev); // Validate the template even when DTSTART is excluded.
@@ -255,18 +286,45 @@ function parseEvent(fields:Map<string,string>,exclusions:ReadonlyArray<[string,s
   for(const date of excluded){
     if(!dates.delete(date))throw Error("ICS EXDATE does not match an occurrence in the finite daily or weekly series");
   }
+  const byOriginalDate=new Map<string,Map<string,string>>();
+  for(const {fields:override,exclusions:omit,additions:include} of exceptions){
+    if(omit.length||include.length||hasField(override,"RRULE")||hasField(override,"DURATION"))
+      throw Error("Unsupported ICS recurrence exception: nested recurrence or duration");
+    const [key,stamp]=getField(override,"RECURRENCE-ID");
+    const date=rawDay(stamp);
+    // Match the original start in the source clock (not the moved date or device date).
+    // This also rejects RANGE, arbitrary parameters and mixed value types / clock bases.
+    if(calendarBasis(key,stamp)!==calendarBasis(sk,sv)||stamp!==shiftRawDate(sv,date))
+      throw Error("Unsupported ICS recurrence exception: RECURRENCE-ID must match the original DTSTART clock; RANGE is not supported");
+    if(!dates.has(date)||byOriginalDate.has(date))
+      throw Error("ICS RECURRENCE-ID is duplicate or does not match an existing occurrence");
+    byOriginalDate.set(date,override);
+  }
   const slots:FixedEventDraft[]=[];
   for(const date of [...dates].sort()){
-    const futureEnd=dayOffset(date,rawEndOffset);
     const sourceUid=uid+"#"+date.replace(/-/g,"");
-    slots.push(...makeSlots(sourceUid,title,sk,shiftRawDate(sv,date),
-      ek,shiftRawDate(ev,futureEnd)).map(row=>({...row,seriesKey:uid})));
+    const override=byOriginalDate.get(date);
+    if(override&&exceptionStatus(override)==="CANCELLED")continue;
+    let rows:FixedEventDraft[];
+    if(override){
+      const [newStart,start]=getField(override,"DTSTART"),[newEnd,end]=getField(override,"DTEND");
+      if(calendarBasis(newStart,start)!==calendarBasis(sk,sv))
+        throw Error("ICS rescheduled DTSTART must use the original time basis");
+      const moved=rawDay(start);
+      if(moved<dayOffset(initial,-730)||moved>horizon)
+        throw Error("ICS rescheduled DTSTART is outside the two-year import window");
+      rows=addEventMetadata(makeSlots(sourceUid,title,newStart,start,newEnd,end),override,fields);
+    }else{
+      const futureEnd=dayOffset(date,rawEndOffset);
+      rows=addDetails(makeSlots(sourceUid,title,sk,shiftRawDate(sv,date),ek,shiftRawDate(ev,futureEnd)));
+    }
+    slots.push(...rows.map(row=>({...row,seriesKey:uid,...(override?{icsReplacementOf:sourceUid}:{})})));
     if(slots.length>MAX_ICS_EVENTS)throw Error("Too many ICS events (maximum 250 day slots)");
   }
-  return slots.map(addDetails);
+  return slots;
 }
 
-/** All-or-nothing preview. Only finite daily/weekly COUNT/UNTIL recurrence and IANA zones are supported. */
+/** All-or-nothing preview of bounded daily/weekly recurrences and their single-instance exceptions. */
 export function parseICS(text:string):FixedEventDraft[]{
   if(typeof text!=="string"||new TextEncoder().encode(text).byteLength>MAX_ICS_BYTES||
      /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text))
@@ -282,7 +340,9 @@ export function parseICS(text:string):FixedEventDraft[]{
     throw Error("Not a valid ICS VCALENDAR");
   const result:FixedEventDraft[]=[];
   let fields:Map<string,string>|null=null;
-  const seenUids=new Set<string>();
+  const groups=new Map<string,{master?:ICSEventComponent;exceptions:ICSEventComponent[]}>();
+  const masterOrder:string[]=[];
+  let componentCount=0;
   let exclusions:Array<[string,string]>=[],additions:Array<[string,string]>=[];
   let inTimezone=false;
   let ended=false;
@@ -302,10 +362,17 @@ export function parseICS(text:string):FixedEventDraft[]{
     if(line==="END:VEVENT"){
       if(!fields)throw Error("Unexpected ICS end event");
       const uid=getField(fields,"UID")[1];
-      if(seenUids.has(uid))throw Error("Duplicate ICS UID in import file");
-      seenUids.add(uid);
-      result.push(...parseEvent(fields,exclusions,additions));
-      if(result.length>MAX_ICS_EVENTS)throw Error("Too many ICS events (maximum 250)");
+      if(!uid||uid.length>180||/[^\x21-\x7e]/.test(uid))throw Error("Invalid ICS UID");
+      if(++componentCount>2*MAX_ICS_EVENTS)throw Error("Too many ICS event components");
+      const group=groups.get(uid)??{exceptions:[]};
+      const component={fields,exclusions,additions};
+      if(hasField(fields,"RECURRENCE-ID"))group.exceptions.push(component);
+      else{
+        if(group.master)throw Error("Duplicate ICS UID in import file");
+        group.master=component;
+        masterOrder.push(uid);
+      }
+      groups.set(uid,group);
       fields=null;continue;
     }
     if(line==="END:VCALENDAR"){
@@ -329,7 +396,14 @@ export function parseICS(text:string):FixedEventDraft[]{
       fields.set(key,value);
     }
   }
-  if(!ended||fields||inTimezone||!result.length)throw Error("No valid ICS events");
+  if(!ended||fields||inTimezone)throw Error("No valid ICS events");
+  if(masterOrder.length!==groups.size)throw Error("ICS RECURRENCE-ID is missing its same-UID master event");
+  for(const uid of masterOrder){
+    const {master,exceptions}=groups.get(uid)!;
+    result.push(...parseEvent(master!,exceptions));
+    if(result.length>MAX_ICS_EVENTS)throw Error("Too many ICS events (maximum 250)");
+  }
+  if(!result.length)throw Error("No valid ICS events");
   if(new Set(result.map(x=>x.sourceUid)).size!==result.length)
     throw Error("Duplicate ICS UID in import file");
   return result;

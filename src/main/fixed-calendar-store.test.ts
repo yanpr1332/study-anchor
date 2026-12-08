@@ -791,3 +791,33 @@ describe("manual calendar project catalog",()=>{
     }]);
   });
 });
+
+it("does not add moved continuation slots or overwrite edited/cancelled occurrences on reimport",()=>{
+  const db=calendar(),fresh=calendar(),wrap=(...rows:string[])=>[
+    "BEGIN:VCALENDAR","VERSION:2.0","BEGIN:VEVENT","UID:lab","SUMMARY:Lab",
+    "DTSTART:20261111T090000","DTEND:20261111T100000","RRULE:FREQ=DAILY;COUNT=3",
+    "END:VEVENT",...rows,"END:VCALENDAR",
+  ].join("\r\n");
+  expect(db.import(parseICS(wrap()),now)).toEqual({added:3,alreadyPresent:0});
+  const before=db.list().find(e=>e.sourceUid==="lab#20261111")!;
+  db.edit({id:before.id,title:"My lab",day:"2026-11-11",startMinute:600,durationMinutes:60});
+  const adjusted=parseICS(wrap(
+    "BEGIN:VEVENT","UID:lab","RECURRENCE-ID:20261111T090000","DTSTART:20261115T233000",
+    "DTEND:20261116T004500","END:VEVENT",
+    "BEGIN:VEVENT","UID:lab","RECURRENCE-ID:20261112T090000","STATUS:CANCELLED","END:VEVENT",
+  ));
+  expect(adjusted.map(e=>[e.sourceUid,e.day])).toEqual([
+    ["lab#20261111","2026-11-15"],[" 1lab#20261111","2026-11-16"],["lab#20261113","2026-11-13"],
+  ]);
+  expect(db.import(adjusted,now)).toEqual({added:0,alreadyPresent:3});
+  expect(db.list()).toHaveLength(3);
+  expect(db.list()).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:before.id,title:"My lab",startMinute:600}),
+    expect.objectContaining({day:"2026-11-12",sourceUid:"lab#20261112"}),
+  ]));
+  expect(fresh.import(adjusted,now)).toEqual({added:3,alreadyPresent:0});
+  expect(fresh.list().map(e=>e.day)).toEqual(["2026-11-13","2026-11-15","2026-11-16"]);
+  // An existing continuation alone is enough to block partial re-insertion.
+  expect(fresh.delete(fresh.list().find(e=>e.sourceUid==="lab#20261111")!.id)).toBe(true);
+  expect(fresh.import(adjusted,now)).toEqual({added:0,alreadyPresent:3});
+});
