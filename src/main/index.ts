@@ -2141,13 +2141,14 @@ function registerIpcHandlers(): void {
     return notion().preview(String(event.sender.id),raw,(read,request)=>{
       const scope=notionTaskScope(request.sourceId,request.mapping),db=localStore();
       return new Map(read.rows.map(row=>[row.id,db.planNotionTask(notionLocalId("task",row.id),scope,row)]));
-    });
+    },(read,sourceId)=>knowledge().planNotionNote(notionLocalId("note",sourceId),read.title,read.text));
   });
   handle(IPC_CHANNELS.notionImportCommit,(event,id:unknown,rows:unknown)=>{
     requireTrustedSender(event);
     return notion().commit(String(event.sender.id),id,rows,(preview,request,selected,reviewed)=>{
-      if(preview.kind==="note")return knowledge().importNotionNote(notionLocalId("note",request.sourceId),preview.title,preview.text);
-      if(request.kind!=="tasks"||reviewed.kind!=="tasks")throw Error("无效的 Notion 任务预览。");
+      if(preview.kind==="note"&&reviewed.kind==="note"&&reviewed.plan)
+        return knowledge().applyNotionNoteRefresh(notionLocalId("note",request.sourceId),preview.title,preview.text,reviewed.plan);
+      if(preview.kind!=="tasks"||request.kind!=="tasks"||reviewed.kind!=="tasks")throw Error("无效的 Notion 任务预览。");
       const chosen=new Set(selected);
       const plans=new Map(reviewed.rows.map(row=>[row.id,row.plan]));
       return localStore().applyNotionTaskRefresh(notionTaskScope(request.sourceId,request.mapping),

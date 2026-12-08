@@ -99,6 +99,12 @@ export default function NotionImportPanel({onImported}:{onImported:()=>void}){
         <h3>{preview.title}</h3>
         {preview.kind==="note"?<>
           {preview.skippedBlocks>0&&<p className="privacy-note">另有 {preview.skippedBlocks} 处嵌套或非文本内容未复制。</p>}
+          <p className="privacy-note">{planLabel[preview.plan?.action??"protected"]}</p>
+          {preview.plan?.action==="update"&&<details open>
+            <summary>当前本机笔记：{preview.plan.before.title}</summary>
+            <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"14rem",overflow:"auto"}}>{preview.plan.before.text}</pre>
+          </details>}
+          <h4>Notion 页面预览</h4>
           <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"22rem",overflow:"auto"}}>{preview.text}</pre>
         </>:<>
           <p className="privacy-note">请选择最多 20 条新建或可更新的任务。未能映射：{preview.skippedRows} 条。仅更新选中的本机任务，不回写 Notion，不自动创建提醒。</p>
@@ -114,14 +120,15 @@ export default function NotionImportPanel({onImported}:{onImported:()=>void}){
             <span> {row.dueDate??"无截止日期"}</span>{row.description&&<small> {row.description}</small>}
           </label></li>)}</ul>
         </>}
-        <button className="primary-button" type="button" disabled={busy||(preview.kind==="tasks"&&!selected.length)}
+        <button className="primary-button" type="button" disabled={busy||(preview.kind==="tasks"?!selected.length:
+          preview.plan?.action!=="create"&&preview.plan?.action!=="update")}
           onClick={()=>void run(async()=>{
             const result=await notion.commit(preview.id,preview.kind==="tasks"?selected:undefined);
             clearDraft(false);
             setMessage(preview.kind==="tasks"
               ? "本机新增 "+result.created+" 项、更新 "+(result.updated??0)+" 项。未选任务保持原样。"
-              : "本机新增 "+result.created+" 篇笔记；已有 "+result.skipped+" 篇保持原样。");onImported();
-          })}>{preview.kind==="tasks"?"确认新建或更新选中任务":"确认复制笔记到本机"}</button>
+              : "本机新增 "+result.created+" 篇、更新 "+(result.updated??0)+" 篇笔记。");onImported();
+          })}>{preview.kind==="tasks"?"确认新建或更新选中任务":preview.plan?.action==="update"?"确认更新本机笔记":"确认复制笔记到本机"}</button>
       </div>}
     </>}
     {busy&&<button type="button" className="small-button" onClick={()=>void notion.cancel()}>取消当前操作</button>}

@@ -5,8 +5,11 @@ export type NotionTaskFields=Omit<NotionTaskDraft,"id">;
 export type NotionTaskPlan=
   | {action:"create"|"unchanged"|"protected"|"removed"}
   | {action:"update";before:NotionTaskFields};
+export type NotionNotePlan=
+  | {action:"create"|"unchanged"|"protected"|"removed"}
+  | {action:"update";before:{title:string;text:string;revision:number}};
 export type NotionPreview=
-  | {kind:"note";id:string;title:string;text:string;skippedBlocks:number}
+  | {kind:"note";id:string;title:string;text:string;skippedBlocks:number;plan?:NotionNotePlan}
   | {kind:"tasks";id:string;title:string;rows:(NotionTaskDraft&{plan?:NotionTaskPlan})[];skippedRows:number};
 export type NotionCommitResult={created:number;skipped:number;updated?:number};
 export interface NotionBridge {

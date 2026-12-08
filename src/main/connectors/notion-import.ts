@@ -3,7 +3,7 @@ import {mkdir,rename,rm,writeFile} from "node:fs/promises";
 import {dirname} from "node:path";
 import {readBounded} from "../local-media-io";
 import type {EncryptionProvider} from "./canvas-credentials";
-import type {NotionColumn,NotionMapping,NotionPreview,NotionTaskDraft,NotionCommitResult,NotionTaskPlan} from "../../shared/notion-import-model";
+import type {NotionColumn,NotionMapping,NotionPreview,NotionTaskDraft,NotionCommitResult,NotionTaskPlan,NotionNotePlan} from "../../shared/notion-import-model";
 import {parseCreateTask} from "../../shared/local-model";
 import {parseQuickCapture,QUICK_NOTE_MAX_BODY} from "../../shared/quick-capture-model";
 
@@ -220,6 +220,7 @@ export function notionTaskScope(sourceId:string,m:NotionMapping){
 }
 type TaskRead=Extract<Candidate,{kind:"tasks"}>;
 type TaskRequest=Extract<ReturnType<typeof mapRequest>,{kind:"tasks"}>;
+type PlanNote=(read:Extract<Candidate,{kind:"note"}>,sourceId:string)=>NotionNotePlan;
 type PlanTasks=(read:TaskRead,request:TaskRequest)=>ReadonlyMap<string,NotionTaskPlan>;
 type Stage={key:string;preview:NotionPreview;request:ReturnType<typeof mapRequest>;expires:number;digest:string};
 export class NotionImportService{
@@ -264,7 +265,7 @@ export class NotionImportService{
       return columns(await (await this.api()).object("data_sources",notionResourceId(sourceId),signal));
     },key);
   }
-  preview(key:string,raw:unknown,planTasks?:PlanTasks){
+  preview(key:string,raw:unknown,planTasks?:PlanTasks,planNote?:PlanNote){
     return this.run(async signal=>{
       this.stage=null;
       const request=mapRequest(raw),read=await readPreview(await this.api(),request,signal);
@@ -274,6 +275,8 @@ export class NotionImportService{
         const plans=planTasks(read,request);
         preview.rows=read.rows.map(row=>({...row,plan:plans.get(row.id)??{action:"protected"}}));
       }
+      if(preview.kind==="note"&&read.kind==="note"&&planNote)
+        preview.plan=planNote(read,request.sourceId);
       this.stage={key,preview,request,expires:this.now()+5*60_000,digest:digest(read)};
       return preview;
     },key);

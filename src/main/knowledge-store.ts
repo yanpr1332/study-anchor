@@ -1,3 +1,4 @@
+import type {NotionNotePlan} from "../shared/notion-import-model";
 import {MAX_REVIEW_MISTAKES,parseReviewMistakeSave,REVIEW_MISTAKE_ERRORS,type ReviewMistake} from "../shared/review-mistake-model";
 import {AI_REVIEW_ERRORS} from "../shared/knowledge-ai-card";
 import {excerptWithTranscriptTime,parseTimedTranscript,transcriptCueHeader} from "../shared/timed-transcript";
@@ -384,6 +385,17 @@ export class KnowledgeStore {
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");throw error;}
     }
+    if(version<=12){
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        // No foreign key: a removed local copy must not be recreated on refresh.
+        this.db.exec(`CREATE TABLE IF NOT EXISTS notion_note_receipts (
+          source_path TEXT PRIMARY KEY, document_id TEXT NOT NULL,
+          document_revision INTEGER NOT NULL, fingerprint TEXT NOT NULL
+        ); PRAGMA user_version=13;`);
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
+    }
   }
 
   close():void{this.db.close();}
@@ -507,13 +519,65 @@ export class KnowledgeStore {
     return {created:saved.changed?1:0,skipped:saved.changed?0:1};
   }
 
+  private notionNoteSource(id:string):string{
+    const path="study-anchor-note:"+id;
+    if(!isOwnedNoteSource(path))throw Error("无效的 Notion 笔记编号。");
+    return path;
+  }
+
+  private notionNoteFingerprint(title:string,text:string):string{
+    return createHash("sha256").update(JSON.stringify([title,text.replace(/\r\n/g,"\n")])).digest("hex");
+  }
+
+  planNotionNote(id:string,title:string,text:string):NotionNotePlan{
+    const path=this.notionNoteSource(id);
+    const input=parseQuickCapture({kind:"note",title,text});
+    if(input.kind!=="note")throw Error("无效的 Notion 笔记。");
+    const current=this.db.prepare("SELECT id,title,content,format,revision FROM knowledge_documents WHERE source_path=?").get(path) as
+      {id:string;title:string;content:string;format:string;revision:number}|undefined;
+    const receipt=this.db.prepare("SELECT document_id,document_revision,fingerprint FROM notion_note_receipts WHERE source_path=?").get(path) as
+      {document_id:string;document_revision:number;fingerprint:string}|undefined;
+    if(!current)return {action:receipt?"removed":"create"};
+    if(!receipt||receipt.document_id!==current.id||receipt.document_revision!==current.revision||
+      current.format!=="text"||receipt.fingerprint!==this.notionNoteFingerprint(current.title,current.content))
+      return {action:"protected"};
+    if(receipt.fingerprint===this.notionNoteFingerprint(input.title,input.text))return {action:"unchanged"};
+    return {action:"update",before:{title:current.title,text:current.content,revision:current.revision}};
+  }
+
+  applyNotionNoteRefresh(id:string,title:string,text:string,reviewed:NotionNotePlan){
+    const sourcePath=this.notionNoteSource(id);
+    const input=parseQuickCapture({kind:"note",title,text});
+    if(input.kind!=="note")throw Error("无效的 Notion 笔记。");
+    const guard=()=>{
+      if((reviewed.action!=="create"&&reviewed.action!=="update")||
+        JSON.stringify(reviewed)!==JSON.stringify(this.planNotionNote(id,input.title,input.text)))
+        throw Error("本机笔记已变化或不可安全更新，未写入。请重新预览。");
+    };
+    guard();
+    const current=reviewed.action==="update"?this.db.prepare("SELECT id,revision FROM knowledge_documents WHERE source_path=?")
+      .get(sourcePath) as {id:string;revision:number}|undefined:undefined;
+    const saved=this.saveText({sourcePath,title:input.title,format:"text",text:input.text},
+      new Date(),current,false,{
+        guard,
+        written:(documentId,revision)=>this.db.prepare(`INSERT INTO notion_note_receipts
+          (source_path,document_id,document_revision,fingerprint) VALUES(?,?,?,?)
+          ON CONFLICT(source_path) DO UPDATE SET document_id=excluded.document_id,
+            document_revision=excluded.document_revision,fingerprint=excluded.fingerprint`)
+          .run(sourcePath,documentId,revision,this.notionNoteFingerprint(input.title,input.text)),
+      });
+    if(!saved.changed)throw Error("笔记没有更新，请重新预览。");
+    return {created:reviewed.action==="create"?1:0,updated:reviewed.action==="update"?1:0,skipped:0};
+  }
+
   importText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx"|"srt"|"vtt";text:string;originalFileHash?:string},now=new Date()):
     {document:KnowledgeDocument;changed:boolean}{
     return this.saveText(source,now);
   }
 
   private saveText(source:{sourcePath:string;title:string;format:"markdown"|"text"|"html"|"latex"|"docx"|"srt"|"vtt";text:string;originalFileHash?:string},
-    now:Date,edit?:{id:string;revision:number},insertOnly=false):{document:KnowledgeDocument;changed:boolean}{
+    now:Date,edit?:{id:string;revision:number},insertOnly=false,
+    transaction?:{guard:()=>void;written:(id:string,revision:number)=>void}):{document:KnowledgeDocument;changed:boolean}{
     if(typeof source.sourcePath!=="string" || !source.sourcePath ||
        typeof source.title!=="string" || !source.title.trim() ||
        source.title.length>255 || !["markdown","text","html","latex","docx","srt","vtt"].includes(source.format) ||
@@ -553,6 +617,7 @@ export class KnowledgeStore {
     const persistedFormat=source.format==="markdown"?"markdown":"text";
     this.db.exec("BEGIN IMMEDIATE");
     try{
+      transaction?.guard();
       if(previous){
         const updated=this.db.prepare(`UPDATE knowledge_documents SET title=?,format=?,content=?,
           content_hash=?,byte_length=?,chunk_count=?,revision=revision+1,updated_at=?,original_file_hash=?
@@ -573,6 +638,7 @@ export class KnowledgeStore {
       }
       const insert=this.db.prepare("INSERT INTO knowledge_chunks(document_id,ordinal,body) VALUES(?,?,?)");
       parts.forEach((part,index)=>insert.run(id,index,part));
+      transaction?.written(id,(previous?.revision??0)+1);
       this.db.exec("COMMIT");
     }catch(error){this.db.exec("ROLLBACK");throw error;}
     return {document:this.getDocument(id),changed:true};
