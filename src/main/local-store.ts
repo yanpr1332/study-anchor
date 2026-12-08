@@ -1,5 +1,6 @@
+import type {RecoveryTaskRow} from "../shared/recovery-model";
 import type {NotionTaskFields,NotionTaskPlan} from "../shared/notion-import-model";
-import {parseTaskCSV,type TaskCSVImportResult} from "../shared/task-csv";
+import {parseTaskCSV,type TaskCSVRow,type TaskCSVImportResult} from "../shared/task-csv";
 import type {DesktopReminderCandidate} from "./desktop-reminder-controller";
 import {personalDeadlineInstant,TASK_REMINDER_MINUTES} from "../shared/task-reminder-model";
 import {acceptedMailFingerprint} from "./mail-candidate-identity";
@@ -1328,7 +1329,13 @@ export class LocalStore {
   }
 
   importPersonalTaskCSV(raw:unknown):TaskCSVImportResult{
-    const drafts=parseTaskCSV(raw),now=new Date().toISOString();
+    return this.insertPersonalTaskCopies(parseTaskCSV(raw));
+  }
+  recoverPersonalTasks(approved:readonly RecoveryTaskRow[]):TaskCSVImportResult{
+    return this.insertPersonalTaskCopies(approved);
+  }
+  private insertPersonalTaskCopies(drafts:readonly (TaskCSVRow&{id?:string})[]):TaskCSVImportResult{
+    const now=new Date().toISOString();
     const key=(x:{title:string;description:string;dueDate:string|null;dueMinute?:number|null;priority:TaskPriority})=>
       JSON.stringify([x.title,x.description,x.dueDate,x.dueMinute??null,x.priority]);
     this.db.exec("BEGIN IMMEDIATE");
@@ -1340,7 +1347,7 @@ export class LocalStore {
       let created=0;
       for(const d of drafts){
         const identity=key(d);
-        if(existing.has(identity))continue;
+        if(existing.has(identity)||(d.id!==undefined&&this.findTask(d.id)))continue;
         const id=randomUUID();
         insert.run(id,d.title,d.description,d.dueDate,d.priority,d.status==="completed"?1:0,now,now);
         if(d.dueMinute!=null)this.writeDeadlineTime(id,d.dueDate,d.dueMinute);

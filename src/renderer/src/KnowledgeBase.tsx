@@ -438,7 +438,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
       </div>
     </div>
 
-    <RecoveryCenter/>
+    <RecoveryCenter onTasksChanged={onTasksChanged}/>
     <LocalTranscription disabled={busy} perform={perform}
       onSaved={()=>setNotice("已另存 SRT 转写草稿。可以导入校对并用配套录音核对时间。")}/>
     <WebExcerptCapture disabled={busy} perform={perform} onImported={async(result)=>{

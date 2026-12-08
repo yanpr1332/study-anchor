@@ -90,8 +90,8 @@ import { readSelectedKnowledgeFile } from "./knowledge-import";
 import {importPickedKnowledgeFiles,auditKnowledgeSources,refreshAuditedKnowledgeSources,relinkPickedKnowledgeSource}
   from "./knowledge-source-lifecycle";
 import { createLocalBackup, backupBeforeMigration } from "./local-backup";
-import {inspectRecoveryFolder,recoverToNewProfile} from "./profile-recovery";
-import {parseRecoveryConfirmation} from "../shared/recovery-model";
+import {inspectRecoveryFolder,previewRecoveryTasks,recoverToNewProfile} from "./profile-recovery";
+import {parseRecoveryConfirmation,parseRecoveryTaskSelection,type RecoveryTaskPreview} from "../shared/recovery-model";
 import { AIKeyVault } from "./ai/ai-vault";
 import { AIUsageLedger } from "./ai/ai-usage";
 import { AIService } from "./ai/ai-service";
@@ -224,7 +224,10 @@ let offlineModels:KnowledgeOfflineModels|null=null;
 let planningStore: PlanningStore | null = null;
 let fixedCalendarStore: FixedCalendarStore | null = null;
 let pendingICS:{id:string;expires:number;filename:string;events:FixedEventDraft[]}|null=null;
-let pendingRecovery:{id:string;folder:string;fingerprint:string;expires:number}|null=null;
+let pendingRecovery:{id:string;folder:string;fingerprint:string;expires:number;owner:WebContents;
+  tasks?:RecoveryTaskPreview;taskCommit?:boolean}|null=null;
+let recoveryGeneration=0;
+function clearRecovery(){pendingRecovery=null;recoveryGeneration++;}
 function fixedCalendar():FixedCalendarStore{
   if(!fixedCalendarStore)throw new Error("Fixed calendar database is unavailable");
   return fixedCalendarStore;
@@ -1668,17 +1671,20 @@ function registerIpcHandlers(): void {
   });
   handle(IPC_CHANNELS.backupInspect,async event=>{
     requireTrustedSender(event);
-    pendingRecovery=null;
-    const chosen=await dialog.showOpenDialog({
+    clearRecovery();
+    const ticket=recoveryGeneration,owner=event.sender,window=BrowserWindow.fromWebContents(owner);
+    if(!window||window!==mainWindow||window.isDestroyed()||quitting)throw Error("需要有效的主窗口。");
+    const chosen=await dialog.showOpenDialog(window,{
       title:"选择现有 Study Anchor 备份目录（包含 manifest.json）",
       defaultPath:join(app.getPath("userData"),"backups"),
       properties:["openDirectory"],buttonLabel:"检查备份",
     });
-    if(chosen.canceled||chosen.filePaths.length!==1)return null;
+    if(chosen.canceled||chosen.filePaths.length!==1||ticket!==recoveryGeneration)return null;
     const folder=chosen.filePaths[0];
     const inspection=await inspectRecoveryFolder(folder);
+    if(ticket!==recoveryGeneration||window.isDestroyed()||window!==mainWindow||quitting)return null;
     const id=randomUUID(),expires=Date.now()+10*60_000;
-    pendingRecovery={id,folder,fingerprint:inspection.fingerprint,expires};
+    pendingRecovery={id,folder,fingerprint:inspection.fingerprint,expires,owner};
     return {reviewId:id,expiresAt:new Date(expires).toISOString(),
       createdAt:inspection.createdAt,databases:inspection.databases,
       missing:inspection.missing,legacyManifest:inspection.legacyManifest};
@@ -1686,9 +1692,9 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.backupRestore,async(event,raw:unknown)=>{
     requireTrustedSender(event);
     const input=parseRecoveryConfirmation(raw),review=pendingRecovery;
-    pendingRecovery=null;
-    if(!review||review.id!==input.reviewId||review.expires<Date.now())
+    if(!review||review.owner!==event.sender||review.taskCommit||review.id!==input.reviewId||review.expires<=Date.now())
       throw Error("备份核验授权已失效，请重新选择备份。");
+    clearRecovery();
     const target=await dialog.showSaveDialog({
       title:"为恢复数据选择一个不存在的新配置目录名称（不会覆盖现有数据）",
       defaultPath:join(app.getPath("documents"),"Study Anchor Recovered "+
@@ -1702,7 +1708,44 @@ function registerIpcHandlers(): void {
     });
   });
   handle(IPC_CHANNELS.backupCancel,event=>{
-    requireTrustedSender(event);pendingRecovery=null;return {canceled:true as const};
+    requireTrustedSender(event);if(pendingRecovery?.owner===event.sender||!pendingRecovery)clearRecovery();return {canceled:true as const};
+  });
+  handle(IPC_CHANNELS.backupTaskPreview,async(event,id:unknown)=>{
+    requireTrustedSender(event);
+    const review=pendingRecovery;
+    if(!review||review.owner!==event.sender||review.taskCommit||review.id!==id||review.expires<=Date.now())
+      throw Error("备份核验授权已失效，请重新选择备份。");
+    const tasks=await previewRecoveryTasks(review.folder,review.fingerprint);
+    if(pendingRecovery!==review||review.taskCommit||review.expires<=Date.now())
+      throw Error("备份核验授权已失效，请重新选择备份。");
+    review.tasks=tasks;
+    return tasks;
+  });
+  handle(IPC_CHANNELS.backupTaskRecover,async(event,raw:unknown)=>{
+    requireTrustedSender(event);
+    const {reviewId,ids}=parseRecoveryTaskSelection(raw),review=pendingRecovery;
+    if(!review||review.owner!==event.sender||review.taskCommit||review.id!==reviewId||!review.tasks||review.expires<=Date.now())
+      throw Error("备份核验授权已失效，请重新选择备份。");
+    const selected=review.tasks.rows.filter(row=>ids.includes(row.id));
+    if(selected.length!==ids.length)throw Error("只能恢复已预览的个人任务。");
+    const window=BrowserWindow.fromWebContents(event.sender);
+    if(!window||window!==mainWindow||window.isDestroyed()||quitting)throw Error("需要有效的主窗口。");
+    review.taskCommit=true;
+    try{
+      const answer=await dialog.showMessageBox(window,{
+        type:"question",title:"从备份恢复选中任务",message:"将 "+selected.length+" 条已选任务复制到当前配置？",
+        detail:"只创建未重复的本机任务，不覆盖已有数据，不恢复附件、提醒、依赖或云同步授权。",
+        buttons:["取消","复制选中任务"],defaultId:0,cancelId:0,noLink:true,
+      });
+      if(answer.response!==1)return null;
+      if(pendingRecovery!==review||review.expires<=Date.now()||window.isDestroyed()||window!==mainWindow||quitting)
+        throw Error("备份核验授权已失效，请重新选择备份。");
+      const fresh=await inspectRecoveryFolder(review.folder);
+      if(fresh.fingerprint!==review.fingerprint)throw Error("备份已变化，未写入任务。");
+      if(pendingRecovery!==review||review.expires<=Date.now()||window.isDestroyed()||window!==mainWindow||quitting)
+        throw Error("备份核验授权已失效，请重新选择备份。");
+      return localStore().recoverPersonalTasks(selected);
+    }finally{if(pendingRecovery===review)clearRecovery();}
   });
   handle(IPC_CHANNELS.backupCreate, async event => {
     requireTrustedSender(event);
@@ -2399,7 +2442,7 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.cloudConfigure, (event, input: unknown) => {
     requireTrustedSender(event);
     projectTeamTasks.clear();
-    pendingRecovery=null;
+    clearRecovery();
     notificationCenter.clearCloud();
     workspaceRealtime.stop();
     purgeSignedInTeamHistory();

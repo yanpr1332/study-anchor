@@ -1,5 +1,7 @@
 import {useState} from "react";
-import type {RecoveryPreview,RecoveryResult} from "../../shared/recovery-model";
+import {MAX_RECOVERY_TASK_SELECTION,type RecoveryPreview,type RecoveryResult,type RecoveryTaskPreview} from "../../shared/recovery-model";
+
+import {TASK_STATUS_LABELS} from "../../shared/local-model";
 
 function message(error:unknown):string{
   return error instanceof Error?error.message:"备份恢复操作未完成";
@@ -8,16 +10,18 @@ const names={tasks:"个人任务 / 专注 / 同步记录",mail:"邮箱头缓存"
   knowledge:"知识资料与复习",planning:"学习规划",calendar:"固定课程与日历"} as const;
 /** Secure UI coordinator: native folder chooser and target chooser are both
  * Electron Main only. No arbitrary filesystem paths supplied by Renderer. */
-export default function RecoveryCenter(){
+export default function RecoveryCenter({onTasksChanged}:{onTasksChanged?:()=>void}){
   const [expanded,setExpanded]=useState(false);
   const [review,setReview]=useState<RecoveryPreview|null>(null);
+  const [tasks,setTasks]=useState<RecoveryTaskPreview|null>(null);
+  const [ids,setIds]=useState<string[]>([]);
   const [completed,setCompleted]=useState<RecoveryResult|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   async function inspect(){
     if(busy)return;
-    setBusy(true);setError("");setNotice("");setCompleted(null);setReview(null);
+    setBusy(true);setError("");setNotice("");setCompleted(null);setReview(null);setTasks(null);setIds([]);
     try{
       const next=await window.desktop.backup.inspect();
       if(next)setReview(next);
@@ -33,7 +37,7 @@ export default function RecoveryCenter(){
       "下一步请为恢复配置选择一个不存在的新目录；完成后须退出应用并"+
       "使用 STUDY_ANCHOR_USER_DATA_DIR 指向该目录才能打开恢复副本。继续？"
     ))return;
-    setBusy(true);setError("");setNotice("");
+    setBusy(true);setError("");setNotice("");setTasks(null);setIds([]);
     try{
       const result=await window.desktop.backup.restore({
         reviewId:review.reviewId,confirmation:"RESTORE_TO_NEW_PROFILE",
@@ -44,12 +48,31 @@ export default function RecoveryCenter(){
     }catch(e){setReview(null);setError(message(e));}
     finally{setBusy(false);}
   }
+  async function previewTasks(){
+    if(!review||busy)return;
+    setBusy(true);setError("");setNotice("");setTasks(null);setIds([]);
+    try{setTasks(await window.desktop.backup.previewTasks(review.reviewId));}
+    catch(e){setError(message(e));}
+    finally{setBusy(false);}
+  }
+  async function recoverTasks(){
+    if(!review||!ids.length||busy)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const result=await window.desktop.backup.recoverTasks({reviewId:review.reviewId,ids});
+      if(result){
+        setNotice("已复制 "+result.created+" 条个人任务；"+result.skipped+" 条已有同项或内容重复，保持原样。");
+        onTasksChanged?.();
+      }else setNotice("已取消任务恢复，当前数据未改动。");
+    }catch(e){setError(message(e));}
+    finally{setReview(null);setTasks(null);setIds([]);setBusy(false);}
+  }
   async function cancel(){
     if(busy)return;
     setBusy(true);
     try{await window.desktop.backup.cancel();}
     catch(e){setError(message(e));}
-    finally{setReview(null);setBusy(false);}
+    finally{setReview(null);setTasks(null);setIds([]);setBusy(false);}
   }
   return <section className="panel" aria-label="本机备份核验与安全恢复">
     <div className="panel-heading">
@@ -95,8 +118,30 @@ export default function RecoveryCenter(){
           旧版备份没有原始哈希记录，只能检查 SQLite 结构与当前文件哈希，
           无法证明文件从创建备份后未被修改。
         </p>}
-        <button type="button" className="primary-button" disabled={busy}
-          onClick={()=>void restore()}>我已核对范围，选择全新恢复目录</button>
+        <div className="button-row">
+          <button type="button" className="primary-button" disabled={busy}
+            onClick={()=>void restore()}>我已核对范围，选择全新恢复目录</button>
+          {review.databases.some(db=>db.name==="tasks")&&<button type="button" className="secondary-button"
+            disabled={busy} onClick={()=>void previewTasks()}>预览可单独恢复的个人任务</button>}
+        </div>
+        {tasks&&<div role="region" aria-label="备份中的个人任务">
+          <p>选中的任务只复制到当前配置。不覆盖现有任务，不恢复 Canvas 任务、附件、依赖、提醒或云同步授权。</p>
+          {tasks.truncated&&<p>仅显示最近的 200 条任务。其余任务可以用上方的独立恢复查看。</p>}
+          {!tasks.rows.length&&<p>这份备份没有可单独恢复的个人任务。</p>}
+          <ul className="planned-day-list" style={{maxHeight:"20rem",overflow:"auto"}}>
+            {tasks.rows.map(row=><li key={row.id}><label>
+              <input type="checkbox" checked={ids.includes(row.id)}
+                disabled={busy||(ids.length>=MAX_RECOVERY_TASK_SELECTION&&!ids.includes(row.id))}
+                onChange={e=>setIds(previous=>e.target.checked?[...previous,row.id]:previous.filter(id=>id!==row.id))}/>
+              <strong>{row.title}</strong>
+              <span> {TASK_STATUS_LABELS[row.status]} · {row.dueDate??"无截止日期"}</span>
+              {row.dueMinute!==undefined&&<small>{" "+String(Math.floor(row.dueMinute/60)).padStart(2,"0")+":"+String(row.dueMinute%60).padStart(2,"0")}</small>}
+              {row.description&&<small> {row.description}</small>}
+            </label></li>)}
+          </ul>
+          <button type="button" className="primary-button" disabled={busy||!ids.length}
+            onClick={()=>void recoverTasks()}>恢复所选 {ids.length} 条个人任务</button>
+        </div>}
       </div>}
       {completed&&<div className="connector-notice" role="status">
         <strong>隔离恢复副本创建完成</strong>
