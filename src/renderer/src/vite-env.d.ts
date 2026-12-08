@@ -350,7 +350,7 @@ declare global {
         discardDeleted:(id:string)=>Promise<boolean>;
         previewICS:()=>Promise<ICSPreview|null>;
         confirmICS:(id:string)=>Promise<ICSImportResult>;
-        cancelICS:(id:string)=>Promise<{canceled:true}>;
+        cancelICS:(id:string)=>Promise<{canceled:boolean}>;
         exportICS:(includeDetails?:boolean)=>Promise<ICSExportResult>;
       };
       planning: {

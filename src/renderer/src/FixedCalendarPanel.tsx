@@ -161,8 +161,10 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
   }
   async function pickICS():Promise<void>{
     await run(async()=>{
-      setPreview(await window.desktop.calendar.previewICS());
-      setNotice("已读取本地文件并解析预览。尚未写入日历。");
+      setPreview(null);
+      const chosen=await window.desktop.calendar.previewICS();
+      setPreview(chosen);
+      setNotice(chosen?"已读取本地文件并解析预览。尚未写入日历。":"没有导入任何日程。");
     });
   }
   async function importICS():Promise<void>{
@@ -181,9 +183,9 @@ export default function FixedCalendarPanel({day,events,studyBlocks,onChanged}:{
     if(!preview)return;
     const accepted=preview;
     await run(async()=>{
-      await window.desktop.calendar.cancelICS(accepted.approvalId);
+      const result=await window.desktop.calendar.cancelICS(accepted.approvalId);
       setPreview(null);
-      setNotice("已取消 ICS 导入授权，未写入日历。");
+      setNotice(result.canceled?"已取消 ICS 导入授权，未写入日历。":"预览已失效，未写入日历。");
     });
   }
   async function exportLocal():Promise<void>{
