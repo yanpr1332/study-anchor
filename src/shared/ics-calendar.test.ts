@@ -284,3 +284,39 @@ describe("strict opt-in local ICS support",()=>{
     expect(()=>parseICS(wrap(sameDay.replace("SUMMARY:Course","SUMMARY:\x00Course")))).toThrow();
   });
 });
+
+
+describe("bounded daily ICS recurrence",()=>{
+  it("steps by source civil days, applies filters, then COUNT, additions and exclusions",()=>{
+    const series=evt("daily",":20261109T090000",":20261109T100000",
+      "RRULE:FREQ=DAILY;INTERVAL=2;BYDAY=MO,WE,FR;COUNT=3\r\n"+
+      "RDATE:20261113T090000,20261114T090000\r\nEXDATE:20261111T090000\r\n");
+    expect(parseICS(wrap(series))).toMatchObject([
+      {sourceUid:"daily#20261109",seriesKey:"daily",day:"2026-11-09",startMinute:540},
+      {sourceUid:"daily#20261113",seriesKey:"daily",day:"2026-11-13",startMinute:540},
+      {sourceUid:"daily#20261114",seriesKey:"daily",day:"2026-11-14",startMinute:540},
+    ]);
+  });
+  it("supports inclusive all-day bounds and local-clock changes after DST",()=>{
+    const daylight=evt("west",";TZID=America/Los_Angeles:20260307T090000",
+      ";TZID=America/Los_Angeles:20260307T100000","RRULE:FREQ=DAILY;UNTIL=20260309T160000Z\r\n");
+    const events=parseICS(wrap(daylight));
+    expect(events.map(e=>e.sourceUid)).toEqual(["west#20260307","west#20260308","west#20260309"]);
+    expect(events.map(e=>e.startMinute)).toEqual(["2026-03-07T17:00:00Z","2026-03-08T16:00:00Z",
+      "2026-03-09T16:00:00Z"].map(utc=>{const d=new Date(utc);return d.getHours()*60+d.getMinutes();}));
+    expect(parseICS(wrap(daylight.replace("20260309T160000Z","20260309T155959Z")))).toHaveLength(2);
+    const dates=evt("holiday",";VALUE=DATE:20261230",";VALUE=DATE:20261231","RRULE:FREQ=DAILY;UNTIL=20270101\r\n");
+    expect(parseICS(wrap(dates)).map(e=>e.day)).toEqual(["2026-12-30","2026-12-31","2027-01-01"]);
+  });
+  it("rejects unbounded, over-long, malformed and unrepresentable daily rules without partial output",()=>{
+    for(const [rule,reason] of [
+      ["RRULE:FREQ=DAILY","exactly one"],["RRULE:FREQ=DAILY;COUNT=1E2","integers"],
+      ["RRULE;X-ALIAS=1:FREQ=DAILY;COUNT=2","parameters"],
+      ["RRULE:FREQ=DAILY;COUNT=250;INTERVAL=8","two-year"],
+      ["RRULE:FREQ=DAILY;UNTIL=20271109T090000","maximum 250"],
+      ["RRULE:FREQ=DAILY;COUNT=2;BYDAY=TU","BYDAY"],
+    ])expect(()=>parseICS(wrap(sameDay+evt("bad",":20261109T090000",":20261109T100000",rule+"\r\n")))).toThrow(reason);
+    expect(()=>parseICS(wrap(sameDay+evt("gap",";TZID=America/Los_Angeles:20260307T023000",
+      ";TZID=America/Los_Angeles:20260307T033000","RRULE:FREQ=DAILY;COUNT=3\r\n")))).toThrow("daylight");
+  });
+});
