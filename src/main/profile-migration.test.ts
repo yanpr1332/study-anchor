@@ -167,6 +167,28 @@ describe("REPO-RENAME-001: first-run userData and SQLite migration",()=>{
     expect(existsSync(custom)).toBe(true);
   });
 
+  it("reopens a nonlegacy custom profile without a marker or reading the default legacy root",async()=>{
+    const appData=temp(),custom=join(appData,"standalone");
+    const legacy=join(appData,"Agent to Entrepreneurship");
+    mkdirSync(legacy);
+    createDb(join(legacy,"ate-local.sqlite"),"task","untouched other profile");
+    const input={appData,destination:custom,inPlace:true};
+    expect(await migrateStudyAnchorProfile(input)).toBe("fresh");
+
+    const tasks=join(custom,"study-anchor-tasks.sqlite");
+    createDb(tasks,"task","synthetic current task");
+    const content=readFileSync(tasks);
+    const before=readdirSync(custom);
+    for(let attempt=0;attempt<2;attempt++){
+      expect(await migrateStudyAnchorProfile(input)).toBe("current");
+      expect(readFileSync(tasks)).toEqual(content);
+      expect(readdirSync(custom)).toEqual(before);
+    }
+    expect(existsSync(join(custom,PROFILE_MARKER))).toBe(false);
+    expect(valueAt(tasks,"task")).toBe("synthetic current task");
+    expect(valueAt(join(legacy,"ate-local.sqlite"),"task")).toBe("untouched other profile");
+  });
+
   it("includes every known legacy database and credential in the migration map",()=>{
     expect(RENAMED_PROFILE_FILES).toMatchObject({
       "ate-local.sqlite":"study-anchor-tasks.sqlite",
