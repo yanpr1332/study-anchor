@@ -94,6 +94,11 @@ jobs:
         shell: bash
         run: node scripts/verify-downloaded-alpha.mjs release ${{ matrix.target }} "$GITHUB_SHA"
 
+      - name: Install and restart the Windows package with a synthetic profile
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: ./scripts/smoke-installed-windows.ps1
+
       - name: Upload unsigned internal Alpha artifacts (7 days)
         uses: actions/upload-artifact@v4
         with:
