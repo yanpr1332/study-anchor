@@ -74,3 +74,43 @@ const dependencies=[
 export const P0_E2E_IDS=Object.freeze(scenarios.map(([id])=>id));
 export const P0_SLOTS=Object.freeze([...scenarios,...dependencies].flatMap(([group,title,checks])=>
   checks.map(([key,kind,action])=>Object.freeze({id:`${group}/${key}`,group,title,kind,action}))));
+
+const personalScenarios = [
+  ["SELF-01", "个人任务与日历", "在隔离本机档案新建、编辑和完成任务，重启核对保留；导入合成 ICS/CSV，确认预览与去重"],
+  ["SELF-02", "知识库和复习", "导入获准的本机示例，确认原文可寻、搜索有结果；复习后重启核对进度"],
+  ["SELF-03", "本机专注与紧急退出", "核对计时、暂停、重启恢复和紧急退出；只验实际提供的本机模式，不把提醒当作系统级封锁"],
+  ["SELF-04", "安装、升级和本机恢复", "在目标平台用隔离档案验证安装或启动候选包、备份恢复及升级；记录是否签名，不使用唯一真实档案"],
+  ["SELF-05", "断网与外部操作边界", "不连接校园账号也能使用基础功能；断网后本地数据仍完整；未授权的同步、AI 外发和发送邮件不能发生"],
+  ["SELF-06", "个人工作台与数据出口", "核对工作台显示真实本机状态；用隔离档案验证现有导出能力，不把导出当作云同步"],
+];
+
+export const FORMAL_EVIDENCE_PROFILE=Object.freeze({
+  id:"formal", target:"PRD V1.0 P0", scenarioIds:P0_E2E_IDS, slots:P0_SLOTS, deferred:Object.freeze([]),
+});
+
+function personalProfile(platform,label){
+  const slots=personalScenarios.map(([id,title,action])=>
+    Object.freeze({id:`${id}/local`,group:id,title,kind:`${platform}-device`,action}));
+  slots.push(Object.freeze({id:`CI/${platform}`,group:"CI",title:"候选提交的平台 CI",
+    kind:`${platform}-ci`,action:`核对该候选提交上的 ${label} CI；不替代上面的实机项`}));
+  return Object.freeze({
+    id:`personal-${platform}`,target:`Study Anchor 个人桌面 (${label})`,
+    scenarioIds:Object.freeze(personalScenarios.map(([id])=>id)),slots:Object.freeze(slots),
+    deferred:Object.freeze([
+      Object.freeze({id:"institutional-identity",status:"deferred",title:"校方统一授权和正式校园接入"}),
+      Object.freeze({id:"broader-p0",status:"outside_personal_baseline",title:"跨平台正式发布、团队和外部连接验收仍按原 P0"}),
+      Object.freeze({id:"large-originals",status:"decision_pending",title:"大文件原件是否纳入个人版，仍待定"}),
+    ]),
+  });
+}
+
+const profiles=Object.freeze({
+  formal:FORMAL_EVIDENCE_PROFILE,
+  "personal-windows":personalProfile("windows","Windows"),
+  "personal-macos":personalProfile("macos","macOS"),
+});
+
+export function evidenceProfile(id){
+  if(typeof id!=="string"||!Object.hasOwn(profiles,id))throw Error("未知验收口径。");
+  return profiles[id];
+}

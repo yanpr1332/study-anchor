@@ -8,6 +8,8 @@
 
 当前产品需求、交互原型和技术架构见 [PRD](docs/PRD.md)、[W2 UI/UX](docs/ui-ux/README.md)、[W3 架构](docs/architecture/README.md) 与 [W4 开发计划](docs/w4/README.md)。
 
+**当前桌面推进：** 先验[个人使用版](docs/PERSONAL_DESKTOP_ACCEPTANCE.md)，不等校方统一 OAuth。个人版不代表原正式 P0 已验收。
+
 ## 项目目标
 
 把课程和个人事务、学习资料、AI 规划、专注执行以及小组协作连接成完整工作流：收集 → 组织 → 规划 → 执行 → 反馈 → 调整。
