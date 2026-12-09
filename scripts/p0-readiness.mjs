@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {constants,closeSync,fstatSync,lstatSync,mkdirSync,openSync,readSync,realpathSync,writeFileSync} from "node:fs";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {P0_E2E_IDS,P0_SLOTS} from "./p0-evidence-catalog.mjs";
+import {evidenceProfile} from "./p0-evidence-catalog.mjs";
 
 const MANIFEST_LIMIT=256*1024;
 const EVIDENCE_LIMIT=10*1024*1024;
@@ -47,21 +47,23 @@ function readBounded(file,max){
   }finally{closeSync(fd);}
 }
 
-export function blankP0Report(sha){
-  return {schema:1,product:"Study Anchor",target:"PRD V1.0 P0",commit:commit(sha),
-    checks:Object.fromEntries(P0_SLOTS.map(({id,kind})=>[id,{status:"blocked",kind,reason:"not_run"}]))};
+export function blankP0Report(sha,profileId="formal"){
+  const profile=evidenceProfile(profileId);
+  return {schema:1,product:"Study Anchor",target:profile.target,commit:commit(sha),
+    checks:Object.fromEntries(profile.slots.map(({id,kind})=>[id,{status:"blocked",kind,reason:"not_run"}]))};
 }
 
 /** A ready result means ready for independent human review, never approved for release. */
-export function checkP0Evidence(report,expectedSha,{evidenceDirectory,now=Date.now()}={}){
+export function checkP0Evidence(report,expectedSha,{evidenceDirectory,now=Date.now(),profileId="formal"}={}){
   const sha=commit(expectedSha);
+  const profile=evidenceProfile(profileId);
   requireKeys(report,["schema","product","target","commit","checks"],"清单");
-  if(report.schema!==1||report.product!=="Study Anchor"||report.target!=="PRD V1.0 P0"||report.commit!==sha)
+  if(report.schema!==1||report.product!=="Study Anchor"||report.target!==profile.target||report.commit!==sha)
     throw Error("清单版本、产品或候选提交不匹配。");
-  requireKeys(report.checks,P0_SLOTS.map(x=>x.id),"验收检查项");
+  requireKeys(report.checks,profile.slots.map(x=>x.id),"验收检查项");
   const checks=[],usedArtifacts=new Set(),usedDigests=new Set();
   let root;
-  for(const slot of P0_SLOTS){
+  for(const slot of profile.slots){
     const item=report.checks[slot.id];
     if(!item||item.kind!==slot.kind)throw Error(`${slot.id} 的证据类型不匹配。`);
     if(item.status==="blocked"||item.status==="fail"){
@@ -94,34 +96,43 @@ export function checkP0Evidence(report,expectedSha,{evidenceDirectory,now=Date.n
     const verified=hash===item.sha256;
     checks.push({...slot,status:verified?"record_checked":"blocked",detail:verified?null:"artifact_digest_mismatch"});
   }
-  const scenarios=P0_E2E_IDS.map(id=>{
+  const scenarios=profile.scenarioIds.map(id=>{
     const matching=checks.filter(x=>x.group===id);
     const status=matching.some(x=>x.status==="fail")?"fail":
       matching.every(x=>x.status==="record_checked")?"records_checked":"blocked";
     return {id,title:matching[0].title,status};
   });
   const blockers=checks.filter(x=>x.status!=="record_checked");
-  return {readyForHumanReview:blockers.length===0,releaseApproved:false,scenarios,checks,blockers};
+  return {readyForHumanReview:blockers.length===0,releaseApproved:false,scenarios,checks,blockers,
+    profile:profile.id,deferred:profile.deferred};
 }
-function main([mode,file,sha,evidenceDir]){
-  if(!["init","check"].includes(mode)||!file||!sha||process.argv.length>(mode==="init"?5:6)){
-    console.error("用法: node scripts/p0-readiness.mjs init|check <本地清单.json> <候选 SHA> [本机证据目录]");
+function main(args){
+  const flags=args.filter(x=>x.startsWith("--profile="));
+  const positional=args.filter(x=>!x.startsWith("--profile="));
+  const [mode,file,sha,evidenceDir]=positional;
+  const profileId=flags[0]===undefined?"formal":flags[0].slice("--profile=".length);
+  if(flags.length>1||positional.some(x=>x.startsWith("--"))||!["init","check"].includes(mode)||!file||!sha||
+    positional.length>(mode==="init"?3:4)){
+    console.error("用法: node scripts/p0-readiness.mjs init|check <本地清单.json> <候选 SHA> [本机证据目录] [--profile=formal|personal-windows|personal-macos]");
     return 2;
   }
   try{
     commit(sha);
+    const profile=evidenceProfile(profileId);
     if(mode==="init"){
       mkdirSync(dirname(resolve(file)),{recursive:true,mode:0o700});
-      writeFileSync(resolve(file),JSON.stringify(blankP0Report(sha),null,2)+"\n",{flag:"wx",mode:0o600});
+      writeFileSync(resolve(file),JSON.stringify(blankP0Report(sha,profileId),null,2)+"\n",{flag:"wx",mode:0o600});
       console.log("已创建清单。所有项目均待验收，未标记任何通过。");
       return 0;
     }
     let report;
     try{report=JSON.parse(readBounded(resolve(file),MANIFEST_LIMIT).toString("utf8"));}
     catch{throw Error("无法读取本机 JSON 清单，文件无效、超限或存在链接。");}
-    const out=checkP0Evidence(report,sha,{evidenceDirectory:evidenceDir});
+    const out=checkP0Evidence(report,sha,{evidenceDirectory:evidenceDir,profileId});
     const complete=out.scenarios.filter(x=>x.status==="records_checked").length;
-    console.log(`P0 E2E 证据齐全：${complete}/${out.scenarios.length}；待解决检查项：${out.blockers.length}。`);
+    const label=profileId==="formal"?"P0 E2E":profile.target;
+    console.log(`${label} 证据齐全：${complete}/${out.scenarios.length}；待解决检查项：${out.blockers.length}。`);
+    for(const item of out.deferred)console.log(`范围外或待定：${item.title}（${item.status}）。`);
     for(const b of out.blockers)console.log(`${b.id} [${b.kind}] ${b.status}/${b.detail}：${b.action}`);
     console.log(out.readyForHumanReview?"记录与哈希齐全，需独立人工核对；本工具不批准发布。":"证据不齐或存在失败，不能判定可发布。");
     return out.readyForHumanReview?0:1;

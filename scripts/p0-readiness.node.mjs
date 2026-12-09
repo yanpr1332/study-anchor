@@ -109,3 +109,48 @@ test("CLI emits actionable blocked checks, does not overwrite or leak paths",t=>
   assert.match(result.stdout,/E2E-01\/timetable/);
   assert.doesNotMatch(result.stdout+result.stderr,/secret-input-name/);
 });
+
+test("personal profile excludes campus gates but stays blocked until real local evidence",()=>{
+  for(const [profileId,kind] of [["personal-windows","windows-device"],["personal-macos","macos-device"]]){
+    const manifest=blankP0Report(sha,profileId);
+    const out=checkP0Evidence(manifest,sha,{profileId,now});
+    assert.equal(out.readyForHumanReview,false);
+    assert.equal(out.releaseApproved,false);
+    assert.equal(out.scenarios.length,6);
+    assert.equal(out.blockers.length,7);
+    assert.equal(out.checks.filter(x=>x.kind===kind).length,6);
+    assert.ok(!out.checks.some(x=>x.kind.startsWith("sjtu-")));
+    assert.ok(out.deferred.some(x=>x.id==="large-originals"&&x.status==="decision_pending"));
+    assert.throws(()=>p0(manifest),/清单版本/);
+    assert.throws(()=>checkP0Evidence(blankP0Report(sha),sha,{profileId,now}),/清单版本/);
+  }
+});
+
+test("personal evidence cannot stand in for a different platform or a formal release",t=>{
+  const root=setup(t),profileId="personal-windows",manifest=blankP0Report(sha,profileId);
+  for(const [i,[id,item]] of Object.entries(manifest.checks).entries()){
+    const name=`self-${i}.txt`, data=`Synthetic test proof for ${id}`;
+    writeFileSync(join(root,name),data);
+    manifest.checks[id]=record(item,name,data);
+  }
+  const evaluate=(profile=profileId)=>checkP0Evidence(manifest,sha,{profileId:profile,evidenceDirectory:root,now});
+  assert.throws(()=>evaluate("personal-macos"),/清单版本/);
+  assert.throws(()=>evaluate("formal"),/清单版本/);
+  assert.equal(evaluate().readyForHumanReview,true);
+  assert.equal(evaluate().releaseApproved,false);
+  manifest.checks["SELF-05/local"]={status:"fail",kind:"windows-device",reason:"permission_failure"};
+  assert.equal(evaluate().readyForHumanReview,false);
+});
+
+test("CLI requires an explicit matching personal scope",t=>{
+  const root=setup(t),report=join(root,"self.json");
+  assert.equal(spawnSync(process.execPath,[script,"init",report,sha,"--profile=personal-windows"]).status,0);
+  const check=profile=>spawnSync(process.execPath,[script,"check",report,sha,...profile],{encoding:"utf8"});
+  assert.match(check([]).stderr,/清单版本/);
+  const personal=check(["--profile=personal-windows"]);
+  assert.equal(personal.status,1);
+  assert.match(personal.stdout,/0\/6/);
+  assert.match(personal.stdout,/校方统一授权/);
+  assert.doesNotMatch(personal.stdout,/sjtu-jaccount-live/);
+  assert.equal(check(["--profile=formal","--profile=personal-windows"]).status,2);
+});

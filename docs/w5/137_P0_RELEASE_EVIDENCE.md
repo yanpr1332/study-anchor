@@ -2,6 +2,8 @@
 
 这是对 [PRD 第 11 节](../PRD.md#11-首版-p0-跨模块端到端验收)的可执行索引，覆盖 E2E-01 至 15；另列候选提交的 CI、P0 第三方账号、双平台安装包、W2 体验和隐私审查。它不替代 [V0.1 Alpha 验收](58_ALPHA_RC_01_INTEGRATION_RELEASE_GATE.md)，也不能用 Alpha 历史记录替代当前 PRD 候选版本。
 
+> 当前优先做[桌面个人版验收](../PERSONAL_DESKTOP_ACCEPTANCE.md)。此页保留完整正式 P0，不用个人版证据跳过正式校方授权。
+
 ## 先跑可并行的三组
 
 1. **校内授权**：交大 Canvas 的正式 OAuth Developer Key 与 jAccount 课表是两项独立授权。前者向 [校方 Canvas 团队](https://etc.sjtu.edu.cn/opennews817.html)确认只读试点与回调，后者请交大教职工通过[校内接口流程](https://net.sjtu.edu.cn/info/1227/3007.htm)确认本人课表最小权限。无校方审批不得使用别人的个人 Token、非官方页面或模拟结果冒充。校邮从经批准的测试账户只读同步开始，实发需本人批准，使用合成正文/附件、测试收件地址。
