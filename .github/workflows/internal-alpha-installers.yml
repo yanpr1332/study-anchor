@@ -2,6 +2,20 @@ name: Build internal Alpha installers (manual, unsigned)
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Installer platform"
+        type: choice
+        options:
+          - win
+          - mac
+          - both
+        default: win
+        required: true
+      expected_commit:
+        description: "Full 40-character commit SHA expected at the selected branch or tag"
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -15,17 +29,31 @@ jobs:
     name: Unsigned install bundle (${{ matrix.os }})
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: win
-          - os: macos-latest
-            target: mac
+      matrix: ${{ fromJSON(inputs.platform == 'win' && '{"include":[{"os":"windows-latest","target":"win"}]}' || inputs.platform == 'mac' && '{"include":[{"os":"macos-latest","target":"mac"}]}' || '{"include":[{"os":"windows-latest","target":"win"},{"os":"macos-latest","target":"mac"}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - name: Check out exact selected commit
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check the requested and checked-out commit
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          INSTALLER_PLATFORM: ${{ inputs.platform }}
+        run: |
+          case "$INSTALLER_PLATFORM" in win|mac|both) ;; *) echo "Invalid platform" >&2; exit 1 ;; esac
+          if ! [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Enter an independently verified full lowercase Git SHA." >&2
+            exit 1
+          fi
+          if [[ "$EXPECTED_COMMIT" != "$GITHUB_SHA" || "$(git rev-parse HEAD)" != "$EXPECTED_COMMIT" ]]; then
+            echo "Selected ref does not match the requested commit. No installer built." >&2
+            exit 1
+          fi
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -35,6 +63,11 @@ jobs:
 
       - name: Install locked dependencies
         run: npm ci
+
+      - name: Prepare and verify the locked Electron binary
+        run: |
+          npm run setup:electron
+          npm run doctor:electron
 
       - name: Typecheck, regression tests, desktop bundle, worker smoke
         run: npm run build
@@ -56,6 +89,10 @@ jobs:
 
       - name: Check installer presence and write local checksums
         run: node scripts/verify-internal-installer.mjs ${{ matrix.target }}
+
+      - name: Independently verify the installer directory
+        shell: bash
+        run: node scripts/verify-downloaded-alpha.mjs release ${{ matrix.target }} "$GITHUB_SHA"
 
       - name: Upload unsigned internal Alpha artifacts (7 days)
         uses: actions/upload-artifact@v4
