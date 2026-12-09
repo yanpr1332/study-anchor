@@ -31,7 +31,7 @@ node scripts/p0-readiness.mjs check <本机清单.json> <同一SHA> <本机证�
 
 在一次性 Windows 虚拟机或 [Windows Sandbox](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file) 内做。Windows Sandbox 不可用时用独立 Windows 虚拟机；不要为了验收直接在日常 Windows 上双击候选安装器。禁用来宾网络、共享剪贴板和可写共享目录。只给来宾读一个新建的目录，其中只放安装器及校验清单、合成导入样例；不共享 Downloads、真实 Study Anchor 数据目录、密钥、课程材料或个人备份。不要降低宿主的 Windows 安全设置。
 
-1. 从仓库的 **Build internal Alpha installers (manual, unsigned)** 工作流取得目标提交的 Windows QA 包。查看运行记录，独立核对完整候选提交 SHA，再执行 `npm run verify:alpha-artifact -- "<解包目录>" win <候选SHA>`。哈希一致不是数字签名。未取得候选包则 SELF-04 的安装部分待验。
+1. 从仓库的 [Build internal Alpha installers (manual, unsigned)](https://github.com/yanpr1332/study-anchor/actions/workflows/internal-alpha-installers.yml) 工作流取得 Windows QA 包。启动时选择目标分支或标签、`platform=win`，并填写独立核验的完整小写候选 SHA（`expected_commit`）。若选中的分支已移动到别的提交，构建应在打包前失败。完成后从对应运行的 Artifacts 下载 `study-anchor-unsigned-win-<候选SHA>`，再执行 `npm run verify:alpha-artifact -- "<解包目录>" win <候选SHA>`。哈希一致不是数字签名。未取得候选包则 SELF-04 的安装部分待验。
 2. 在离线来宾内安装候选包，记录工作流运行、候选提交和安装器哈希。用一个**全新、专用于本次验收**的目录启动，创建合成任务，例如 `SELF04-在备份前创建`，完全退出并再次从同一目录启动，确认仍可打开且任务恰好一条。不要设置旧变量 `ATE_USER_DATA_DIR`；这两项若冲突，应用会主动退出而不是使用默认目录。
 3. 在应用内生成本地备份，再添加第二条任务 `SELF04-备份后创建`。检查刚生成的备份，选择“创建独立恢复配置”，将数据恢复到来宾内一个此前不存在的目录。关闭应用，使用下面的 PowerShell 方法把恢复目录作为启动档案。连续启动两次，应仅看到第一条任务，不应出现备份之后创建的任务。重新打开最初的测试档案，两条任务都应还在。不要把隔离恢复当作覆盖现役数据的操作。
 4. **另验升级 / 旧档迁移。** 如有独立核验的较早安装包，另开一台干净来宾，同一来宾内先安装旧包并创建合成任务，再安装候选包。核对升级后数据、第二次启动以及备份恢复。若要专验旧 `ate-*.sqlite` 档案名迁移，旧包须确实使用旧文件名；核对原文件保留，不用真实旧档作为输入。没有可核验的旧包、或只有同一构建的安装器，记录“升级未测”；不要用重装冒充升级。
