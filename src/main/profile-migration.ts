@@ -45,7 +45,7 @@ export interface ProfileMigrationRequest {
   /** Caller explicitly requested userData override, don't move that root. */
   inPlace:boolean;
 }
-export type ProfileMigrationResult="fresh"|"already-migrated"|"migrated";
+export type ProfileMigrationResult="fresh"|"current"|"already-migrated"|"migrated";
 
 function assertDirectory(path:string):void{
   const info=lstatSync(path);
@@ -130,7 +130,7 @@ function writeMarker(root:string,mode:MigrationMode):void{
 
 /**
  * Refuses ambiguous source roots, an existing nonempty destination, and
- * unexpected partial custom-directory migrations. Never silently starts an
+ * mixed old/new custom directories without a migration marker. Never silently starts an
  * empty profile if a legacy profile must be migrated.
  */
 export async function migrateStudyAnchorProfile(
@@ -145,10 +145,11 @@ export async function migrateStudyAnchorProfile(
     const newFound=readdirSync(destination).filter(name=>newFiles.has(name));
     const marker=join(destination,PROFILE_MARKER);
     if(existsSync(marker))return "already-migrated";
-    if(!oldFound.length){
-      if(newFound.length)throw Error("Partial Study Anchor profile migration; review files before startup");
-      return "fresh";
-    }
+    // A normal custom profile and an isolated restore both contain only
+    // current filenames and do not have a legacy migration marker. In-place
+    // migration retains the old files, so an interrupted migration still
+    // has both generations and is rejected below.
+    if(!oldFound.length)return newFound.length?"current":"fresh";
     if(newFound.length)throw Error("Both old and new profile files exist; refusing automatic merge");
     const stage=join(dirname(destination),".study-anchor-migration-"+randomUUID());
     mkdirSync(stage,{mode:0o700});

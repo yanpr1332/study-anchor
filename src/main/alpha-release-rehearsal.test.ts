@@ -17,6 +17,7 @@ import { AIService } from "./ai/ai-service";
 import { WorkspaceHistoryStore } from "./cloud/workspace-history-store";
 import { testHistoryCipher } from "./cloud/workspace-history-crypto.test-helper";
 import { createLocalBackup } from "./local-backup";
+import { migrateStudyAnchorProfile, PROFILE_MARKER } from "./profile-migration";
 import { inspectRecoveryFolder, recoverToNewProfile } from "./profile-recovery";
 import { workbenchTaskSummary,workbenchDaySchedule } from "../shared/workbench-data";
 import type { EncryptionProvider } from "./connectors/canvas-credentials";
@@ -182,6 +183,10 @@ describe("ALPHA-RC real local eight-module rehearsal and isolated recovery",()=>
     const restored=join(f.root,"restored");
     await recoverToNewProfile({folder:snapshot.folder,destination:restored,
       activeUserData:f.live,expectedFingerprint:inspected.fingerprint});
+    // Use the same in-place migration gate that Electron calls before opening stores.
+    const restoredStartup={appData:f.root,destination:restored,inPlace:true};
+    expect(await migrateStudyAnchorProfile(restoredStartup)).toBe("current");
+    expect(existsSync(join(restored,PROFILE_MARKER))).toBe(false);
     const recoveredTasks=track(new LocalStore(join(restored,"study-anchor-tasks.sqlite")));
     const recoveredKb=track(new KnowledgeStore(join(restored,"study-anchor-knowledge.sqlite")));
     const recoveredMail=track(new CampusMailStore(join(restored,"study-anchor-mail.sqlite")));
@@ -208,6 +213,7 @@ describe("ALPHA-RC real local eight-module rehearsal and isolated recovery",()=>
       .not.toContain("Private draft plaintext");
     expect(readFileSync(join(restored,"study-anchor-recovery.json"),"utf8")).not.toContain("Private calendar note");
     expect(f.tasks.listTasks()).toHaveLength(4); // recovery never mutates live data
+    expect(await migrateStudyAnchorProfile(restoredStartup)).toBe("current");
     canvas.cancel();
   },30_000);
 });
