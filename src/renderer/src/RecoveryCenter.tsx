@@ -110,7 +110,7 @@ export default function RecoveryCenter({onTasksChanged}:{onTasksChanged?:()=>voi
         {review.originals?.length ? <details>
           <summary>已核验原件（{review.originals.length} 份）</summary>
           <ul>{review.originals.map(file=><li key={file.name}>{file.name} · {file.bytes.toLocaleString("zh-CN")} 字节</li>)}</ul>
-          <p>原件恢复到独立目录，可手动重新关联。不会自动替换原路径。</p>
+          <p>原件恢复到独立目录，不会自动替换原路径。</p>
         </details> : <p>这份备份未包含磁盘原件。</p>}
         <ul>{review.databases.map(db=><li key={db.name}>
           {names[db.name]} · {(db.bytes/1024/1024).toFixed(2)} MiB
@@ -152,7 +152,7 @@ export default function RecoveryCenter({onTasksChanged}:{onTasksChanged?:()=>voi
       {completed&&<div className="connector-notice" role="status">
         <strong>隔离恢复副本创建完成</strong>
         <p>路径：<code>{completed.directory}</code></p>
-        {!!completed.originals&&<p>已取回 {completed.originals} 份原件，位于 <code>knowledge-originals</code> 子目录。</p>}
+        {!!completed.originals&&<p>已取回 {completed.originals} 份原件，位于 <code>knowledge-originals</code> 子目录。打开恢复副本后，在知识库的来源检查中选中条目，点击「更换原文件位置」或「重新定位原文件」，再选择这份副本。</p>}
         <p>先完全退出 Study Anchor，在重新启动前将
           <code>STUDY_ANCHOR_USER_DATA_DIR</code> 设置为上述目录，
           再启动应用检查数据。Windows/macOS 的操作方法见仓库

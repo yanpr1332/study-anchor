@@ -11,3 +11,8 @@ export function prepareKnowledgeRefresh(
     .map(entry=>({documentId:entry.documentId,expectedRevision:entry.revision,
       observedHash:entry.observedHash!}));
 }
+
+/** An identical copy can replace a location even when the old drive still exists. */
+export function canRelinkKnowledgeSource(entry:KnowledgeSourceAuditEntry):boolean{
+  return !entry.relinkUnsupported&&(entry.status==="missing"||entry.status==="unchanged");
+}

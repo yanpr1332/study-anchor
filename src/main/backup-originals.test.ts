@@ -1,7 +1,8 @@
 import {afterEach,expect,it} from "vitest";
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from "node:fs";
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {auditKnowledgeSources,relinkPickedKnowledgeSource} from "./knowledge-source-lifecycle";
 import {KnowledgeStore} from "./knowledge-store";
 import {createLocalBackup} from "./local-backup";
 import {inspectRecoveryFolder,recoverToNewProfile} from "./profile-recovery";
@@ -10,7 +11,7 @@ import {ORIGINALS_DIRECTORY,parseOriginalInventory} from "./backup-originals";
 const roots:string[]=[];
 afterEach(()=>{for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});});
 function fixture(){
-  const root=mkdtempSync(join(tmpdir(),"study-originals-"));
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"study-originals-")));
   roots.push(root);
   const live=join(root,"live"),a=join(root,"植物复习.md"),b=join(root,"second.md"),notImported=join(root,"private.md");
   mkdirSync(live);
@@ -69,4 +70,29 @@ it("rejects path names, duplicates, non-documents, and oversized inventories",()
     expect(()=>parseOriginalInventory([{...row,name}])).toThrow();
   expect(()=>parseOriginalInventory([row,row])).toThrow();
   expect(()=>parseOriginalInventory(Array.from({length:5},(_,index)=>({...row,name:"0"+(index+1)+"-note.pdf"})))).toThrow("总大小");
+});
+it("relinks a restored snapshot to its own verified copy while the old source still exists",async()=>{
+  const {root,live,a,b,kb}=fixture();
+  try{
+    const bundle=await createLocalBackup(live,[{name:"knowledge",store:kb}],[a]);
+    const checked=await inspectRecoveryFolder(bundle.folder);
+    const destination=join(root,"recovered");
+    await recoverToNewProfile({folder:bundle.folder,activeUserData:live,destination,expectedFingerprint:checked.fingerprint});
+    const restored=new KnowledgeStore(join(destination,"study-anchor-knowledge.sqlite"));
+    try{
+      const original=restored.listDocuments().map(x=>restored.getDocument(x.id)).find(x=>x.sourcePath===a)!;
+      expect(original).toBeDefined();
+      expect((await auditKnowledgeSources(restored,[original.id]))[0]?.status).toBe("unchanged");
+      const request={documentId:original.id,expectedRevision:original.revision};
+      await expect(relinkPickedKnowledgeSource(restored,request,async()=>b)).rejects.toThrow("内容");
+      expect(restored.getDocument(original.id).sourcePath).toBe(a);
+      const copy=join(destination,ORIGINALS_DIRECTORY,checked.originals[0]!.name);
+      await expect(relinkPickedKnowledgeSource(restored,request,async()=>copy)).resolves.toBe("relinked");
+      expect(restored.getDocument(original.id)).toMatchObject({
+        id:original.id,revision:original.revision,contentHash:original.contentHash,sourcePath:expect.stringContaining(ORIGINALS_DIRECTORY),
+      });
+      expect(kb.getDocument(original.id).sourcePath).toBe(a);
+      expect(existsSync(a)).toBe(true);
+    }finally{restored.close();}
+  }finally{kb.close();}
 });

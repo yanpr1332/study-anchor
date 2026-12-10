@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import type {KnowledgeDocument,KnowledgeBatchImportResult,KnowledgeFolderPreview,
   KnowledgeSourceAuditEntry,KnowledgeSourceRefreshResult} from "../../shared/knowledge-model";
-import {prepareKnowledgeRefresh} from "./knowledge-source-lifecycle-ui";
+import {canRelinkKnowledgeSource,prepareKnowledgeRefresh} from "./knowledge-source-lifecycle-ui";
 
 interface Props {documents:KnowledgeDocument[];onChanged:()=>Promise<void>;}
 function detail(error:unknown):string{
@@ -98,7 +98,7 @@ export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
   }
 
   async function relink(item:KnowledgeSourceAuditEntry):Promise<void>{
-    if(busy||item.status!=="missing")return;
+    if(busy||!canRelinkKnowledgeSource(item))return;
     setBusy(true);setError("");setNotice("");
     try{
       const result=await window.desktop.knowledge.relinkSource({
@@ -109,7 +109,7 @@ export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
       await onChanged();
       setNotice(result==="relinked"
         ?"已更新原文件位置。索引、复习卡和图谱关系保持不变。"
-        :"原文件已可访问，位置无需更改。");
+        :"你选择的就是原来的文件，位置未更改。");
     }catch(reason){setError(detail(reason));}
     finally{setBusy(false);}
   }
@@ -208,14 +208,14 @@ export default function KnowledgeSourceLifecycle({documents,onChanged}:Props){
         onClick={()=>void checkSources()}>只读检查所选 {selectedIds.length} 份来源</button>
       {audit&&<div>
         <h4>检查结果（刷新前）</h4>
-        {audit.some(item=>item.status==="missing")&&<p className="privacy-note">
-          原文件若移动或改名，可重新选择同一份文件。仅在格式和内容与当前快照匹配时更新位置。
+        {audit.some(canRelinkKnowledgeSource)&&<p className="privacy-note">
+          即使原路径仍可访问，也可以选择恢复副本中的同一份文件；只有格式和内容与当前快照匹配才更新位置。
         </p>}
         <ul className="kb-review-list">{audit.map(item=><li key={item.documentId}>
           <span>{item.title} · v{item.revision} · {auditLabel[item.status]}</span>
           {item.status==="missing"&&item.relinkUnsupported&&<small> · 请从新位置另行导入。</small>}
-          {item.status==="missing"&&!item.relinkUnsupported&&<button type="button" className="secondary-button" disabled={busy}
-            onClick={()=>void relink(item)}>重新定位原文件</button>}
+          {canRelinkKnowledgeSource(item)&&<button type="button" className="secondary-button" disabled={busy}
+            onClick={()=>void relink(item)}>{item.status==="missing"?"重新定位原文件":"更换原文件位置"}</button>}
           {item.status==="changed"&&item.refreshUnsupported&&<small> · 请通过本机识字入口重新识别。</small>}
           {item.status==="changed"&&!item.refreshUnsupported&&<label>
             <input type="checkbox" disabled={busy}
