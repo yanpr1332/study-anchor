@@ -1,7 +1,11 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { LocalStore } from "./local-store";
+import { FixedCalendarStore } from "./fixed-calendar-store";
+import { TaskCSVReview } from "./task-csv-review";
+import { ICSImportReview } from "./ics-import-review";
+import { parseICS } from "../shared/ics-calendar";
 import { createLocalBackup } from "./local-backup";
 import { inspectRecoveryFolder, recoverToNewProfile } from "./profile-recovery";
 
@@ -23,26 +27,64 @@ it.skipIf(!requestedRoot)("creates a verified restore for the installed Windows 
   const live = join(root, "Synthetic Profile");
   const dest = join(root, "Synthetic Restored Profile");
   const database = join(live, "study-anchor-tasks.sqlite");
-  if (realpathSync(live) !== resolve(live) || !existsSync(database) ||
+  const calendarDb = join(live, "study-anchor-calendar.sqlite");
+  if (!existsSync(calendarDb) || realpathSync(calendarDb) !== resolve(calendarDb) || realpathSync(live) !== resolve(live) || !existsSync(database) ||
     realpathSync(database) !== resolve(database) || existsSync(dest)) {
     throw Error("Missing pristine installed-app fixture or an unexpected profile path.");
   }
   const tasks = new LocalStore(database);
+  const csvReview = new TaskCSVReview();
+  const icsReview = new ICSImportReview();
+  let calendar: FixedCalendarStore | undefined;
   try {
+    const events = calendar = new FixedCalendarStore(calendarDb);
+    const csvPath = join(root, "synthetic-tasks.csv");
+    const icsPath = join(root, "synthetic-calendar.ics");
+    writeFileSync(csvPath, "Task,Ignore,Day\r\nSynthetic task A,Not mapped,2026-12-21\r\nSynthetic task B,Not mapped,2026-12-22\r\n", { flag: "wx" });
+    writeFileSync(icsPath, [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Study Anchor//Test//EN",
+      "BEGIN:VEVENT", "UID:example-a@study-anchor.invalid", "SUMMARY:Synthetic event A",
+      "DTSTART:20261221T090000", "DTEND:20261221T100000", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:example-b@study-anchor.invalid", "SUMMARY:Synthetic event B",
+      "DTSTART:20261222T103000", "DTEND:20261222T113000", "END:VEVENT", "END:VCALENDAR", "",
+    ].join("\r\n"), { flag: "wx" });
+    const owner = 1;
+    const csv = () => csvReview.preview(owner, { csv: readFileSync(csvPath, "utf8"), mapping: { title: 0, due_date: 2 } });
+    const ics = async () => {
+      const preview = await icsReview.preview(owner, async () => icsPath, async path => ({
+        filename: basename(path), events: parseICS(readFileSync(path, "utf8")),
+      }), () => true);
+      if (!preview) throw Error("Synthetic calendar preview unexpectedly rejected.");
+      return preview;
+    };
+    const taskPreview = csv(), eventPreview = await ics();
+    expect(taskPreview.rows.map(row => row.title)).toEqual(["Synthetic task A", "Synthetic task B"]);
+    expect(eventPreview.events.map(row => row.title)).toEqual(["Synthetic event A", "Synthetic event B"]);
     expect(tasks.listTasks()).toHaveLength(0);
-    tasks.createTask({ title: "Synthetic task before backup" });
-    const snapshot = await createLocalBackup(live, [{ name: "tasks", store: tasks }]);
+    expect(events.list()).toHaveLength(0);
+    expect(csvReview.commit(owner, taskPreview.id, rows => tasks.importReviewedPersonalTasks(rows))).toEqual({ created: 2, skipped: 0 });
+    expect(icsReview.confirm(owner, eventPreview.approvalId, rows => events.import(rows))).toEqual({ added: 2, alreadyPresent: 0 });
+    const done = tasks.listTasks().find(task => task.title === "Synthetic task A")!;
+    expect(tasks.updateTask({ id: done.id, completed: true }).completed).toBe(true);
+    expect(csvReview.commit(owner, csv().id, rows => tasks.importReviewedPersonalTasks(rows))).toEqual({ created: 0, skipped: 2 });
+    expect(icsReview.confirm(owner, (await ics()).approvalId, rows => events.import(rows))).toEqual({ added: 0, alreadyPresent: 2 });
+    const snapshot = await createLocalBackup(live, [{ name: "tasks", store: tasks }, { name: "calendar", store: events }]);
     const review = await inspectRecoveryFolder(snapshot.folder);
     expect(review.legacyManifest).toBe(false);
-    expect(review.databases.map(db => [db.name, db.sha256Verified])).toEqual([["tasks", true]]);
+    expect(review.databases.map(db => db.name).sort()).toEqual(["calendar", "tasks"]);
+    expect(review.databases.every(db => db.sha256Verified)).toBe(true);
     tasks.createTask({ title: "Synthetic task after backup" });
     const result = await recoverToNewProfile({
       folder: snapshot.folder, destination: dest,
       activeUserData: live, expectedFingerprint: review.fingerprint,
     });
-    expect(result).toMatchObject({ isolated: true, databases: ["tasks"] });
-    expect(tasks.listTasks()).toHaveLength(2);
+    expect(result.isolated).toBe(true);
+    expect([...result.databases].sort()).toEqual(["calendar", "tasks"]);
+    expect(tasks.listTasks()).toHaveLength(3);
   } finally {
+    csvReview.clear();
+    icsReview.clear();
+    calendar?.close();
     tasks.close();
   }
 }, 30_000);

@@ -47,3 +47,7 @@ $env:STUDY_ANCHOR_USER_DATA_DIR = '<来宾内本次验收的档案目录>'
 Start-Process -FilePath '<来宾内已安装的 Study Anchor.exe 完整路径>' -Wait
 Remove-Item Env:STUDY_ANCHOR_USER_DATA_DIR -ErrorAction SilentlyContinue
 ```
+
+### 个人任务和日历导入（Windows 安装版自动验证）
+
+使用两条合成 CSV 任务和两条合成 ICS 日程：先预览，确认未落盘，再确认导入；完成一条任务，重复导入时不新增或重置任务。核对已安装应用重启之后任务日期、完成状态、日程日期及开始时间，并核对独立恢复档。此测试调用正常的预览逻辑和 SQLite 存储，不模拟手点文件框。临时构建机并未断网，不计作 SELF-05 的断网验收；联网时未授权不外发也需另验。
