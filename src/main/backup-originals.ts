@@ -43,19 +43,31 @@ async function ordinaryFile(path:string,limit:number):Promise<Buffer>{
 export async function backupSelectedOriginals(folder:string, selected:readonly string[]):Promise<OriginalRecord[]>{
   if(selected.length<1||selected.length>MAX_ORIGINALS||new Set(selected).size!==selected.length)
     throw Error("每次只能选择 1–20 份不同的知识库原件。");
+  const canonical:string[]=[];
+  for(const path of selected){
+    if(!localAbsolute(path)||resolve(path)!==path||!allowedExtension(path))
+      throw Error("只能添加知识库已导入的本机原件。");
+    const item=await lstat(path);
+    if(!item.isFile()||item.isSymbolicLink()||item.nlink!==1)
+      throw Error("仅支持普通的本机文件，不会备份链接。");
+    // Match the exact canonical path persisted by the production importer.
+    // A native Windows picker can return the same file with different casing.
+    const actual=await realpath(path);
+    if(!localAbsolute(actual)||!allowedExtension(actual)||canonical.includes(actual))
+      throw Error("请选择不同的本机知识库原件。");
+    canonical.push(actual);
+  }
   const db=new DatabaseSync(join(folder,"knowledge.sqlite"),{readOnly:true});
   try{
     const lookup=db.prepare("SELECT 1 FROM knowledge_documents WHERE source_path=?");
-    for(const path of selected){
-      if(!localAbsolute(path)||resolve(path)!==path||!allowedExtension(path)||!lookup.get(path))
-        throw Error("只能添加知识库已导入的本机原件。请选择清单中原路径对应的文件。");
-    }
+    if(canonical.some(path=>!lookup.get(path)))
+      throw Error("只能添加知识库已导入的本机原件。请选择清单中原路径对应的文件。");
   }finally{db.close();}
   const target=join(folder,ORIGINALS_DIRECTORY);
   await mkdir(target,{mode:0o700});
   const records:OriginalRecord[]=[];
   let remaining=MAX_TOTAL_BYTES;
-  for(const [index,path] of selected.entries()){
+  for(const [index,path] of canonical.entries()){
     const part=extname(path), stem=basename(path,part).normalize("NFC").replace(/[^\p{L}\p{M}\p{N}_. -]/gu,"_");
     const short=Array.from(stem).slice(0,40).join("").trim()||"original";
     const name=String(index+1).padStart(2,"0")+"-"+short+part.toLowerCase();

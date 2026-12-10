@@ -1,5 +1,6 @@
 import {afterEach,expect,it} from "vitest";
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,writeFileSync} from "node:fs";
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from "node:fs";
+import {realpath} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {auditKnowledgeSources,relinkPickedKnowledgeSource} from "./knowledge-source-lifecycle";
@@ -10,8 +11,8 @@ import {ORIGINALS_DIRECTORY,parseOriginalInventory} from "./backup-originals";
 
 const roots:string[]=[];
 afterEach(()=>{for(const root of roots.splice(0))rmSync(root,{recursive:true,force:true});});
-function fixture(){
-  const root=realpathSync(mkdtempSync(join(tmpdir(),"study-originals-")));
+async function fixture(){
+  const root=await realpath(mkdtempSync(join(tmpdir(),"study-originals-")));
   roots.push(root);
   const live=join(root,"live"),a=join(root,"植物复习.md"),b=join(root,"second.md"),notImported=join(root,"private.md");
   mkdirSync(live);
@@ -19,11 +20,12 @@ function fixture(){
   writeFileSync(b,"# B\nThis unselected original must stay out of the archive.\n");
   writeFileSync(notImported,"# Unrelated document\n");
   const kb=new KnowledgeStore(join(live,"study-anchor-knowledge.sqlite"));
-  for(const sourcePath of [a,b])kb.importText({sourcePath,title:"Fixture",format:"markdown",text:readFileSync(sourcePath,"utf8")});
-  return {root,live,a,b,notImported,kb};
+  const canonicalA=await realpath(a),canonicalB=await realpath(b);
+  for(const sourcePath of [canonicalA,canonicalB])kb.importText({sourcePath,title:"Fixture",format:"markdown",text:readFileSync(sourcePath,"utf8")});
+  return {root,live,a:canonicalA,b:canonicalB,notImported,kb};
 }
 it("keeps normal backups database-only and restores only selected original bytes in a new folder",async()=>{
-  const {root,live,a,b,kb}=fixture();
+  const {root,live,a,b,kb}=await fixture();
   try{
     const source=[{name:"knowledge" as const,store:kb}];
     const defaults=await createLocalBackup(live,source);
@@ -44,14 +46,14 @@ it("keeps normal backups database-only and restores only selected original bytes
   }finally{kb.close();}
 });
 it("refuses unrelated selections and removes the incomplete backup",async()=>{
-  const {live,a,notImported,kb}=fixture();
+  const {live,a,notImported,kb}=await fixture();
   try{
     await expect(createLocalBackup(live,[{name:"knowledge",store:kb}],[a,notImported])).rejects.toThrow("已导入");
     expect(readdirSync(join(live,"backups"))).toEqual([]);
   }finally{kb.close();}
 });
 it("checks originals again when restoring and leaves no destination after tampering",async()=>{
-  const {root,live,a,kb}=fixture();
+  const {root,live,a,kb}=await fixture();
   try{
     const saved=await createLocalBackup(live,[{name:"knowledge",store:kb}],[a]);
     const checked=await inspectRecoveryFolder(saved.folder);
@@ -72,7 +74,7 @@ it("rejects path names, duplicates, non-documents, and oversized inventories",()
   expect(()=>parseOriginalInventory(Array.from({length:5},(_,index)=>({...row,name:"0"+(index+1)+"-note.pdf"})))).toThrow("总大小");
 });
 it("relinks a restored snapshot to its own verified copy while the old source still exists",async()=>{
-  const {root,live,a,b,kb}=fixture();
+  const {root,live,a,b,kb}=await fixture();
   try{
     const bundle=await createLocalBackup(live,[{name:"knowledge",store:kb}],[a]);
     const checked=await inspectRecoveryFolder(bundle.folder);
