@@ -449,6 +449,7 @@ export default function App() {
   const [renamingFocusId, setRenamingFocusId] = useState<string | null>(null);
   const [renamingFocusTitle, setRenamingFocusTitle] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
+  const [focusExport, setFocusExport] = useState({busy:false,message:""});
   const [summary, setSummary] = useState<FocusSummary>(emptySummary);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -534,6 +535,19 @@ export default function App() {
     setSessions(localSessions);
     setSummary(localSummary);
   }, []);
+
+  async function exportFocusCSV(): Promise<void> {
+    if(focusExport.busy)return;
+    setFocusExport({busy:true,message:""});
+    try {
+      const result=await window.desktop.focus.exportCSV();
+      setFocusExport({busy:false,message:result.kind==="saved"?`已导出 ${result.count} 条专注记录。`
+        :result.kind==="too-many"?"超过 10,000 条，未生成不完整的 CSV。可改用本机备份。"
+        :result.kind==="empty"?"暂无可导出的记录。":""});
+    }catch{
+      setFocusExport({busy:false,message:"未导出。请确认目录可写，并选一个新的 .csv 文件名。"});
+    }
+  }
 
   async function saveFocusTitle(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -1018,6 +1032,9 @@ export default function App() {
               <div className="focus-summary"><div><strong>{summary.completedSessions}</strong><span>完成场次</span></div><div><strong>{summary.totalMinutes}</strong><span>专注分钟</span></div><div><strong>{summary.points}</strong><span>已获积分</span></div></div>
             </section>
             <section className="panel"><div className="eyebrow">HISTORY</div><h2>最近记录</h2>
+              <button className="small-button" type="button" disabled={focusExport.busy||sessions.length===0}
+                onClick={()=>void exportFocusCSV()}>{focusExport.busy?"导出中…":"导出专注记录 CSV"}</button>
+              {focusExport.message&&<p role="status">{focusExport.message}</p>}
               {sessions.length ? <ul className="history-list">{sessions.slice(0, 8).map((session) => <li key={session.id}>
                 <div className="history-copy">
                   {renamingFocusId === session.id ? (

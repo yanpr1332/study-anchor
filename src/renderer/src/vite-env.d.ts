@@ -441,6 +441,7 @@ declare global {
       };
       focus: {
         list: () => Promise<FocusSession[]>;
+        exportCSV: () => Promise<import("../../shared/focus-export").FocusExportResult>;
         finish: (input: FocusCompletionInput) => Promise<FocusSession>;
         rename: (input: FocusTitleUpdate) => Promise<FocusSession>;
         summary: () => Promise<FocusSummary>;

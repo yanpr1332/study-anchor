@@ -1,3 +1,4 @@
+import {FOCUS_EXPORT_LIMIT} from "../shared/focus-export";
 import type {RecoveryTaskRow} from "../shared/recovery-model";
 import type {NotionTaskFields,NotionTaskPlan} from "../shared/notion-import-model";
 import {parseTaskCSV,type TaskCSVRow,type TaskCSVImportResult} from "../shared/task-csv";
@@ -2057,6 +2058,13 @@ export class LocalStore {
     const rows = this.db.prepare(
       "SELECT * FROM focus_sessions ORDER BY ended_at DESC LIMIT 500",
     ).all() as unknown as FocusRow[];
+    return rows.map(focusFromRow);
+  }
+
+  listFocusSessionsForExport(): FocusSession[] {
+    // Read one extra row so the exporter can refuse rather than silently truncate.
+    const rows=this.db.prepare("SELECT * FROM focus_sessions ORDER BY ended_at DESC, id LIMIT ?")
+      .all(FOCUS_EXPORT_LIMIT+1) as unknown as FocusRow[];
     return rows.map(focusFromRow);
   }
 

@@ -179,6 +179,7 @@ export const IPC_CHANNELS = {
   tasksUpdate: "tasks:update",
   tasksRemove: "tasks:remove",
   focusList: "focus:list",
+  focusExportCSV: "focus:export-csv",
   focusFinish: "focus:finish",
   focusRename: "focus:rename",
   focusSummary: "focus:summary",

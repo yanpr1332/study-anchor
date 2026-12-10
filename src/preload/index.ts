@@ -667,6 +667,7 @@ const desktopApi = Object.freeze({
   }),
   focus: Object.freeze({
     list: () => ipcRenderer.invoke(IPC_CHANNELS.focusList) as Promise<FocusSession[]>,
+    exportCSV: () => ipcRenderer.invoke(IPC_CHANNELS.focusExportCSV) as Promise<import("../shared/focus-export").FocusExportResult>,
     finish: (input: FocusCompletionInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.focusFinish, input) as Promise<FocusSession>,
     rename: (input: FocusTitleUpdate) =>
