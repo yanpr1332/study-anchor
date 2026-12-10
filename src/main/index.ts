@@ -1,3 +1,4 @@
+import {exportFocusHistory} from "./focus-export";
 import {MailAIEdit} from "./ai/mail-ai-edit";
 import {JAccountTimetable} from "./connectors/jaccount-timetable";
 import {AIProjectFolderQuestion} from "./ai/ai-project-folder-question";
@@ -1819,6 +1820,18 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.focusList, (event) => {
     requireTrustedSender(event);
     return localStore().listFocusSessions();
+  });
+  handle(IPC_CHANNELS.focusExportCSV,async event=>{
+    requireTrustedSender(event);
+    const owner=BrowserWindow.fromWebContents(event.sender);
+    if(!owner||owner.isDestroyed())throw Error("Focus export requires a trusted window");
+    return exportFocusHistory(localStore().listFocusSessionsForExport(),async()=>{
+      const selected=await dialog.showSaveDialog(owner,{
+        title:"导出本机专注记录",defaultPath:"study-anchor-focus.csv",
+        filters:[{name:"CSV",extensions:["csv"]}],
+      });
+      return selected.canceled||owner.isDestroyed()?null:selected.filePath??null;
+    });
   });
   handle(IPC_CHANNELS.focusFinish, (event, input: unknown) => {
     requireTrustedSender(event);
