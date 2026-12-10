@@ -4,6 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import type { BackupResult } from "../shared/knowledge-model";
+import {backupSelectedOriginals} from "./backup-originals";
 import {sha256File} from "./profile-recovery";
 
 export interface SnapshotSource {
@@ -24,6 +25,7 @@ function assertSqliteBackup(path:string):void{
  */
 export async function createLocalBackup(
   userData:string, sources:ReadonlyArray<{name:"tasks"|"mail"|"knowledge"|"planning"|"calendar";store:SnapshotSource}>,
+  selectedOriginals?:readonly string[],
 ):Promise<BackupResult>{
   const createdAt=new Date().toISOString();
   const folder=join(userData,"backups",createdAt.replace(/[:.]/g,"-")+"-"+randomUUID());
@@ -43,10 +45,13 @@ export async function createLocalBackup(
       files.push({name:file,bytes:statSync(output).size,sha256:await sha256File(output),userVersion});
       databases.push(file);
     }
-    const manifest:BackupResult={folder,createdAt,databases,encryption:"none"};
+    const originals=selectedOriginals?await backupSelectedOriginals(folder,selectedOriginals):null;
+    const manifest:BackupResult={folder,createdAt,databases,encryption:"none",
+      ...(originals?{originals:originals.length}:{})};
     await writeFile(join(folder,"manifest.json"),JSON.stringify({
-      schema:2,createdAt,databases,files,encryption:"none",
-      note:"Unencrypted 5-database snapshot. Excludes AI usage and local AI project spaces/permissions, team history, vault credentials, cloud configuration, original files and local UI preferences.",
+      schema:originals?3:2,createdAt,databases,files,encryption:"none",
+      ...(originals?{originals}:{}),
+      note:"Unencrypted 5-database snapshot. Excludes AI usage and local AI project spaces/permissions, team history, vault credentials, cloud configuration and local UI preferences. Original files are included only by explicit choice.",
     },null,2),{mode:0o600,flag:"wx"});
     return manifest;
   }catch(error){

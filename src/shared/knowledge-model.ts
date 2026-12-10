@@ -351,4 +351,5 @@ export interface BackupResult {
   createdAt: string;
   databases: string[];
   encryption: "none";
+  originals?:number;
 }
