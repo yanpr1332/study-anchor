@@ -4,8 +4,9 @@ import {
   realpathSync,
   writeFileSync,
 } from "node:fs";
-import {copyFile,mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
+import {copyFile,mkdtemp,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
+import {parseOriginalInventory,verifyOrCopyOriginals,type OriginalRecord} from "./backup-originals";
 import {readBounded,mediaSha256} from "./local-media-io";
 import {basename,dirname,isAbsolute,join,relative,resolve,sep} from "node:path";
 import {DatabaseSync} from "node:sqlite";
@@ -15,7 +16,7 @@ import {CALENDAR_DB_SCHEMA_VERSION} from "../shared/fixed-calendar-model";
 import {MAX_RECOVERY_TASK_PREVIEW,type RecoveryDatabase,type RecoveryResult,type RecoveryTaskPreview} from "../shared/recovery-model";
 
 /** Only these five SQLite files are in existing user-initiated snapshots.
- * Team history / local credentials / raw source documents are NEVER copied. */
+ * Team history and local credentials are never copied. Source files are opt-in. */
 export const RESTORABLE_DATABASES={
   tasks:{source:"tasks.sqlite",destination:"study-anchor-tasks.sqlite",maxVersion:LOCAL_DB_SCHEMA_VERSION},
   mail:{source:"mail.sqlite",destination:"study-anchor-mail.sqlite",maxVersion:0},
@@ -32,6 +33,7 @@ export interface InspectedRecovery {
   databases:RecoveryDatabase[];
   missing:string[];
   legacyManifest:boolean;
+  originals:OriginalRecord[];
   /** Internal manifest-selected file names, never Renderer-provided. */
   sourceFiles:Partial<Record<Kind,string>>;
   expectedHashes:Partial<Record<Kind,string>>;
@@ -79,11 +81,11 @@ function verifyDatabase(path:string,maxVersion:number):number{
   }finally{db.close();}
 }
 type RecordV2={name:string;bytes:number;sha256:string;userVersion:number};
-function parseManifest(raw:unknown):{createdAt:string;records:RecordV2[]|null;files:string[]}{
+function parseManifest(raw:unknown):{createdAt:string;records:RecordV2[]|null;files:string[];originals:OriginalRecord[]}{
   if(!raw||typeof raw!=="object"||Array.isArray(raw))
     throw Error("Invalid backup manifest");
   const o=raw as Record<string,unknown>;
-  if(o.schema!==1&&o.schema!==2)throw Error("Unknown backup manifest schema");
+  if(o.schema!==1&&o.schema!==2&&o.schema!==3)throw Error("Unknown backup manifest schema");
   if(typeof o.createdAt!=="string"||!Number.isFinite(Date.parse(o.createdAt))||
      typeof o.encryption!=="string"||o.encryption!=="none")
     throw Error("Unsupported or invalid backup manifest");
@@ -98,7 +100,7 @@ function parseManifest(raw:unknown):{createdAt:string;records:RecordV2[]|null;fi
   const recognized=names.map(n=>aliases.get(n));
   if(recognized.some(x=>!x)||new Set(recognized).size!==recognized.length)
     throw Error("Unsupported or duplicate backup database");
-  if(o.schema===1)return {createdAt:o.createdAt,files:names,records:null};
+  if(o.schema===1)return {createdAt:o.createdAt,files:names,records:null,originals:[]};
   if(!Array.isArray(o.files)||o.files.length!==names.length)
     throw Error("Backup checksum manifest is incomplete");
   const records:RecordV2[]=o.files.map((item:unknown)=>{
@@ -115,7 +117,9 @@ function parseManifest(raw:unknown):{createdAt:string;records:RecordV2[]|null;fi
   });
   if(records.some((r,i)=>r.name!==names[i]))
     throw Error("Backup checksum filenames do not match manifest");
-  return {createdAt:o.createdAt,files:names,records};
+  const originals=o.schema===3?parseOriginalInventory(o.originals):[];
+  if(originals.length&&!recognized.includes("knowledge"))throw Error("含原件的备份缺少知识数据库。");
+  return {createdAt:o.createdAt,files:names,records,originals};
 }
 /** Read-only verification. Supports pre-migration v1 snapshots and new v2
  * hashes. Never trusts names/paths in a manifest to escape its directory. */
@@ -123,14 +127,14 @@ export async function inspectRecoveryFolder(folder:string):Promise<InspectedReco
   const root=resolve(folder);realDirectory(root);
   const manifestPath=join(root,"manifest.json");safeItem(manifestPath);
   if(statSync(manifestPath).size>MAX_MANIFEST)throw Error("Backup manifest too large");
-  let raw:unknown;
-  try{raw=JSON.parse(await readFile(manifestPath,"utf8"));}
+  let raw:unknown,manifestBytes:Buffer;
+  try{manifestBytes=await readBounded(manifestPath,MAX_MANIFEST);raw=JSON.parse(manifestBytes.toString("utf8"));}
   catch{throw Error("Backup manifest cannot be parsed");}
   const parsed=parseManifest(raw);
   const result:RecoveryDatabase[]=[];
   const sourceFiles:Partial<Record<Kind,string>>={};
   const expectedHashes:Partial<Record<Kind,string>>={};
-  const fingerprint=createHash("sha256").update(await readFile(manifestPath));
+  const fingerprint=createHash("sha256").update(manifestBytes);
   for(const [i,filename] of parsed.files.entries()){
     if(basename(filename)!==filename||filename.includes("/")||filename.includes("\\"))
       throw Error("Invalid backup filename");
@@ -151,7 +155,8 @@ export async function inspectRecoveryFolder(folder:string):Promise<InspectedReco
     expectedHashes[name]=sha;
     result.push({name,bytes:size,userVersion,sha256Verified:!!recorded});
   }
-  return {createdAt:parsed.createdAt,databases:result,
+  await verifyOrCopyOriginals(root,parsed.originals);
+  return {createdAt:parsed.createdAt,databases:result,originals:parsed.originals,
     missing:kinds.filter(x=>!result.some(r=>r.name===x)),
     legacyManifest:parsed.records===null,sourceFiles,expectedHashes,
     fingerprint:fingerprint.digest("hex")};
@@ -193,17 +198,20 @@ export async function recoverToNewProfile(input:{
         throw Error("Recovered copy failed checksum comparison");
       verifyDatabase(to,RESTORABLE_DATABASES[record.name].maxVersion);
     }
+    await verifyOrCopyOriginals(folder,inspected.originals,stage);
     writeFileSync(join(stage,"study-anchor-recovery.json"),JSON.stringify({
       schema:1,product:"Study Anchor",createdAt:new Date().toISOString(),
       sourceBackupAt:inspected.createdAt,isolated:true,
       databases:inspected.databases.map(r=>r.name),
       missing:inspected.missing,
+      ...(inspected.originals.length?{originals:inspected.originals.length}:{}),
       excludes:["credentials","cloud-team-history","ai-usage","ai-project-spaces-and-permissions","offline-model-assets",
-        "original-source-files","renderer-localStorage"],
+        ...(inspected.originals.length?["unselected-source-files"]:["original-source-files"]),"renderer-localStorage"],
     },null,2),{flag:"wx",mode:0o600});
     if(existsSync(destination))throw Error("Recovery destination appeared during import");
     renameSync(stage,destination);
-    return {directory:destination,databases:inspected.databases.map(x=>x.name),isolated:true};
+    return {directory:destination,databases:inspected.databases.map(x=>x.name),isolated:true,
+      ...(inspected.originals.length?{originals:inspected.originals.length}:{})};
   }catch(error){
     rmSync(stage,{recursive:true,force:true});
     throw error;

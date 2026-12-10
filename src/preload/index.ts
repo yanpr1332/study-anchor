@@ -656,7 +656,7 @@ const desktopApi = Object.freeze({
     progress: () => ipcRenderer.invoke(IPC_CHANNELS.knowledgeReviewProgress) as Promise<ReviewProgress>,
   }),
   backup: Object.freeze({
-    create: () => ipcRenderer.invoke(IPC_CHANNELS.backupCreate) as Promise<BackupResult>,
+    create: (includeOriginals?:boolean) => ipcRenderer.invoke(IPC_CHANNELS.backupCreate,includeOriginals) as Promise<BackupResult|null>,
     inspect: () => ipcRenderer.invoke(IPC_CHANNELS.backupInspect) as Promise<RecoveryPreview|null>,
     restore: (input:RecoveryConfirmation) =>
       ipcRenderer.invoke(IPC_CHANNELS.backupRestore,input) as Promise<RecoveryResult|null>,

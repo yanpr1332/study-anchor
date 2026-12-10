@@ -33,7 +33,8 @@ export default function RecoveryCenter({onTasksChanged}:{onTasksChanged?:()=>voi
     if(!window.confirm(
       "这是恢复到独立配置目录，不是覆盖当前 Study Anchor 数据。"+
       "数据库备份未单独加密；原应用数据和备份保持不变。"+
-      "不会复制邮箱/Canvas/AI Key、团队历史、原始资料、模型文件或界面偏好。"+
+      "不会复制登录凭据、团队历史、模型文件或界面偏好。"+
+      (review.originals?.length?"清单列出的原件会复制到恢复副本的 knowledge-originals 子目录，不会替换旧路径。":"此备份未包含原件。")+
       "下一步请为恢复配置选择一个不存在的新目录；完成后须退出应用并"+
       "使用 STUDY_ANCHOR_USER_DATA_DIR 指向该目录才能打开恢复副本。继续？"
     ))return;
@@ -106,6 +107,11 @@ export default function RecoveryCenter({onTasksChanged}:{onTasksChanged?:()=>voi
         aria-label="恢复前完整核对">
         <strong>已经检查备份 · 仅此预览授权有效至 {new Date(review.expiresAt).toLocaleString("zh-CN")}</strong>
         <p>备份时间：{new Date(review.createdAt).toLocaleString("zh-CN")}</p>
+        {review.originals?.length ? <details>
+          <summary>已核验原件（{review.originals.length} 份）</summary>
+          <ul>{review.originals.map(file=><li key={file.name}>{file.name} · {file.bytes.toLocaleString("zh-CN")} 字节</li>)}</ul>
+          <p>原件恢复到独立目录，可手动重新关联。不会自动替换原路径。</p>
+        </details> : <p>这份备份未包含磁盘原件。</p>}
         <ul>{review.databases.map(db=><li key={db.name}>
           {names[db.name]} · {(db.bytes/1024/1024).toFixed(2)} MiB
           · SQLite v{db.userVersion} · {db.sha256Verified?"SHA-256 已核对":"旧版没有保存 SHA-256（已通过 SQLite 检查）"}
@@ -146,6 +152,7 @@ export default function RecoveryCenter({onTasksChanged}:{onTasksChanged?:()=>voi
       {completed&&<div className="connector-notice" role="status">
         <strong>隔离恢复副本创建完成</strong>
         <p>路径：<code>{completed.directory}</code></p>
+        {!!completed.originals&&<p>已取回 {completed.originals} 份原件，位于 <code>knowledge-originals</code> 子目录。</p>}
         <p>先完全退出 Study Anchor，在重新启动前将
           <code>STUDY_ANCHOR_USER_DATA_DIR</code> 设置为上述目录，
           再启动应用检查数据。Windows/macOS 的操作方法见仓库

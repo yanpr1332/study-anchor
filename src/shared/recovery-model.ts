@@ -12,6 +12,7 @@ export interface RecoveryPreview {
   createdAt:string;
   databases:RecoveryDatabase[];
   legacyManifest:boolean;
+  originals?:Array<{name:string;bytes:number}>;
   /** Honest list of missing DBs and intentionally excluded data. */
   missing:string[];
 }
@@ -20,6 +21,7 @@ export interface RecoveryResult {
   databases:string[];
   /** Restored into an entirely new, not-yet-opened profile, never live userData. */
   isolated:true;
+  originals?:number;
 }
 export interface RecoveryConfirmation {
   reviewId:string;

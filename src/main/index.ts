@@ -92,6 +92,7 @@ import { PlanningStore } from "./planning-store";
 import { readSelectedKnowledgeFile } from "./knowledge-import";
 import {importPickedKnowledgeFiles,auditKnowledgeSources,refreshAuditedKnowledgeSources,relinkPickedKnowledgeSource}
   from "./knowledge-source-lifecycle";
+import {MAX_ORIGINALS,ORIGINAL_EXTENSIONS} from "./backup-originals";
 import { createLocalBackup, backupBeforeMigration } from "./local-backup";
 import {inspectRecoveryFolder,previewRecoveryTasks,recoverToNewProfile} from "./profile-recovery";
 import {parseRecoveryConfirmation,parseRecoveryTaskSelection,type RecoveryTaskPreview} from "../shared/recovery-model";
@@ -1710,7 +1711,8 @@ function registerIpcHandlers(): void {
     pendingRecovery={id,folder,fingerprint:inspection.fingerprint,expires,owner};
     return {reviewId:id,expiresAt:new Date(expires).toISOString(),
       createdAt:inspection.createdAt,databases:inspection.databases,
-      missing:inspection.missing,legacyManifest:inspection.legacyManifest};
+      missing:inspection.missing,legacyManifest:inspection.legacyManifest,
+      ...(inspection.originals.length?{originals:inspection.originals.map(({name,bytes})=>({name,bytes}))}:{})};
   });
   handle(IPC_CHANNELS.backupRestore,async(event,raw:unknown)=>{
     requireTrustedSender(event);
@@ -1770,16 +1772,31 @@ function registerIpcHandlers(): void {
       return localStore().recoverPersonalTasks(selected);
     }finally{if(pendingRecovery===review)clearRecovery();}
   });
-  handle(IPC_CHANNELS.backupCreate, async event => {
+  handle(IPC_CHANNELS.backupCreate, async (event, includeOriginals:unknown) => {
     requireTrustedSender(event);
     if(!mailStore)throw new Error("Mail database is unavailable");
+    if(includeOriginals!==undefined&&typeof includeOriginals!=="boolean")throw Error("备份选项无效。");
+    let selectedOriginals:string[]|undefined;
+    if(includeOriginals===true){
+      const window=BrowserWindow.fromWebContents(event.sender);
+      if(!window||window!==mainWindow||window.isDestroyed()||quitting)throw Error("需要有效的主窗口。");
+      const chosen=await dialog.showOpenDialog(window,{
+        title:"选择要随备份保存的知识库原件（最多 20 份）",
+        properties:["openFile","multiSelections","dontAddToRecent"],
+        filters:[{name:"知识库支持的资料",extensions:[...ORIGINAL_EXTENSIONS]}],
+        buttonLabel:"备份所选文件",
+      });
+      if(chosen.canceled||!chosen.filePaths.length||window.isDestroyed()||window!==mainWindow||quitting)return null;
+      if(chosen.filePaths.length>MAX_ORIGINALS)throw Error("一次最多备份 20 份原件。");
+      selectedOriginals=chosen.filePaths;
+    }
     return createLocalBackup(app.getPath("userData"),[
       {name:"tasks",store:localStore()},
       {name:"mail",store:mailStore},
       {name:"knowledge",store:knowledge()},
       {name:"planning",store:planner()},
       {name:"calendar",store:fixedCalendar()},
-    ]);
+    ],selectedOriginals);
   });
   handle(IPC_CHANNELS.focusGuardStart,async(event,input:unknown)=>{
     requireTrustedSender(event);

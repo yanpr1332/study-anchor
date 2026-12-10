@@ -304,11 +304,14 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
     });
   }
 
-  async function backup():Promise<void>{
-    if(!window.confirm("创建一次本机 SQLite 备份？备份包含个人任务、邮件头缓存与知识库，默认未单独加密。请勿把备份上传到公开位置。"))return;
+  async function backup(includeOriginals=false):Promise<void>{
+    if(!window.confirm(includeOriginals
+      ?"创建本机数据库备份，并加入你接下来选择的知识库原件？最多 20 份，每份 32 MiB，总计 128 MiB。备份未单独加密，不会上传。"
+      :"创建一次本机 SQLite 备份？备份包含个人任务、邮件头缓存与知识库，默认未单独加密。请勿把备份上传到公开位置。"))return;
     await perform(async()=>{
-      const result=await window.desktop.backup.create();
-      setNotice(`已在本机创建 ${result.databases.length} 份 SQLite 数据库备份并检查完整性。目录：${result.folder}。备份未单独加密，也不包含原始磁盘资料或加密登录凭据。`);
+      const result=await window.desktop.backup.create(includeOriginals);
+      if(!result)return;
+      setNotice(`已在本机创建 ${result.databases.length} 份 SQLite 数据库备份并检查完整性。目录：${result.folder}。${result.originals?`已加入 ${result.originals} 份所选原件。`:"未包含磁盘原件。"}备份未单独加密，也不包含登录凭据。`);
     });
   }
 
@@ -432,6 +435,7 @@ export default function KnowledgeBase({searchHit,refreshSignal=0,onTasksChanged}
         <button className="secondary-button" disabled={busy} onClick={()=>void backup()}>
           备份本地数据库
         </button>
+        <button className="secondary-button" disabled={busy} onClick={()=>void backup(true)}>备份数据库并选原件</button>
         <button className="primary-button" disabled={busy} onClick={()=>void importFile()}>
           {busy?"处理中…":"选择并导入资料"}
         </button>
