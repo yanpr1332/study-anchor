@@ -432,7 +432,7 @@ declare global {
         progress: () => Promise<ReviewProgress>;
       };
       backup: {
-        create: () => Promise<BackupResult>;
+        create: (includeOriginals?:boolean) => Promise<BackupResult|null>;
         inspect: () => Promise<RecoveryPreview|null>;
         restore: (input:RecoveryConfirmation) => Promise<RecoveryResult|null>;
         previewTasks: (reviewId:string) => Promise<RecoveryTaskPreview>;
