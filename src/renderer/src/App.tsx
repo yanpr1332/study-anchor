@@ -9,7 +9,7 @@ import type { FocusSession, FocusSummary, LocalTask, TaskPriority,
   FocusGuardMode,FocusGuardListMode,FocusGuardStatus,FocusEarlyExit } from "../../shared/local-model";
 import {TASK_STATUS_LABELS,isActionableTask,taskStatus,type TaskStatus} from "../../shared/local-model";
 import { formatCalendarSelection, formatCanvasDeadline, formatDueDate, localDateKey, monthCells } from "./calendar";
-import { parseFocusMinutes } from "./focus-duration";
+import { focusBudgetLeft, focusSegmentDeadline, parseFocusMinutes } from "./focus-duration";
 import { focusCalendarSegments } from "./focus-calendar";
 import FocusInsightsPanel from "./FocusInsightsPanel";
 import FocusRewardsPanel from "./FocusRewardsPanel";
@@ -90,6 +90,7 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
   const [guardStatus,setGuardStatus]=useState<FocusGuardStatus|null>(null);
   const [error, setError] = useState("");
   const deadline = useRef(0);
+  const segmentBudget = useRef(0);
   const sessionId = useRef<string | null>(null);
   const startedAtRef = useRef<string | null>(null);
   const finishedAtRef = useRef<string | null>(null);
@@ -99,6 +100,7 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
     let active=true, checking=false;
     const finishAt=(epoch:number)=>{
       finishedAtRef.current=new Date(epoch).toISOString();
+      segmentBudget.current=0;
       setRemaining(0);setPhase("finished");
     };
     const check=async()=>{
@@ -117,7 +119,8 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
         // Use Main's release time. A sleep/wake renderer check can arrive much later.
         const releasedAt=Math.max(Date.parse(startedAtRef.current ?? "1970-01-01"),
           release?.sessionId===sessionId.current&&release?.at?Date.parse(release.at):Date.now());
-        setRemaining(Math.min(plannedMinutes*60,Math.max(1,Math.ceil((deadline.current-releasedAt)/1000))));
+        segmentBudget.current=focusBudgetLeft(deadline.current,releasedAt,segmentBudget.current);
+        setRemaining(Math.max(1,Math.ceil(segmentBudget.current/1000)));
         finishedAtRef.current=new Date(releasedAt).toISOString();
         protectedPause.current=true;
         setPhase("paused");
@@ -127,7 +130,8 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
       }catch{
         if(active){
           setGuardStatus(null);
-          setRemaining(Math.max(1,Math.ceil((deadline.current-Date.now())/1000)));
+          segmentBudget.current=focusBudgetLeft(deadline.current,Date.now(),segmentBudget.current);
+          setRemaining(Math.max(1,Math.ceil(segmentBudget.current/1000)));
           protectedPause.current=true;
           setPhase("paused");
           setError("无法确认保护状态，已暂停计时。必要时可用 Ctrl/Cmd+Shift+F12 退出。");
@@ -136,7 +140,7 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
       }finally{checking=false;}
     };
     const tick=()=>{
-      const seconds=Math.max(0,Math.ceil((deadline.current-Date.now())/1000));
+      const seconds=Math.ceil(focusBudgetLeft(deadline.current,Date.now(),segmentBudget.current)/1000);
       setRemaining(seconds);
       if(seconds===0){
         if(guardMode==="off")finishAt(deadline.current);
@@ -162,6 +166,7 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
       .catch(()=>setGuardStatus(null));
     setPhase("idle");
     setRemaining(plannedMinutes * 60);
+    segmentBudget.current=0;
     sessionId.current = null;
     startedAtRef.current = null;
     finishedAtRef.current = null;
@@ -182,24 +187,25 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
     setStarting(true);
     try {
       const id=sessionId.current??crypto.randomUUID();
+      const budget=phase==="idle"?plannedMinutes*60_000:segmentBudget.current;
+      const guardSeconds=Math.max(1,Math.ceil(budget/1000));
       let nativeEnd:number|undefined;
       if(guardMode!=="off"){
         const names=guardMode==="native"?nativeTargets:appNames.split(/[,\n]/).map(x=>x.trim()).filter(Boolean);
         const status=await window.desktop.focus.guardStart({
-          sessionId:id,durationSeconds:phase==="idle"?plannedMinutes*60:remaining,
+          sessionId:id,durationSeconds:guardSeconds,
           mode:guardMode,listMode,appNames:names,
         });
         setGuardStatus(status);
         if(status.endsAt)nativeEnd=Date.parse(status.endsAt);
       }
+      const now=Date.now();
+      segmentBudget.current=budget;
+      deadline.current=focusSegmentDeadline(now,budget,nativeEnd,guardSeconds);
       if (phase === "idle") {
         sessionId.current=id;
-        startedAtRef.current=new Date(nativeEnd===undefined?Date.now():nativeEnd-plannedMinutes*60_000).toISOString();
-        finishedAtRef.current=null;
+        startedAtRef.current=new Date(deadline.current-budget).toISOString();
         setRemaining(plannedMinutes*60);
-        deadline.current=nativeEnd??Date.now()+plannedMinutes*60_000;
-      }else if(phase==="paused"){
-        deadline.current=nativeEnd??Date.now()+remaining*1000;
       }
       protectedPause.current=false;
       finishedAtRef.current=null;
@@ -213,7 +219,8 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
     void window.desktop.focus.guardStop().then(setGuardStatus)
       .catch(()=>setGuardStatus(null));
     const floor=guardMode==="off"?0:1;
-    setRemaining(Math.max(floor, Math.ceil((deadline.current - Date.now()) / 1000)));
+    segmentBudget.current=focusBudgetLeft(deadline.current,Date.now(),segmentBudget.current);
+    setRemaining(Math.max(floor,Math.ceil(segmentBudget.current/1000)));
     setPhase("paused");
   }
 
@@ -224,7 +231,7 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
     try {
       let endedAt=finishedAtRef.current ?? new Date().toISOString();
       let left = phase === "running"
-        ? Math.max(0, Math.ceil((deadline.current-Date.now())/1000))
+        ? Math.ceil(focusBudgetLeft(deadline.current,Date.now(),segmentBudget.current)/1000)
         : remaining;
       let protectionExit=protectedPause.current;
       if(phase==="running"&&guardMode!=="off"){
@@ -235,7 +242,7 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
         if(release?.sessionId===sessionId.current){
           const releaseTime=Math.max(Date.parse(release.at),Date.parse(startedAtRef.current??endedAt));
           endedAt=new Date(releaseTime).toISOString();
-          left=release.reason==="expired"?0:Math.min(plannedMinutes*60,Math.max(1,Math.ceil((deadline.current-releaseTime)/1000)));
+          left=release.reason==="expired"?0:Math.max(1,Math.ceil(focusBudgetLeft(deadline.current,releaseTime,segmentBudget.current)/1000));
           protectionExit=release.reason!=="manual";
         }else{
           left=Math.max(1,left);
@@ -271,7 +278,7 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
       <p className="help-text">完成预定时长后可获得同等分钟数的积分，提前结束不奖励积分。保存后可在日历查看实际学习时段。</p>
       <label className="focus-title-field">本次专注标题
         <input type="text" required maxLength={120} value={focusTitle}
-          disabled={phase !== "idle" || saving}
+          disabled={phase !== "idle" || saving || starting}
           onChange={(event)=>setFocusTitle(event.target.value)}
           placeholder="例如：复习线性代数" />
       </label>
@@ -343,7 +350,7 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
           <button
             className={minutes === plannedMinutes ? "chip selected" : "chip"}
             key={minutes}
-            disabled={phase !== "idle" || saving}
+            disabled={phase !== "idle" || saving || starting}
             onClick={() => { setMinuteText(String(minutes)); setRemaining(minutes * 60); }}
           >{minutes} 分钟</button>
         ))}
@@ -351,7 +358,7 @@ function FocusTimer({ onSaved,tasks }: { onSaved: () => Promise<void>;tasks:read
       <label className="focus-duration-field">
         自定义专注时长（1–180 分钟）
         <input type="number" min={1} max={180} step={1} inputMode="numeric"
-          value={minuteText} disabled={phase !== "idle" || saving}
+          value={minuteText} disabled={phase !== "idle" || saving || starting}
           aria-invalid={configuredMinutes === null}
           onChange={(event) => {
             const next = event.target.value;
