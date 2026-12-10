@@ -111,4 +111,12 @@ Invoke-InstalledApp 1
 Invoke-InstalledApp 2
 Assert-FixtureTasks (Join-Path $restored 'study-anchor-tasks.sqlite') 'restored'
 Assert-FixtureTasks $database 'original'
-Write-Host 'PASS: installed NSIS app reopened the original and verified restored profiles; CSV and ICS imports, deduplication, completion and restore isolation verified.'
+$env:STUDY_ANCHOR_INSTALL_SMOKE_ROOT = $root
+$env:STUDY_ANCHOR_INSTALL_SMOKE_VERIFY = '1'
+try {
+    & npm.cmd exec -- vitest run src/main/installed-recovery-fixture.test.ts
+    if ($LASTEXITCODE -ne 0) { throw 'Knowledge search, source passage or review progress did not survive restart.' }
+} finally {
+    Remove-Item Env:STUDY_ANCHOR_INSTALL_SMOKE_ROOT, Env:STUDY_ANCHOR_INSTALL_SMOKE_VERIFY -ErrorAction SilentlyContinue
+}
+Write-Host 'PASS: installed NSIS app reopened the original and verified restored profiles; CSV and ICS imports, deduplication, completion, knowledge search, review progress and restore isolation verified.'
