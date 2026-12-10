@@ -61,32 +61,43 @@ function Invoke-InstalledApp([int]$ExpectedReadyCount) {
     }
 }
 
-$fixture = @'
+function Assert-FixtureTasks([string]$File, [string]$Phase) {
+    $query = @'
 const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
-const [file, mode] = process.argv.slice(2);
-const db = new DatabaseSync(file, { readOnly: mode === 'verify' });
+const [file, phase] = process.argv.slice(2);
+const db = new DatabaseSync(file, { readOnly: true });
 try {
-  const id = '839c8d62-02b7-46f0-ae3f-8814aea36b1c';
-  const title = 'Synthetic installed app restart check';
-  if (mode === 'seed') {
-    const now = new Date().toISOString();
-    db.prepare('INSERT INTO tasks(id, title, priority, created_at, updated_at) VALUES(?,?,?,?,?)')
-      .run(id, title, 'normal', now, now);
-  } else {
-    assert.equal(db.prepare('SELECT title FROM tasks WHERE id = ?').get(id)?.title, title);
-  }
+  const expected = ['Synthetic task before backup'];
+  if (phase === 'original') expected.push('Synthetic task after backup');
+  assert.deepEqual(db.prepare('SELECT title FROM tasks ORDER BY title').all().map(row => row.title), expected.sort());
   assert.equal(db.prepare('PRAGMA quick_check').get().quick_check, 'ok');
 } finally {
   db.close();
 }
 '@
+    $query | node - $File $Phase
+    if ($LASTEXITCODE -ne 0) { throw "Installed app profile did not match the expected $Phase tasks." }
+}
 
 Invoke-InstalledApp 1
 if (-not (Test-Path -LiteralPath $database -PathType Leaf)) { throw 'App did not create the isolated task database.' }
-$fixture | node - $database seed
-if ($LASTEXITCODE -ne 0) { throw 'Synthetic task could not be written.' }
+$env:STUDY_ANCHOR_INSTALL_SMOKE_ROOT = $root
+try {
+    & npm.cmd exec -- vitest run src/main/installed-recovery-fixture.test.ts
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to construct the verified isolated recovery profile.' }
+} finally {
+    Remove-Item Env:STUDY_ANCHOR_INSTALL_SMOKE_ROOT -ErrorAction SilentlyContinue
+}
 Invoke-InstalledApp 2
-$fixture | node - $database verify
-if ($LASTEXITCODE -ne 0) { throw 'Synthetic task did not survive restart.' }
-Write-Host 'PASS: NSIS installed, packaged app opened twice, and synthetic task survived restart.'
+Assert-FixtureTasks $database 'original'
+
+# A fresh startup of the restored profile, not a new blank directory or the active profile.
+$restored = Join-Path $root 'Synthetic Restored Profile'
+$diagnostics = Join-Path $restored 'study-anchor-diagnostics.jsonl'
+$env:STUDY_ANCHOR_USER_DATA_DIR = $restored
+Invoke-InstalledApp 1
+Invoke-InstalledApp 2
+Assert-FixtureTasks (Join-Path $restored 'study-anchor-tasks.sqlite') 'restored'
+Assert-FixtureTasks $database 'original'
+Write-Host 'PASS: installed NSIS app reopened the original and verified restored profiles; no post-backup task leaked into the restore.'
