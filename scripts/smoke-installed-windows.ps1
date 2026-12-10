@@ -64,16 +64,27 @@ function Invoke-InstalledApp([int]$ExpectedReadyCount) {
 function Assert-FixtureTasks([string]$File, [string]$Phase) {
     $query = @'
 const assert = require('node:assert/strict');
+const { dirname, join } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const [file, phase] = process.argv.slice(2);
 const db = new DatabaseSync(file, { readOnly: true });
 try {
-  const expected = ['Synthetic task before backup'];
-  if (phase === 'original') expected.push('Synthetic task after backup');
-  assert.deepEqual(db.prepare('SELECT title FROM tasks ORDER BY title').all().map(row => row.title), expected.sort());
+  const expected = [['Synthetic task A', '2026-12-21', 1], ['Synthetic task B', '2026-12-22', 0]];
+  if (phase === 'original') expected.push(['Synthetic task after backup', null, 0]);
+  expected.sort((a, b) => a[0] < b[0] ? -1 : 1);
+  assert.deepEqual(db.prepare('SELECT title, due_date, completed FROM tasks ORDER BY title').all().map(row => [row.title, row.due_date, row.completed]), expected);
   assert.equal(db.prepare('PRAGMA quick_check').get().quick_check, 'ok');
 } finally {
   db.close();
+}
+const calendar = new DatabaseSync(join(dirname(file), 'study-anchor-calendar.sqlite'), { readOnly: true });
+try {
+  assert.deepEqual(calendar.prepare('SELECT title, day, start_minute FROM fixed_events ORDER BY day').all().map(row => [row.title, row.day, row.start_minute]), [
+    ['Synthetic event A', '2026-12-21', 540], ['Synthetic event B', '2026-12-22', 630]
+  ]);
+  assert.equal(calendar.prepare('PRAGMA quick_check').get().quick_check, 'ok');
+} finally {
+  calendar.close();
 }
 '@
     $query | node - $File $Phase
@@ -100,4 +111,4 @@ Invoke-InstalledApp 1
 Invoke-InstalledApp 2
 Assert-FixtureTasks (Join-Path $restored 'study-anchor-tasks.sqlite') 'restored'
 Assert-FixtureTasks $database 'original'
-Write-Host 'PASS: installed NSIS app reopened the original and verified restored profiles; no post-backup task leaked into the restore.'
+Write-Host 'PASS: installed NSIS app reopened the original and verified restored profiles; CSV and ICS imports, deduplication, completion and restore isolation verified.'
