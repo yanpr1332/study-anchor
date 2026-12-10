@@ -153,6 +153,7 @@ describe("IPC allowlist integration: mail and shared cloud", () => {
       "cloud:workspace-snapshot",
       "cloud:stop-workspace-watch",
       "cloud:workspaces",
+      "focus:export-csv",
       "focus:finish",
       "focus:guard-start",
       "focus:guard-status",
